@@ -114,7 +114,7 @@ See [.github/copilot-instructions.md](.github/copilot-instructions.md) for detai
 
 ## Compatibility
 
-- **Hyprland version**: 0.52+ (API changes may require updates)
+- **Hyprland version**: 0.57.x (uses the `State::*` workspace/monitor API introduced in 0.57; older releases are not supported)
 - **ABI compatibility**: Rebuild after Hyprland updates due to C++ ABI sensitivity
 - **API version**: Automatically matches `HYPRLAND_API_VERSION` at compile time
 

@@ -153,10 +153,17 @@ public:
      * @param id Optional explicit workspace id. If not provided, the next available id is used.
      * @param name Optional name. If empty, a default name is used.
      * @param silent If true, suppresses the success notification (errors are still reported).
+     * @param monitorSelector Monitor to create the workspace on (name or numeric id).
+     *        If empty, the focused monitor is used. Workspace rules binding the id to a
+     *        monitor take precedence.
+     * @param persistent If true, the workspace is made persistent before the call returns.
+     *        Hyprland only holds weak references to workspaces, so a non-persistent
+     *        workspace that is not shown on any monitor is destroyed right away.
      * @return The created workspace id on success, or -1 on failure.
      */
     WorkspaceId createWorkspace(std::optional<WorkspaceId> id = std::nullopt,
-                                std::string_view name = "", bool silent = false);
+                                std::string_view name = "", bool silent = false,
+                                std::string_view monitorSelector = "", bool persistent = false);
 
     /**
      * @brief Deletes a workspace.
@@ -206,6 +213,43 @@ public:
      * @return true if the workspace was found and the operation was applied (or not needed).
      */
     bool setWorkspacePersistent(WorkspaceId id, bool persistent = true);
+
+    /**
+     * @brief Installs (or updates) a plugin-owned workspace rule
+     *        `workspace = <id>, monitor:<monitorName>, persistent:true`.
+     *
+     * Since Hyprland 0.57, workspace rules are the source of truth for persistence:
+     * every config reload / monitor change downgrades persistent workspaces that no
+     * rule marks persistent. A rule is therefore the only durable way to keep
+     * plugin-managed workspaces alive and bound to their monitor.
+     *
+     * Rules are wiped on config reload: callers must re-apply them from
+     * onConfigReloaded().
+     *
+     * @param defaultName Name Hyprland gives the workspace when it creates it itself.
+     * @return true if the rule is installed.
+     */
+    bool setManagedWorkspaceRule(WorkspaceId id, std::string_view monitorName,
+                                 std::string_view defaultName = "");
+
+    /**
+     * @brief Disables every rule installed by setManagedWorkspaceRule() and drops the
+     *        persistence of the corresponding workspaces.
+     *
+     * Empty, hidden workspaces are then destroyed by Hyprland; workspaces holding
+     * windows or shown on a monitor stay until they are no longer referenced.
+     */
+    void releaseManagedWorkspaceRules();
+
+    /**
+     * @brief Subscribes to Hyprland config reloads.
+     *
+     * The callback runs right after the config (and its workspace rules) has been
+     * re-parsed, before Hyprland's deferred persistence reconciliation.
+     *
+     * @return Listener handle: the subscription ends when it is destroyed.
+     */
+    [[nodiscard]] CHyprSignalListener onConfigReloaded(std::function<void()> callback) const;
 
     // Query operations
     /**

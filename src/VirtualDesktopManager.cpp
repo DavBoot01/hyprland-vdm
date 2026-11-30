@@ -30,10 +30,18 @@ void CVirtualDesktopManager::initialize(int vdeskCount, int workspaceStride) {
     m_workspaceStride = std::max(minStride, std::max(1, workspaceStride));
 
     m_initialized = m_hypr->isInitialized();
+    m_configReloadListener = m_hypr->onConfigReloaded([this] {
+        AppLog::logInfo("config reloaded: re-applying VDM workspace rules");
+        syncFromHyprland();
+    });
     syncFromHyprland();
 }
 
 void CVirtualDesktopManager::shutdown() {
+    m_configReloadListener.reset();
+    if (m_hypr)
+        m_hypr->releaseManagedWorkspaceRules();
+
     m_initialized = false;
     m_layout.setVirtualDesktopCount(0);
     m_hypr = nullptr;
@@ -90,14 +98,24 @@ bool CVirtualDesktopManager::syncFromHyprland() {
     for (auto &vd : m_layout.getVirtualDesktops()) {
         for (size_t i = 0; i < monitors.size(); ++i) {
             const auto wsId = computeWorkspaceIdFor(vd.getID(), i);
+            const auto wsName = std::format("vd{}:{}", vd.getID(), monitors[i].name);
             vd.bindWorkspace(monitors[i].id, wsId);
 
+            // The rule is what keeps the workspace persistent and on its monitor across
+            // Hyprland's reconciliation passes (config reloads, monitor changes).
+            if (!m_hypr->setManagedWorkspaceRule(wsId, monitors[i].name, wsName)) {
+                AppLog::logWarn(
+                    std::format("syncFromHyprland: failed to install rule for WS {}", wsId));
+            }
+
             if (!m_hypr->workspaceExists(wsId)) {
-                // Create upfront so switching desktops is instantaneous.
-                // Name is best-effort and only meant for debug friendliness.
+                // Create upfront, directly on its monitor and already persistent: Hyprland
+                // only keeps weak references, so a hidden non-persistent workspace would be
+                // destroyed as soon as the call returns.
                 // silent=true: suppress per-workspace notifications during batch init.
-                const auto created = m_hypr->createWorkspace(
-                    wsId, std::format("vd{}:{}", vd.getID(), monitors[i].name), /*silent=*/true);
+                const auto created =
+                    m_hypr->createWorkspace(wsId, wsName, /*silent=*/true, monitors[i].name,
+                                            /*persistent=*/true);
 
                 if (created == -1) {
                     AppLog::logWarn(
@@ -108,17 +126,15 @@ bool CVirtualDesktopManager::syncFromHyprland() {
 
                 AppLog::logTrace(std::format("syncFromHyprland: created WS {} for VD {} on {}",
                                              wsId, vd.getID(), monitors[i].name));
-
-                // A freshly created workspace lands on the cursor/first monitor.
-                // Move it to the monitor it actually belongs to.
-                if (!m_hypr->moveWorkspaceToMonitor(wsId, monitors[i].name, /*silent=*/true)) {
-                    AppLog::logWarn(std::format("syncFromHyprland: failed to place WS {} on {}",
-                                                wsId, monitors[i].name));
-                }
+                continue;
             }
 
-            // Make sure VDM-managed workspaces are permanent (best-effort).
+            // Pre-existing workspace: make it VDM-managed and place it where it belongs.
             (void)m_hypr->setWorkspacePersistent(wsId, true);
+            if (!m_hypr->moveWorkspaceToMonitor(wsId, monitors[i].name, /*silent=*/true)) {
+                AppLog::logWarn(std::format("syncFromHyprland: failed to place WS {} on {}", wsId,
+                                            monitors[i].name));
+            }
         }
     }
 
@@ -166,13 +182,14 @@ bool CVirtualDesktopManager::activateVirtualDesktop(int desktopId) {
         const auto wsId = computeWorkspaceIdFor(desktopId, i);
         if (!m_hypr->workspaceExists(wsId)) {
             // Optional name to make debugging easier.
-            (void)m_hypr->createWorkspace(wsId,
-                                          std::format("vd{}:{}", desktopId, monitors[i].name));
+            (void)m_hypr->createWorkspace(wsId, std::format("vd{}:{}", desktopId, monitors[i].name),
+                                          /*silent=*/true, monitors[i].name, /*persistent=*/true);
+        } else {
+            (void)m_hypr->setWorkspacePersistent(wsId, true);
         }
 
-        (void)m_hypr->setWorkspacePersistent(wsId, true);
-
-        ok = m_hypr->moveWorkspaceToMonitor(wsId, monitors[i].name) && ok;
+        // Moves the workspace to the monitor if needed, then shows it there without
+        // stealing focus from the currently focused monitor.
         ok = m_hypr->switchToWorkspaceOnMonitor(wsId, monitors[i].name) && ok;
     }
 

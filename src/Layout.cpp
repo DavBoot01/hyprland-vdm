@@ -86,7 +86,7 @@ std::string CLayout::toJson(bool detailed) const {
         if (detailed)
             vdesks.push_back(json::parse(vd.toStringDetailed(true, true)));
         else
-            vdesks.push_back(json::parse(vd.toString(false, true)));
+            vdesks.push_back(json::parse(vd.toString(true, true)));
     }
     j["virtualDesktops"] = vdesks;
     return j.dump(4);

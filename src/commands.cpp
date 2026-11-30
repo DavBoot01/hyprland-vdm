@@ -1,5 +1,6 @@
 #include "commands.hpp"
 
+#include "HyprlandUtils.hpp"
 #include "VirtualDesktopManager.hpp"
 #include "globals.hpp"
 
@@ -10,15 +11,18 @@ using json = nlohmann::json;
 // #include "JsonUtils.hpp"
 #include "LoggerFacade.hpp"
 
+#include <array>
+#include <format>
+#include <hyprutils/string/VarList.hpp>
 #include <string>
 
 using namespace Hyprutils::String;
 
 namespace VDM::Commands {
 
-std::string handleDbgPluginInfo(eHyprCtlOutputFormat format, std::string args) {
+std::string handleDbgPluginInfo(OutputFormat format, const std::string &args) {
     (void)args;
-    if (format == eHyprCtlOutputFormat::FORMAT_JSON) {
+    if (format == OutputFormat::FORMAT_JSON) {
         nlohmann::json j;
         j["status"] = "ok";
         j["plugin"] = PLUGIN_NAME;
@@ -31,13 +35,12 @@ std::string handleDbgPluginInfo(eHyprCtlOutputFormat format, std::string args) {
     return ss.str();
 }
 
-std::string handleVirtualDesktopList(eHyprCtlOutputFormat format, std::string args) {
+std::string handleVirtualDesktopList(OutputFormat format, const std::string &args) {
     (void)args;
 
     auto &mgr = VDM::CVirtualDesktopManager::getInstance();
-    const std::string state = mgr.toString(true);
 
-    if (format == eHyprCtlOutputFormat::FORMAT_JSON) {
+    if (format == OutputFormat::FORMAT_JSON) {
         nlohmann::json j;
         j["status"] = "ok";
         j["vdeskCount"] = mgr.getVirtualDesktopCount();
@@ -45,12 +48,10 @@ std::string handleVirtualDesktopList(eHyprCtlOutputFormat format, std::string ar
         return j.dump(4);
     }
 
-    return state + "\n";
+    return mgr.toString(true) + "\n";
 }
 
-std::string handleVirtualDesktopInfo(eHyprCtlOutputFormat format, std::string args) {
-    (void)args;
-
+std::string handleVirtualDesktopInfo(OutputFormat format, const std::string &args) {
     auto &mgr = VDM::CVirtualDesktopManager::getInstance();
     const int vdeskCount = mgr.getVirtualDesktopCount();
 
@@ -65,7 +66,7 @@ std::string handleVirtualDesktopInfo(eHyprCtlOutputFormat format, std::string ar
     }
 
     if (vId < 1 || vId > vdeskCount) {
-        if (format == eHyprCtlOutputFormat::FORMAT_JSON) {
+        if (format == OutputFormat::FORMAT_JSON) {
             nlohmann::json j;
             j["status"] = "error";
             std::stringstream ss;
@@ -80,7 +81,7 @@ std::string handleVirtualDesktopInfo(eHyprCtlOutputFormat format, std::string ar
 
     const auto *vd = mgr.getLayout().getVirtualDesktopById(vId);
     if (!vd) {
-        if (format == eHyprCtlOutputFormat::FORMAT_JSON) {
+        if (format == OutputFormat::FORMAT_JSON) {
             nlohmann::json j;
             j["status"] = "error";
             j["message"] = "Virtual desktop not found";
@@ -89,9 +90,8 @@ std::string handleVirtualDesktopInfo(eHyprCtlOutputFormat format, std::string ar
         return std::string("Error: Virtual desktop not found\n");
     }
 
-    const std::string state =
-        vd->toStringDetailed(format == eHyprCtlOutputFormat::FORMAT_JSON, true);
-    if (format == eHyprCtlOutputFormat::FORMAT_JSON) {
+    const std::string state = vd->toStringDetailed(format == OutputFormat::FORMAT_JSON, true);
+    if (format == OutputFormat::FORMAT_JSON) {
         nlohmann::json j;
         j["status"] = "ok";
         j["vdeskId"] = vId;
@@ -102,9 +102,9 @@ std::string handleVirtualDesktopInfo(eHyprCtlOutputFormat format, std::string ar
     return state + "\n";
 }
 
-std::string handleVirtualDesktopLayout(eHyprCtlOutputFormat format, std::string args) {
+std::string handleVirtualDesktopLayout(OutputFormat format, const std::string &args) {
     auto &mgr = VDM::CVirtualDesktopManager::getInstance();
-    const bool wantJson = format == eHyprCtlOutputFormat::FORMAT_JSON;
+    const bool wantJson = format == OutputFormat::FORMAT_JSON;
 
     CVarList vars(args, 0, 's');
     bool all = false;
@@ -117,7 +117,7 @@ std::string handleVirtualDesktopLayout(eHyprCtlOutputFormat format, std::string 
     const std::string layout =
         all ? mgr.getLayout().toStringDetailed(wantJson) : mgr.getLayout().toString(wantJson);
 
-    if (format == eHyprCtlOutputFormat::FORMAT_JSON) {
+    if (format == OutputFormat::FORMAT_JSON) {
         nlohmann::json j;
         j["status"] = "ok";
         j["detailed"] = all;
@@ -128,7 +128,7 @@ std::string handleVirtualDesktopLayout(eHyprCtlOutputFormat format, std::string 
     return layout + "\n";
 }
 
-std::string handleMonitorInfo(eHyprCtlOutputFormat format, const std::string args) {
+std::string handleMonitorInfo(OutputFormat format, const std::string &args) {
     CVarList vars(args, 0, 's');
     std::string monitorId = "0";
     if (vars.size() > 1)
@@ -136,7 +136,7 @@ std::string handleMonitorInfo(eHyprCtlOutputFormat format, const std::string arg
 
     auto &hypr = CHyprlandUtils::get();
     if (!hypr.isInitialized()) {
-        if (format == eHyprCtlOutputFormat::FORMAT_JSON) {
+        if (format == OutputFormat::FORMAT_JSON) {
             nlohmann::json j;
             j["status"] = "error";
             j["message"] = "Hyprland utils not initialized";
@@ -147,7 +147,7 @@ std::string handleMonitorInfo(eHyprCtlOutputFormat format, const std::string arg
 
     auto monitorOpt = hypr.getMonitorInfo(monitorId);
     if (!monitorOpt) {
-        if (format == eHyprCtlOutputFormat::FORMAT_JSON) {
+        if (format == OutputFormat::FORMAT_JSON) {
             nlohmann::json j;
             j["status"] = "error";
             std::stringstream ss;
@@ -161,7 +161,7 @@ std::string handleMonitorInfo(eHyprCtlOutputFormat format, const std::string arg
     }
 
     auto monitor = *monitorOpt;
-    if (format == eHyprCtlOutputFormat::FORMAT_JSON) {
+    if (format == OutputFormat::FORMAT_JSON) {
         nlohmann::json j;
         j["status"] = "ok";
         j["id"] = monitor.id;
@@ -197,52 +197,73 @@ std::string handleMonitorInfo(eHyprCtlOutputFormat format, const std::string arg
     }
 }
 
-Hyprutils::Memory::CSharedPointer<SHyprCtlCommand>
-registerHyprCtlCommand(HANDLE handle, const char *name,
-                       std::function<std::string(eHyprCtlOutputFormat, std::string)> fn,
-                       bool exact) {
-    (void)handle;
+namespace {
 
-    SHyprCtlCommand cmd;
-    cmd.name = name;
-    cmd.fn = fn;
-    cmd.exact = exact;
+using Handler = std::string (*)(OutputFormat, const std::string &);
 
-    auto ptr = HyprlandAPI::registerHyprCtlCommand(handle, cmd);
-    if (!ptr) {
-        std::stringstream ss;
-        ss << "Failed to register hyprctl command: " << name;
-        HyprlandAPI::addNotification(handle, ss.str(), CHyprColor(0.8, 0.2, 0.2, 1.0), 5000);
+struct SCommandDef {
+    const char *name;
+    IPC::Socket1::eCommandMatch match;
+    Handler handler;
+};
+
+constexpr std::array<SCommandDef, 5> COMMAND_DEFS = {{
+    {CMD_VDMINFO, IPC::Socket1::COMMAND_MATCH_EXACT, &handleDbgPluginInfo},
+    {CMD_VDLIST, IPC::Socket1::COMMAND_MATCH_EXACT, &handleVirtualDesktopList},
+    {CMD_VDLAYOUT, IPC::Socket1::COMMAND_MATCH_PREFIX, &handleVirtualDesktopLayout},
+    {CMD_VDINFO, IPC::Socket1::COMMAND_MATCH_PREFIX, &handleVirtualDesktopInfo},
+    {CMD_PRINTMONITORINFO, IPC::Socket1::COMMAND_MATCH_PREFIX, &handleMonitorInfo},
+}};
+
+// Handles returned by Hyprland, required to unregister the commands on unload.
+std::vector<SP<IPC::Socket1::SCommand>> g_registeredCommands;
+
+// Handlers run inside the compositor process: an escaping exception would take
+// Hyprland down, so every handler is fenced here.
+IPC::Socket1::SResponse safeInvoke(Handler handler, const IPC::Socket1::SRequest &request) {
+    try {
+        return IPC::Socket1::SResponse{handler(request.format, request.command)};
+    } catch (const std::exception &e) {
+        AppLog::logError(std::format("hyprctl handler threw: {}", e.what()));
+        if (request.format == OutputFormat::FORMAT_JSON) {
+            nlohmann::json j;
+            j["status"] = "error";
+            j["message"] = e.what();
+            return IPC::Socket1::SResponse{j.dump(4)};
+        }
+        return IPC::Socket1::SResponse{std::format("Error: {}\n", e.what())};
+    } catch (...) {
+        AppLog::logError("hyprctl handler threw an unknown exception");
+        return IPC::Socket1::SResponse{"Error: internal error\n"};
     }
-    return ptr;
 }
 
+} // namespace
+
 void registerAll(HANDLE handle) {
-    for (const auto &cmd : PLUGIN_COMMANDS) {
-        // Register the command and store the returned shared pointer (SP)
-        // This pointer is required for proper unregistration later
-        auto pCmd = registerHyprCtlCommand(handle, cmd.name.c_str(), cmd.fn, cmd.exact);
-        if (pCmd)
-            m_vRegisteredCommands.push_back(pCmd);
+    for (const auto &def : COMMAND_DEFS) {
+        IPC::Socket1::SCommand cmd{
+            .name = def.name,
+            .match = def.match,
+            .handler =
+                [h = def.handler](const IPC::Socket1::SRequest &r) { return safeInvoke(h, r); },
+        };
 
-        // registerHyprCtlCommand(cmd.name.c_str(), cmd.fn, cmd.exact);
+        auto ptr = HyprlandAPI::registerHyprCtlCommand(handle, std::move(cmd));
+        if (!ptr) {
+            CHyprlandUtils::get().notify(
+                CHyprlandUtils::NotificationLevel::Error,
+                std::format("Failed to register hyprctl command: {}", def.name), 5000);
+            continue;
+        }
+        g_registeredCommands.push_back(std::move(ptr));
     }
-
-    HyprlandAPI::addNotification(handle, "[VDM] Commands registered",
-                                 CHyprColor(0.2, 0.8, 0.2, 1.0), 2000);
 }
 
 void unregisterAll(HANDLE handle) {
-    for (auto &pCmd : m_vRegisteredCommands) {
-        // Unregister using the stored SharedPointer as required by the v0.52.2 API
-        // This ensures the socket is cleaned up and prevents memory leaks or crashes
-        HyprlandAPI::unregisterHyprCtlCommand(handle, pCmd);
-    }
-
-    m_vRegisteredCommands.clear();
-
-    HyprlandAPI::addNotification(handle, "[VDM] Commands unregistered",
-                                 CHyprColor(0.8, 0.2, 0.2, 1.0), 2000);
+    for (auto &cmd : g_registeredCommands)
+        HyprlandAPI::unregisterHyprCtlCommand(handle, cmd);
+    g_registeredCommands.clear();
 }
 
 } // namespace VDM::Commands

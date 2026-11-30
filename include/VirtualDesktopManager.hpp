@@ -86,6 +86,9 @@ private:
     CHyprlandUtils *m_hypr = nullptr;
     CLayout m_layout;
 
+    // Hyprland wipes workspace rules on config reload; re-sync to re-install ours.
+    CHyprSignalListener m_configReloadListener;
+
     std::vector<CHyprlandUtils::MonitorInfo> getSortedMonitors() const;
     CHyprlandUtils::WorkspaceId computeWorkspaceIdFor(int desktopId, size_t monitorIndex) const;
 };

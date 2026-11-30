@@ -9,31 +9,106 @@
  * of the plugin.
  */
 
-#include <hyprland/src/Compositor.hpp>
-#include <hyprland/src/desktop/Workspace.hpp>
-#include <hyprland/src/helpers/Monitor.hpp>
-#include <hyprland/src/layout/LayoutManager.hpp>
+#include <hyprland/src/config/shared/workspace/WorkspaceRuleManager.hpp>
+#include <hyprland/src/desktop/state/FocusState.hpp>
+#include <hyprland/src/event/EventBus.hpp>
+#include <hyprland/src/managers/fullscreen/FullscreenController.hpp>
+#include <hyprland/src/output/Monitor.hpp>
+#include <hyprland/src/state/MonitorState.hpp>
+#include <hyprland/src/state/workspace/PlacementController.hpp>
+#include <hyprland/src/state/workspace/State.hpp>
+#include <hyprland/src/workspace/RegularWorkspace.hpp>
 
 #include <algorithm>
 #include <charconv>
 #include <format>
+#include <limits>
 #include <string>
+#include <unordered_map>
 
 namespace VDM {
 
 namespace {
-static bool applyWorkspacePersistentFlag(const PHLWORKSPACE &workspace, bool persistent) {
-    if (!workspace)
-        return false;
 
-    // Hyprland internals evolve; use the public API when available.
-    if constexpr (requires { workspace->setPersistent(persistent); }) {
-        workspace->setPersistent(persistent);
-        return true;
+using WorkspaceId = CHyprlandUtils::WorkspaceId;
+
+// Workspace rules owned by the plugin, keyed by workspace id. Kept here rather than
+// in the class so the public header stays free of Hyprland config internals.
+std::unordered_map<WorkspaceId, SP<Config::CWorkspaceRule>> g_managedRules;
+
+/** @brief Hyprland's workspace registry, or nullptr before/after compositor lifetime. */
+State::Workspace::CState *workspaceState() {
+    return State::Workspace::state().get();
+}
+
+/** @brief Hyprland's monitor registry, or nullptr before/after compositor lifetime. */
+State::CMonitorStateTracker *monitorState() {
+    return State::monitorState().get();
+}
+
+/** @brief Converts a plugin workspace id into Hyprland's numbered id (must be 1..UINT32_MAX). */
+std::optional<Workspace::SWorkspaceNumberedID> toNumberedID(WorkspaceId id) {
+    if (id < 1 ||
+        id > static_cast<WorkspaceId>(std::numeric_limits<Workspace::WorkspaceIDContainer>::max()))
+        return std::nullopt;
+    return Workspace::SWorkspaceNumberedID{static_cast<Workspace::WorkspaceIDContainer>(id)};
+}
+
+/** @brief Plugin-facing id of a workspace: its number, or -1 for named/special workspaces. */
+WorkspaceId toPluginID(const PHLWORKSPACE &workspace) {
+    const auto numbered = workspace->numberedID();
+    return numbered ? static_cast<WorkspaceId>(*numbered) : -1;
+}
+
+/** @brief Looks up a numbered workspace. */
+PHLWORKSPACE findWorkspace(WorkspaceId id) {
+    auto *state = workspaceState();
+    const auto numbered = toNumberedID(id);
+    if (!state || !numbered)
+        return nullptr;
+    return state->query().numbered(*numbered).run();
+}
+
+/** @brief Whether the monitor is a real, usable output (not a placeholder/fallback). */
+bool isUsableMonitor(const PHLMONITOR &monitor) {
+    return monitor && monitor->m_id >= 0 && !monitor->m_name.empty() &&
+           !monitor->m_isUnsafeFallback;
+}
+
+/** @brief Focused monitor, falling back to the first usable one. */
+PHLMONITOR focusedMonitor() {
+    if (auto focus = Desktop::focusState(); focus) {
+        if (auto monitor = focus->monitor(); isUsableMonitor(monitor))
+            return monitor;
     }
 
-    // Unknown Hyprland version/ABI: we cannot set persistence.
-    return false;
+    if (auto *state = monitorState()) {
+        for (const auto &monitor : state->monitors()) {
+            if (isUsableMonitor(monitor))
+                return monitor;
+        }
+    }
+    return nullptr;
+}
+
+bool isActiveOnAnyMonitor(const PHLWORKSPACE &workspace) {
+    auto *state = monitorState();
+    if (!state || !workspace)
+        return false;
+
+    return std::ranges::any_of(state->monitors(), [&](const PHLMONITOR &monitor) {
+        return monitor && monitor->m_activeWorkspace == workspace;
+    });
+}
+
+bool applyWorkspacePersistentFlag(const PHLWORKSPACE &workspace, bool persistent) {
+    // Only regular (numbered/named) workspaces support persistence; special ones do not.
+    const auto regular = dynamicPointerCast<Workspace::CRegularWorkspace>(workspace);
+    if (!regular)
+        return false;
+
+    regular->setPersistent(persistent);
+    return true;
 }
 
 /**
@@ -83,26 +158,68 @@ std::optional<CHyprlandUtils::MonitorId> tryParseMonitorId(std::string_view sele
  *
  * Selector can be either a monitor name or a numeric id.
  */
-Hyprutils::Memory::CSharedPointer<CMonitor> getMonitorBySelector(std::string_view selector) {
-    if (!g_pCompositor)
-        return {};
+PHLMONITOR getMonitorBySelector(std::string_view selector) {
+    auto *state = monitorState();
+    if (!state || selector.empty())
+        return nullptr;
 
     // Try by name first.
-    if (auto monByName = g_pCompositor->getMonitorFromName(std::string(selector)); monByName) {
-        if (monByName->m_id < 0 || monByName->m_name.empty())
-            return {};
+    if (auto monByName = state->query().name(selector).run(); isUsableMonitor(monByName))
         return monByName;
-    }
 
     // Then try as numeric id.
     if (const auto id = tryParseMonitorId(selector); id.has_value()) {
-        auto monById = g_pCompositor->getMonitorFromID(*id);
-        if (!monById || monById->m_id < 0 || monById->m_name.empty())
-            return {};
-        return monById;
+        if (auto monById = state->query().id(static_cast<MONITORID>(*id)).run();
+            isUsableMonitor(monById))
+            return monById;
     }
 
-    return {};
+    return nullptr;
+}
+
+/** @brief Fills a MonitorInfo snapshot. */
+CHyprlandUtils::MonitorInfo makeMonitorInfo(const PHLMONITOR &monitor) {
+    CHyprlandUtils::MonitorInfo info;
+    info.id = monitor->m_id;
+    info.name = monitor->m_name;
+    info.description = monitor->m_description;
+    info.width = static_cast<int32_t>(monitor->m_size.x);
+    info.height = static_cast<int32_t>(monitor->m_size.y);
+    info.refreshRate = monitor->m_refreshRate;
+    info.x = static_cast<int32_t>(monitor->m_position.x);
+    info.y = static_cast<int32_t>(monitor->m_position.y);
+
+    if (const auto &active = monitor->m_activeWorkspace; active) {
+        info.activeWorkspaceID = toPluginID(active);
+        info.activeWorkspaceName = active->displayName();
+    } else {
+        info.activeWorkspaceID = -1;
+        info.activeWorkspaceName = "";
+    }
+
+    if (auto *state = workspaceState()) {
+        for (const auto &workspace : state->workspaces()) {
+            if (workspace->monitorID() == monitor->m_id && workspace->numberedID())
+                info.workspaces.push_back(toPluginID(workspace.lock()));
+        }
+    }
+    return info;
+}
+
+/** @brief Fills a WorkspaceInfo snapshot. */
+CHyprlandUtils::WorkspaceInfo makeWorkspaceInfo(const PHLWORKSPACE &workspace) {
+    CHyprlandUtils::WorkspaceInfo info;
+    info.id = toPluginID(workspace);
+    info.name = workspace->displayName();
+    info.monitorID = workspace->monitorID();
+
+    const auto monitor = workspace->m_monitor.lock();
+    info.monitorName = monitor ? monitor->m_name : "unknown";
+    info.windowCount = workspace->getWindowCount();
+    info.isActive = isActiveOnAnyMonitor(workspace);
+    info.hasFullscreen =
+        Fullscreen::controller() && Fullscreen::controller()->hasFullscreen(workspace);
+    return info;
 }
 
 } // namespace
@@ -171,141 +288,134 @@ void CHyprlandUtils::notify(NotificationLevel level, std::string_view message,
 }
 
 CHyprlandUtils::WorkspaceId CHyprlandUtils::createWorkspace(std::optional<WorkspaceId> id,
-                                                            std::string_view name, bool silent) {
-    if (!g_pCompositor || !m_hHandle)
+                                                            std::string_view name, bool silent,
+                                                            std::string_view monitorSelector,
+                                                            bool persistent) {
+    auto *state = workspaceState();
+    if (!state || !m_hHandle)
         return -1;
 
     const WorkspaceId workspaceID = id.value_or(getNextAvailableWorkspaceID());
-    if (workspaceExists(workspaceID)) {
+    const auto numbered = toNumberedID(workspaceID);
+    if (!numbered) {
+        notify(NotificationLevel::Error, std::format("Invalid workspace id {}", workspaceID));
+        return -1;
+    }
+
+    if (findWorkspace(workspaceID)) {
         notify(NotificationLevel::Warn, std::format("Workspace {} already exists", workspaceID));
         return -1;
     }
 
-    auto activeMonitor = g_pCompositor->getMonitorFromCursor();
-    if (!activeMonitor) {
-        // Fallback: first real monitor
-        for (const auto &mon : g_pCompositor->m_realMonitors) {
-            if (mon) {
-                activeMonitor = mon;
-                break;
-            }
-        }
-    }
-
-    if (!activeMonitor) {
-        notify(NotificationLevel::Error, "No active monitor found");
+    const auto monitor =
+        monitorSelector.empty() ? focusedMonitor() : getMonitorBySelector(monitorSelector);
+    if (!monitor) {
+        notify(NotificationLevel::Error,
+               monitorSelector.empty() ? std::string("No active monitor found")
+                                       : std::format("Monitor {} not found", monitorSelector));
         return -1;
     }
 
-    auto pMonitor = g_pCompositor->getMonitorFromID(activeMonitor->m_id);
-    if (!pMonitor) {
-        notify(NotificationLevel::Error, "Active monitor disappeared before workspace creation");
-        return -1;
-    }
-    const std::string wsName = name.empty() ? std::to_string(workspaceID) : std::string(name);
-
-    auto workspace = CWorkspace::create(workspaceID, pMonitor, wsName);
+    // Hyprland only keeps weak references to workspaces: this local is the sole
+    // strong reference until the workspace is made persistent or shown on a monitor.
+    auto workspace = state->createNumbered(*numbered, monitor, std::string(name));
     if (!workspace) {
         notify(NotificationLevel::Error, std::format("Failed to create workspace {}", workspaceID));
         return -1;
     }
 
+    if (persistent)
+        applyWorkspacePersistentFlag(workspace, true);
+
+    // Emits workspace.createdLate (IPC "createworkspace") now that setup is complete.
+    workspace->ready();
+
     if (!silent)
         notify(NotificationLevel::Info,
-               std::format("Created workspace {} ({})", workspaceID, wsName));
+               std::format("Created workspace {} ({})", workspaceID, workspace->displayName()));
 
     return workspaceID;
 }
 
 bool CHyprlandUtils::deleteWorkspace(WorkspaceId id) {
-    if (!g_pCompositor || !m_hHandle)
+    if (!m_hHandle)
         return false;
 
-    auto workspace = g_pCompositor->getWorkspaceByID(id);
+    auto workspace = findWorkspace(id);
     if (!workspace) {
         notify(NotificationLevel::Warn, std::format("Workspace {} not found", id));
         return false;
     }
 
-    const int windowCount = workspace->getWindows();
+    const int windowCount = workspace->getWindowCount();
     if (windowCount > 0) {
         notify(NotificationLevel::Warn,
                std::format("Cannot delete workspace {} - contains {} windows", id, windowCount));
         return false;
     }
 
-    for (const auto &monitor : g_pCompositor->m_realMonitors) {
-        if (!monitor)
-            continue;
-
-        auto activeWS = monitor->m_activeWorkspace;
-        if (activeWS && activeWS->m_id == id) {
-            notify(NotificationLevel::Warn, std::format("Cannot delete active workspace {}", id));
-            return false;
-        }
+    if (isActiveOnAnyMonitor(workspace)) {
+        notify(NotificationLevel::Warn, std::format("Cannot delete active workspace {}", id));
+        return false;
     }
 
-    // Hyprland handles actual cleanup when the workspace is no longer referenced.
-    workspace.reset();
+    // Hyprland destroys a workspace once nothing holds a strong reference to it.
+    // Dropping the persistence self-reference is what actually releases it.
+    applyWorkspacePersistentFlag(workspace, false);
 
     notify(NotificationLevel::Info, std::format("Workspace {} marked for deletion", id));
     return true;
 }
 
 bool CHyprlandUtils::switchToWorkspace(WorkspaceId id) {
-    if (!g_pCompositor || !m_hHandle)
+    const auto monitor = focusedMonitor();
+    if (!monitor)
         return false;
-
-    auto workspace = g_pCompositor->getWorkspaceByID(id);
-    if (!workspace) {
-        const auto newID = createWorkspace(id);
-        if (newID == -1)
-            return false;
-
-        workspace = g_pCompositor->getWorkspaceByID(newID);
-        if (!workspace)
-            return false;
-    }
-
-    if (auto monitor = g_pCompositor->getMonitorFromCursor();
-        monitor && monitor->m_id >= 0 && !monitor->m_name.empty()) {
-        monitor->changeWorkspace(id);
-        return true;
-    }
-
-    return false;
+    return switchToWorkspaceOnMonitor(id, monitor->m_name);
 }
 
 bool CHyprlandUtils::switchToWorkspaceOnMonitor(WorkspaceId workspaceID,
                                                 std::string_view monitorSelector) {
-    if (!g_pCompositor || !m_hHandle)
+    auto *state = workspaceState();
+    if (!state || !m_hHandle)
         return false;
 
-    // Ensure workspace exists.
-    auto workspace = g_pCompositor->getWorkspaceByID(workspaceID);
+    const auto monitor = getMonitorBySelector(monitorSelector);
+    if (!monitor)
+        return false;
+
+    auto workspace = findWorkspace(workspaceID);
     if (!workspace) {
-        const auto newID = createWorkspace(workspaceID);
-        if (newID == -1)
+        if (createWorkspace(workspaceID, "", /*silent=*/true, monitor->m_name) == -1)
             return false;
-        workspace = g_pCompositor->getWorkspaceByID(newID);
+        workspace = findWorkspace(workspaceID);
         if (!workspace)
             return false;
     }
 
-    auto monitor = getMonitorBySelector(monitorSelector);
-    if (!monitor)
-        return false;
+    if (monitor->m_activeWorkspace == workspace)
+        return true;
 
-    monitor->changeWorkspace(workspaceID);
+    if (workspace->m_monitor.lock() != monitor) {
+        if (auto &placement = State::Workspace::placementController(); placement)
+            placement->moveWorkspaceToMonitor(workspace, monitor, /*noWarpCursor=*/true,
+                                              /*carryFocus=*/false);
+    }
+
+    // Only steal focus if this monitor already had it.
+    const auto focus = Desktop::focusState();
+    const bool noFocus = !focus || focus->monitor() != monitor;
+    monitor->changeWorkspace(workspace, /*internal=*/false, /*noMouseMove=*/true, noFocus);
+    workspace->ready();
     return true;
 }
 
 bool CHyprlandUtils::moveWorkspaceToMonitor(WorkspaceId workspaceID,
                                             std::string_view monitorSelector, bool silent) {
-    if (!g_pCompositor || !m_hHandle)
+    if (!m_hHandle)
         return false;
 
-    auto workspace = g_pCompositor->getWorkspaceByID(workspaceID);
+    auto workspace = findWorkspace(workspaceID);
     if (!workspace) {
         notify(NotificationLevel::Warn, std::format("Workspace {} not found", workspaceID));
         return false;
@@ -317,13 +427,15 @@ bool CHyprlandUtils::moveWorkspaceToMonitor(WorkspaceId workspaceID,
         return false;
     }
 
-    auto pMonitor = g_pCompositor->getMonitorFromID(monitor->m_id);
-    if (!pMonitor) {
-        notify(NotificationLevel::Warn,
-               std::format("Monitor {} disappeared before workspace move", monitorSelector));
+    if (workspace->m_monitor.lock() == monitor)
+        return true;
+
+    auto &placement = State::Workspace::placementController();
+    if (!placement)
         return false;
-    }
-    g_pCompositor->moveWorkspaceToMonitor(workspace, pMonitor);
+
+    placement->moveWorkspaceToMonitor(workspace, monitor, /*noWarpCursor=*/true,
+                                      /*carryFocus=*/false);
 
     if (!silent)
         notify(NotificationLevel::Info,
@@ -333,191 +445,125 @@ bool CHyprlandUtils::moveWorkspaceToMonitor(WorkspaceId workspaceID,
 }
 
 bool CHyprlandUtils::renameWorkspace(WorkspaceId id, std::string_view newName) {
-    if (!g_pCompositor || !m_hHandle)
+    if (!m_hHandle)
         return false;
 
-    auto workspace = g_pCompositor->getWorkspaceByID(id);
+    auto workspace = findWorkspace(id);
     if (!workspace) {
         notify(NotificationLevel::Warn, std::format("Workspace {} not found", id));
         return false;
     }
 
-    workspace->m_name = std::string(newName);
+    workspace->rename(std::string(newName));
 
     notify(NotificationLevel::Info, std::format("Renamed workspace {} to '{}'", id, newName));
     return true;
 }
 
 bool CHyprlandUtils::setWorkspacePersistent(WorkspaceId id, bool persistent) {
-    if (!g_pCompositor)
+    return applyWorkspacePersistentFlag(findWorkspace(id), persistent);
+}
+
+bool CHyprlandUtils::setManagedWorkspaceRule(WorkspaceId id, std::string_view monitorName,
+                                             std::string_view defaultName) {
+    auto &ruleMgr = Config::workspaceRuleMgr();
+    if (!ruleMgr || !toNumberedID(id) || monitorName.empty())
         return false;
 
-    auto workspace = g_pCompositor->getWorkspaceByID(id);
-    if (!workspace)
+    const auto apply = [&](Config::CWorkspaceRule &rule) {
+        rule.m_monitor = std::string(monitorName);
+        rule.m_isPersistent = true;
+        if (!defaultName.empty())
+            rule.m_defaultName = std::string(defaultName);
+    };
+
+    // Our rule survives until the next config reload, which clears all rules.
+    if (const auto it = g_managedRules.find(id); it != g_managedRules.end() && it->second) {
+        if (std::ranges::contains(ruleMgr->getAllWorkspaceRules(), it->second)) {
+            apply(*it->second);
+            it->second->setEnabled(true);
+            return true;
+        }
+    }
+
+    // Always add a separate rule (never replaceOrAdd): merging into a user rule for
+    // the same workspace would make us mutate - and later disable - the user's rule.
+    Config::CWorkspaceRule rule;
+    rule.m_workspaceString = std::to_string(id);
+    apply(rule);
+
+    auto added = ruleMgr->add(std::move(rule));
+    if (!added)
         return false;
 
-    // Best-effort; if unsupported by this Hyprland version, return false.
-    return applyWorkspacePersistentFlag(workspace, persistent);
+    g_managedRules[id] = std::move(added);
+    return true;
+}
+
+void CHyprlandUtils::releaseManagedWorkspaceRules() {
+    for (auto &[id, rule] : g_managedRules) {
+        if (rule)
+            rule->setEnabled(false);
+        (void)setWorkspacePersistent(id, false);
+    }
+    g_managedRules.clear();
+}
+
+CHyprSignalListener CHyprlandUtils::onConfigReloaded(std::function<void()> callback) const {
+    auto &bus = Event::bus();
+    if (!bus || !callback)
+        return nullptr;
+    return bus->m_events.config.reloaded.listen(std::move(callback));
 }
 
 std::vector<CHyprlandUtils::WorkspaceInfo> CHyprlandUtils::getAllWorkspaces() const {
     std::vector<WorkspaceInfo> workspaces;
 
-    if (!g_pCompositor)
+    auto *state = workspaceState();
+    if (!state)
         return workspaces;
 
-    for (auto &workspace : g_pCompositor->getWorkspaces()) {
-        if (!workspace)
-            continue;
-
-        WorkspaceInfo info;
-        info.id = workspace->m_id;
-        info.name = workspace->m_name;
-        info.monitorID = workspace->monitorID();
-
-        auto monitor = g_pCompositor->getMonitorFromID(workspace->monitorID());
-        info.monitorName = monitor ? monitor->m_name : "unknown";
-
-        info.windowCount = workspace->getWindows();
-
-        info.isActive = false;
-        for (const auto &mon : g_pCompositor->m_realMonitors) {
-            if (!mon)
-                continue;
-
-            auto activeWS = mon->m_activeWorkspace;
-            if (activeWS && activeWS->m_id == workspace->m_id) {
-                info.isActive = true;
-                break;
-            }
-        }
-
-        info.hasFullscreen = workspace->m_hasFullscreenWindow;
-        workspaces.push_back(std::move(info));
-    }
+    for (const auto &workspace : state->workspaces())
+        workspaces.push_back(makeWorkspaceInfo(workspace.lock()));
 
     return workspaces;
 }
 
 std::optional<CHyprlandUtils::WorkspaceInfo>
 CHyprlandUtils::getWorkspaceInfo(WorkspaceId id) const {
-    if (!g_pCompositor)
-        return std::nullopt;
-
-    auto workspace = g_pCompositor->getWorkspaceByID(id);
+    auto workspace = findWorkspace(id);
     if (!workspace)
         return std::nullopt;
-
-    WorkspaceInfo info;
-    info.id = workspace->m_id;
-    info.name = workspace->m_name;
-    info.monitorID = workspace->monitorID();
-
-    auto monitor = g_pCompositor->getMonitorFromID(workspace->monitorID());
-    info.monitorName = monitor ? monitor->m_name : "unknown";
-
-    info.windowCount = workspace->getWindows();
-
-    info.isActive = false;
-    for (const auto &mon : g_pCompositor->m_realMonitors) {
-        if (!mon)
-            continue;
-
-        auto activeWS = mon->m_activeWorkspace;
-        if (activeWS && activeWS->m_id == workspace->m_id) {
-            info.isActive = true;
-            break;
-        }
-    }
-
-    info.hasFullscreen = workspace->m_hasFullscreenWindow;
-    return info;
+    return makeWorkspaceInfo(workspace);
 }
 
 CHyprlandUtils::WorkspaceId CHyprlandUtils::getActiveWorkspaceID() const {
-    if (!g_pCompositor)
+    const auto monitor = focusedMonitor();
+    if (!monitor || !monitor->m_activeWorkspace)
         return -1;
-
-    auto mon = g_pCompositor->getMonitorFromCursor();
-    if (!mon) {
-        for (const auto &m : g_pCompositor->m_realMonitors) {
-            if (m) {
-                mon = m;
-                break;
-            }
-        }
-    }
-
-    if (!mon)
-        return -1;
-
-    auto workspace = mon->m_activeWorkspace;
-    if (!workspace)
-        return -1;
-
-    return workspace->m_id;
+    return toPluginID(monitor->m_activeWorkspace);
 }
 
 std::vector<CHyprlandUtils::WorkspaceId>
 CHyprlandUtils::getWorkspacesOnMonitor(std::string_view monitorSelector) const {
-    std::vector<WorkspaceId> workspaceIDs;
-
-    if (!g_pCompositor)
-        return workspaceIDs;
-    auto monitor = getMonitorBySelector(monitorSelector);
+    const auto monitor = getMonitorBySelector(monitorSelector);
     if (!monitor)
-        return workspaceIDs;
-
-    for (auto &workspace : g_pCompositor->getWorkspaces()) {
-        if (workspace && workspace->monitorID() == monitor->m_id) {
-            workspaceIDs.push_back(workspace->m_id);
-        }
-    }
-
-    return workspaceIDs;
+        return {};
+    return makeMonitorInfo(monitor).workspaces;
 }
 
 std::vector<CHyprlandUtils::MonitorInfo> CHyprlandUtils::getAllMonitors() const {
     std::vector<MonitorInfo> monitors;
 
-    if (!g_pCompositor)
+    auto *state = monitorState();
+    if (!state)
         return monitors;
 
-    for (const auto &monitor : g_pCompositor->m_realMonitors) {
-        if (!monitor)
-            continue;
-
+    for (const auto &monitor : state->monitors()) {
         // Hyprland can keep placeholder/invalid monitors around (e.g. fallback/unset).
         // Filter them out for a cleaner and more stable external API.
-        if (monitor->m_id < 0 || monitor->m_name.empty())
-            continue;
-
-        MonitorInfo info;
-        info.id = monitor->m_id;
-        info.name = monitor->m_name;
-        info.description = monitor->m_description;
-        info.width = monitor->m_size.x;
-        info.height = monitor->m_size.y;
-        info.refreshRate = monitor->m_refreshRate;
-        info.x = monitor->m_position.x;
-        info.y = monitor->m_position.y;
-
-        auto activeWorkspace = monitor->m_activeWorkspace;
-        if (activeWorkspace) {
-            info.activeWorkspaceID = activeWorkspace->m_id;
-            info.activeWorkspaceName = activeWorkspace->m_name;
-        } else {
-            info.activeWorkspaceID = -1;
-            info.activeWorkspaceName = "";
-        }
-
-        for (auto &workspace : g_pCompositor->getWorkspaces()) {
-            if (workspace && workspace->monitorID() == monitor->m_id) {
-                info.workspaces.push_back(workspace->m_id);
-            }
-        }
-
-        monitors.push_back(std::move(info));
+        if (isUsableMonitor(monitor))
+            monitors.push_back(makeMonitorInfo(monitor));
     }
 
     return monitors;
@@ -525,81 +571,34 @@ std::vector<CHyprlandUtils::MonitorInfo> CHyprlandUtils::getAllMonitors() const 
 
 std::optional<CHyprlandUtils::MonitorInfo>
 CHyprlandUtils::getMonitorInfo(std::string_view monitorSelector) const {
-    auto monitor = getMonitorBySelector(monitorSelector);
+    const auto monitor = getMonitorBySelector(monitorSelector);
     if (!monitor)
         return std::nullopt;
-
-    if (monitor->m_id < 0 || monitor->m_name.empty())
-        return std::nullopt;
-
-    MonitorInfo info;
-    info.id = monitor->m_id;
-    info.name = monitor->m_name;
-    info.description = monitor->m_description;
-    info.width = monitor->m_size.x;
-    info.height = monitor->m_size.y;
-    info.refreshRate = monitor->m_refreshRate;
-    info.x = monitor->m_position.x;
-    info.y = monitor->m_position.y;
-
-    auto activeWorkspace = monitor->m_activeWorkspace;
-    if (activeWorkspace) {
-        info.activeWorkspaceID = activeWorkspace->m_id;
-        info.activeWorkspaceName = activeWorkspace->m_name;
-    } else {
-        info.activeWorkspaceID = -1;
-        info.activeWorkspaceName = "";
-    }
-
-    if (g_pCompositor) {
-        for (auto &workspace : g_pCompositor->getWorkspaces()) {
-            if (workspace && workspace->monitorID() == monitor->m_id) {
-                info.workspaces.push_back(workspace->m_id);
-            }
-        }
-    }
-
-    return info;
+    return makeMonitorInfo(monitor);
 }
 
 std::optional<CHyprlandUtils::MonitorId> CHyprlandUtils::getActiveMonitorID() const {
-    if (!g_pCompositor)
-        return std::nullopt;
-
-    if (auto monitor = g_pCompositor->getMonitorFromCursor(); monitor) {
-        if (monitor->m_id >= 0 && !monitor->m_name.empty())
-            return monitor->m_id;
-    }
-
-    for (const auto &mon : g_pCompositor->m_realMonitors) {
-        if (mon && mon->m_id >= 0 && !mon->m_name.empty())
-            return mon->m_id;
-    }
-
+    if (const auto monitor = focusedMonitor(); monitor)
+        return monitor->m_id;
     return std::nullopt;
 }
 
 size_t CHyprlandUtils::getMonitorCount() const {
-    if (!g_pCompositor)
+    auto *state = monitorState();
+    if (!state)
         return 0;
-
-    size_t count = 0;
-    for (const auto &mon : g_pCompositor->m_realMonitors) {
-        if (mon && mon->m_id >= 0 && !mon->m_name.empty())
-            ++count;
-    }
-    return count;
+    return static_cast<size_t>(std::ranges::count_if(state->monitors(), isUsableMonitor));
 }
 
 std::string CHyprlandUtils::getCurrentLayout() const {
-    // NOTE: Hyprland 0.54 redesigned CLayoutManager into a window-operation manager;
+    // NOTE: Hyprland 0.54+ redesigned CLayoutManager into a window-operation manager;
     // per-monitor layout selection is no longer queryable via a global. Return unknown
     // until a replacement API is identified.
     return "unknown";
 }
 
 std::vector<std::string> CHyprlandUtils::getAvailableLayouts() const {
-    // NOTE: Hyprland 0.54 does not expose a runtime list of available layouts.
+    // NOTE: Hyprland 0.54+ does not expose a runtime list of available layouts.
     // Return the known built-in set; update when a query API becomes available.
     return {"dwindle", "master"};
 }
@@ -607,41 +606,27 @@ std::vector<std::string> CHyprlandUtils::getAvailableLayouts() const {
 CHyprlandUtils::LayoutInfo CHyprlandUtils::getLayoutInfo() const {
     return {.name = "unknown",
             .description = "Layout query not supported in this Hyprland version"};
-    ;
 }
 
 bool CHyprlandUtils::workspaceExists(WorkspaceId id) const {
-    if (!g_pCompositor)
-        return false;
-
-    return g_pCompositor->getWorkspaceByID(id) != nullptr;
+    return findWorkspace(id) != nullptr;
 }
 
 CHyprlandUtils::WorkspaceId CHyprlandUtils::getNextAvailableWorkspaceID() const {
-    if (!g_pCompositor)
-        return 1;
-
     WorkspaceId maxID = 0;
-    for (auto &workspace : g_pCompositor->getWorkspaces()) {
-        if (workspace && workspace->m_id > maxID) {
-            maxID = workspace->m_id;
-        }
+    if (auto *state = workspaceState()) {
+        for (const auto &workspace : state->workspaces())
+            maxID = std::max(maxID, toPluginID(workspace.lock()));
     }
-
     return maxID + 1;
 }
 
 size_t CHyprlandUtils::getTotalWindowCount() const {
-    if (!g_pCompositor)
-        return 0;
-
     size_t count = 0;
-    for (auto &workspace : g_pCompositor->getWorkspaces()) {
-        if (workspace) {
-            count += workspace->getWindows();
-        }
+    if (auto *state = workspaceState()) {
+        for (const auto &workspace : state->workspaces())
+            count += static_cast<size_t>(workspace->getWindowCount());
     }
-
     return count;
 }
 

@@ -76,6 +76,14 @@ target_compile_options(${PROJECT_NAME} PRIVATE
     -g
 )
 
+# GCC emits inline variables and function-local statics (our singletons) as
+# STB_GNU_UNIQUE symbols, which make dlclose() a no-op: `hyprctl plugin unload`
+# would leave the old code and state mapped, and a reload would reuse them.
+# Hyprland's plugin docs require this flag for GCC builds.
+if (CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    target_compile_options(${PROJECT_NAME} PRIVATE -fno-gnu-unique)
+endif()
+
 # Include directories (our own headers)
 target_include_directories(${PROJECT_NAME} PRIVATE
     ${CMAKE_SOURCE_DIR}/include
