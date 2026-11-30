@@ -31,6 +31,22 @@ test: reload
     hyprctl printmonitorinfo 1
     hyprctl printmonitorinfo 2
 
+# Flags: -r user rules, -w windows, -p plugin from config, -k keep instance.
+# Never touches the running session.
+# End-to-end checks in a nested Hyprland (3 monitors, dbg/hyprland_test.lua)
+smoke *ARGS: build
+    dbg/smoke_test.sh {{ARGS}}
+
+# Every smoke scenario, one nested instance each; fails if any fails.
+smoke-all: build
+    #!/usr/bin/env bash
+    rc=0
+    for opts in "" "-r" "-w" "-r -w" "-p"; do
+        echo "### smoke $opts"
+        dbg/smoke_test.sh $opts || rc=1
+    done
+    exit $rc
+
 # Run clang-tidy on all sources (uses a separate build dir to avoid
 # polluting the normal build cache with the extra clang-tidy overhead).
 tidy:
