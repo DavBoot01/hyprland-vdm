@@ -46,6 +46,7 @@ add_library(vdm_core STATIC
     src/core/Geometry.cpp
     src/core/Commands.cpp
     src/core/MonitorConfig.cpp
+    src/core/Identity.cpp
     src/config/LuaReader.cpp
 )
 target_include_directories(vdm_core PUBLIC ${CMAKE_SOURCE_DIR}/include)
@@ -137,8 +138,11 @@ if (VDM_BUILD_TESTS)
             tests/unit/GeometryTest.cpp
             tests/unit/CommandsTest.cpp
             tests/unit/MonitorConfigTest.cpp
+            tests/unit/IdentityTest.cpp
         )
         target_link_libraries(vdm_unit_tests PRIVATE vdm_core GTest::gtest_main)
+        target_compile_definitions(vdm_unit_tests PRIVATE
+            VDM_FIXTURES_DIR="${CMAKE_SOURCE_DIR}/tests/fixtures")
         target_compile_options(vdm_unit_tests PRIVATE -Wall -Wextra)
         gtest_discover_tests(vdm_unit_tests)
     else()
