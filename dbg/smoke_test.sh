@@ -19,6 +19,8 @@ PROJECT_DIR=$(dirname "$SCRIPT_DIR")
 CONFIG_FILE="$SCRIPT_DIR/hyprland_test.lua"
 PLUGIN_SO="$PROJECT_DIR/build/libhyprland-vdm.so"
 LOG_FILE="$SCRIPT_DIR/hyprland_nested.log"
+SCHEMA_DIR="$PROJECT_DIR/docs/schema"
+EVENTS_FILE=$(mktemp -t vdm-events.XXXXXX)
 HYPR_RUNTIME="$XDG_RUNTIME_DIR/hypr"
 
 TEST_RULES=0 TEST_WINDOWS=0 AUTOLOAD=0 KEEP=0
@@ -42,6 +44,7 @@ LOAD_CYCLES=3
 FAILURES=0
 PASSES=0
 HYPR_PID=""
+EVENTS_PID=""
 
 # ── output ────────────────────────────────────────────────────────────────────
 if [ -t 1 ]; then G=$'\e[32m' R=$'\e[31m' Y=$'\e[33m' B=$'\e[1m' N=$'\e[0m'; else G="" R="" Y="" B="" N=""; fi
@@ -58,6 +61,8 @@ check() { # check <description> <command...>
 
 # ── nested instance ───────────────────────────────────────────────────────────
 cleanup() {
+    events_stop
+    rm -f "$EVENTS_FILE"
     if [ -n "$HYPR_PID" ] && [ "$KEEP" -eq 0 ]; then
         kill "$HYPR_PID" 2>/dev/null
         wait "$HYPR_PID" 2>/dev/null
@@ -72,7 +77,10 @@ alive() { kill -0 "$(compositor_pid)" 2>/dev/null; }
 
 start_nested() {
     [ -f "$PLUGIN_SO" ] || { echo "Plugin not built: $PLUGIN_SO (run 'just build')"; exit 2; }
-    command -v jq >/dev/null || { echo "jq is required"; exit 2; }
+    local tool
+    for tool in jq socat python3; do
+        command -v "$tool" >/dev/null || { echo "$tool is required"; exit 2; }
+    done
 
     local before session
     before=$(command ls -1 "$HYPR_RUNTIME" 2>/dev/null)
@@ -108,6 +116,34 @@ wait_for() {
         sleep 0.2
     done
 }
+
+# ── socket2 events and JSON schemas ──────────────────────────────────────────
+# events_start: record every socket2 line from now on (replaces earlier records).
+events_start() {
+    events_stop
+    : >"$EVENTS_FILE"
+    socat -u "UNIX-CONNECT:$HYPR_RUNTIME/$HYPRLAND_INSTANCE_SIGNATURE/.socket2.sock" - \
+        >"$EVENTS_FILE" 2>/dev/null &
+    EVENTS_PID=$!
+    sleep 0.2 # let socat connect before the action under test
+}
+events_stop() {
+    [ -n "$EVENTS_PID" ] || return 0
+    kill "$EVENTS_PID" 2>/dev/null
+    wait "$EVENTS_PID" 2>/dev/null
+    EVENTS_PID=""
+}
+# expect_event <description> <extended regex on the whole line> [timeout s]
+# e.g. expect_event "desktop event" '^vdm\.desktop>>\{.*"desktop":2'
+expect_event() {
+    if wait_for "$1" "grep -qE '$2' \"\$EVENTS_FILE\"" "${3:-3}"; then pass "$1"; else fail "$1" "no line matching $2"; fi
+}
+# event_payload <event name>: JSON payload of the last such event (vdm.* events are JSON).
+event_payload() { grep -E "^$1>>" "$EVENTS_FILE" | tail -1 | cut -d'>' -f3-; }
+# schema_ok <schema name> [<$defs name>] < json: validate against docs/schema/<name>.schema.json
+schema_ok() { python3 "$SCRIPT_DIR/schema_check.py" "$SCHEMA_DIR/$1.schema.json" "${@:2}"; }
+# vdctl_json <json>: send a vdctl command in its JSON form, print the JSON answer.
+vdctl_json() { hyprctl -j vdctl "$1" 2>/dev/null; }
 
 # ── expectations ──────────────────────────────────────────────────────────────
 managed_ids() { # all workspace ids the plugin manages
@@ -204,10 +240,16 @@ section "load"
 if [ "$AUTOLOAD" -eq 1 ]; then
     wait_for "plugin from config" plugin_loaded
 else
+    events_start
     out=$(hc plugin load "$PLUGIN_SO")
     [ -n "$out" ] && info "plugin load: $out"
 fi
 check "plugin loaded" plugin_loaded
+if [ "$AUTOLOAD" -eq 0 ]; then
+    # Workspace 205 (desktop 5 on the third monitor) is created by the plugin in every scenario.
+    expect_event "socket2 announces workspace 205" '^createworkspacev2>>205,'
+    events_stop
+fi
 check "plugin rules installed ($((DESKTOPS * ${#MONITOR_NAMES[@]})))" \
     test "$(plugin_rule_count)" -eq $((DESKTOPS * ${#MONITOR_NAMES[@]}))
 check_managed_workspaces

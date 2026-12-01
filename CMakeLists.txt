@@ -102,6 +102,25 @@ target_link_libraries(${PROJECT_NAME} PRIVATE
     ${HYPRUTILS_LINK_LIBRARIES}
 )
 
+# Unit tests for the pure logic (needs GoogleTest). Run with `ctest` or `just unit`.
+option(VDM_BUILD_TESTS "Build the unit tests" ON)
+if (VDM_BUILD_TESTS)
+    find_package(GTest)
+    if (GTest_FOUND)
+        enable_testing()
+        include(GoogleTest)
+        add_executable(vdm_unit_tests
+            tests/unit/WorkspaceSchemeTest.cpp
+            tests/unit/LayoutTest.cpp
+        )
+        target_link_libraries(vdm_unit_tests PRIVATE vdm_core GTest::gtest_main)
+        target_compile_options(vdm_unit_tests PRIVATE -Wall -Wextra)
+        gtest_discover_tests(vdm_unit_tests)
+    else()
+        message(STATUS "GoogleTest not found: unit tests disabled")
+    endif()
+endif()
+
 # Installation
 install(TARGETS ${PROJECT_NAME}
     LIBRARY DESTINATION $ENV{HOME}/.config/hypr/plugins
