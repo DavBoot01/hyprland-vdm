@@ -17,6 +17,9 @@
 --                           modifichi e che i conflitti restino gestibili.
 --   VDM_TEST_WINDOWS=1      all'avvio apre finestre kitty su workspace gestiti
 --                           dal plugin (desktop 1 e 2, più monitor).
+--   VDM_TEST_EXTRA=<file>   file Lua eseguito a ogni reload dentro la sezione del
+--                           plugin, con `vdm` come argomento: lo smoke test lo
+--                           riscrive per provare dichiarazioni diverse.
 --
 -- Il modificatore dei keybind è ALT: SUPER viene intercettato dalla sessione
 -- host e non arriva all'istanza annidata.
@@ -59,6 +62,18 @@ hl.monitor({ output = "", mode = "preferred", position = "auto-right", scale = 1
 
 if PLUGIN_SO then
     hl.plugin.load(PLUGIN_SO)
+end
+
+-- La sezione del plugin gira solo quando il plugin esiste (al primo parse non c'è).
+if hl.plugin.vdm then
+    local vdm = hl.plugin.vdm
+    local extra = env("VDM_TEST_EXTRA", nil)
+    if extra then
+        local chunk = loadfile(extra)
+        if chunk then
+            chunk(vdm)
+        end
+    end
 end
 
 -----------------------

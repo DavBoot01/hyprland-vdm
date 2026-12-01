@@ -5,11 +5,18 @@
  * @brief Orchestrator singleton for the VDM plugin.
  */
 
+#include "core/Commands.hpp"
+#include "core/DesktopModel.hpp"
+#include "core/DesktopsConfig.hpp"
+#include "core/Geometry.hpp"
 #include "core/Layout.hpp"
 #include "core/WorkspaceScheme.hpp"
 #include "hypr/HyprlandUtils.hpp"
 
 #include <cstddef>
+#include <map>
+#include <nlohmann/json.hpp>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -30,11 +37,16 @@ public:
     static CVirtualDesktopManager &getInstance();
 
     /**
-     * @brief Initializes the manager.
-     * @param vdeskCount Number of virtual desktops. If 0, a default is used.
-     * @param workspaceStride Stride used to map (desktop, monitorIndex) -> workspaceId.
+     * @brief Starts the manager.
+     *
+     * The settings come from the configuration (vdm.desktops), so the workspaces are set
+     * up when the configuration has been reloaded: Hyprland reloads it after loading any
+     * plugin, by hand or from hyprland.lua.
      */
-    void initialize(int vdeskCount = 0, int workspaceStride = Scheme::DEFAULT_STRIDE);
+    void initialize();
+
+    /** @brief Whether the desktops are set up (configuration applied, outputs present). */
+    bool isReady() const { return m_configApplied && !m_model.slots().empty(); }
 
     /** @brief Whether initialize() has been called. */
     bool isInitialized() const { return m_initialized; }
@@ -42,36 +54,76 @@ public:
     /** @brief Resets internal state. */
     void shutdown();
 
-    /** @brief Returns the current layout model. */
+    /** @brief Legacy view of the desktops, for the deprecated commands. */
     const CLayout &getLayout() const { return m_layout; }
 
+    /** @brief Desktops, slots and groups. */
+    const CDesktopModel &getModel() const { return m_model; }
+
     /** @brief Returns the number of managed virtual desktops. */
-    int getVirtualDesktopCount() const { return m_layout.getVirtualDesktopCount(); }
+    int getVirtualDesktopCount() const { return m_model.count(); }
+
+    /** @brief Settings in effect (vdm.desktops or the defaults). */
+    const SDesktopsConfig &getConfig() const { return m_model.config(); }
 
     /**
-     * @brief Updates the number of managed virtual desktops.
-     *
-     * This rebuilds the layout list and re-syncs bindings from Hyprland.
-     */
-    void setVirtualDesktopCount(int count);
-
-    /**
-     * @brief Rebuilds bindings in the layout from the current Hyprland state.
+     * @brief Makes Hyprland match the model: outputs become slots, every workspace of every
+     *        managed slot exists, is persistent and lives on its output.
      */
     bool syncFromHyprland();
 
     /**
-     * @brief Activates a virtual desktop (best-effort).
+     * @brief Switches a group to a desktop.
      *
-     * On multi-monitor setups, maps the virtual desktop to a per-monitor workspace id
-     * using the configured stride and switches each monitor to its target workspace.
+     * The group is @p group, else the group of @p output, else the focused output's group,
+     * else "main". Every slot of the group shows its workspace of the desktop, all in this
+     * call; keyboard focus and the cursor stay where they are.
+     *
+     * @return true if something changed, false for the desktop already shown.
      */
-    bool activateVirtualDesktop(int desktopId);
+    Result<bool> switchDesktop(const SDesktopTarget &target,
+                               const std::optional<std::string> &group,
+                               const std::optional<std::string> &output,
+                               std::string_view cause = "plugin");
 
     /**
      * @brief Debug representation of the current manager state.
      */
     std::string toString(bool detailed = false) const;
+
+    /**
+     * @brief Moves a window to a desktop, on its own slot or the given one.
+     *
+     * Floating windows keep their position relative to the output (scaled), or go to x/y.
+     */
+    Result<void> moveWindow(const SMoveRequest &request);
+
+    /**
+     * @brief Focuses a window, first switching its group to the window's desktop when that
+     *        desktop is not shown. The only operation that moves focus to another output.
+     */
+    Result<void> focusWindow(const std::string &address);
+
+    /** @brief Renames a desktop and its workspaces on every lane, until the next reload. */
+    Result<void> renameDesktop(int desktop, const std::string &name);
+
+    /** @brief Runs any runtime operation now. */
+    Result<void> execute(const SVdctlCommand &command);
+
+    /** @brief Commands waiting for a transition to end, at most. */
+    static constexpr size_t MAX_QUEUED = 32;
+
+    /**
+     * @brief Entry point of vdctl and the Lua runtime functions.
+     *
+     * Outside transitions the command runs now. During a transition (outputs changed and
+     * the state not updated yet) it is queued and runs, in arrival order, once the
+     * transition ends; a queued command that then fails is reported as a notice.
+     *
+     * @return true if queued. Errors: not_ready before the first setup or when the queue is
+     *         full, and any error of an immediate run.
+     */
+    Result<bool> submit(const SVdctlCommand &command);
 
 private:
     CVirtualDesktopManager() = default;
@@ -83,15 +135,106 @@ private:
     CVirtualDesktopManager &operator=(CVirtualDesktopManager &&) = delete;
 
     bool m_initialized = false;
-    int m_workspaceStride = Scheme::DEFAULT_STRIDE;
     CHyprlandUtils *m_hypr = nullptr;
+    CDesktopModel m_model;
     CLayout m_layout;
 
     // Hyprland wipes workspace rules on config reload; re-sync to re-install ours.
     CHyprSignalListener m_configReloadListener;
+    CHyprSignalListener m_configPreReloadListener;
 
-    std::vector<CHyprlandUtils::MonitorInfo> getSortedMonitors() const;
-    CHyprlandUtils::WorkspaceId computeWorkspaceIdFor(int desktopId, size_t monitorIndex) const;
+    bool m_configApplied = false;
+
+    /** @brief Applies the declarations of the parse that just ended, then re-syncs. */
+    void applyConfig();
+
+    // Outputs enabled/disabled, including the first ones when the plugin is loaded from the
+    // configuration before any output exists.
+    std::vector<CHyprSignalListener> m_monitorListeners;
+    uint64_t m_pendingSync = 0;
+
+    // Native workspace changes (keybinds, hyprctl dispatch, bars) on managed workspaces.
+    CHyprSignalListener m_workspaceActiveListener;
+    bool m_applying = false; ///< The plugin itself is changing workspaces: ignore the events.
+    uint64_t m_pendingFollow = 0;
+    std::string m_followGroup;
+    int m_followDesktop = 0;
+
+    /** @brief A managed workspace became active without the plugin: the group follows. */
+    void onWorkspaceActivated(Scheme::WorkspaceId workspace, const std::string &monitor);
+
+    /** @brief Whether every slot of @p group shows its workspace of @p desktop. */
+    bool groupShows(std::string_view group, int desktop) const;
+
+    // vdm.windows: workspaces touched since the first change, posted 50 ms later.
+    std::vector<CHyprSignalListener> m_windowListeners;
+    std::set<Scheme::WorkspaceId> m_touchedWorkspaces;
+    CHyprlandUtils::TimerHandle m_windowsTimer;
+
+    /** @brief Last layout reported by vdm.layout (slots, groups, geometry). */
+    nlohmann::json m_lastLayout;
+
+    /** @brief Window changes from Hyprland: collect managed workspaces, post vdm.windows. */
+    void onWindowsChanged(const std::vector<Scheme::WorkspaceId> &workspaces);
+
+    /** @brief Desktops as [{index, name}], for vdm.desktops. */
+    nlohmann::json desktopList() const;
+
+    std::vector<SVdctlCommand> m_queue; ///< Commands received during a transition.
+
+    /** @brief Whether the state is changing and commands must wait. */
+    bool inTransition() const { return m_pendingSync != 0; }
+
+    /** @brief Runs the queued commands, in order. */
+    void flushQueue();
+
+    /** @brief Coalesces resyncs requested from Hyprland handlers into one, run later. */
+    void scheduleSync();
+
+    /** @brief Creates (or adopts) a managed workspace, persistent and on @p connector. */
+    void ensureWorkspace(Scheme::WorkspaceId id, const std::string &connector,
+                         const std::string &name);
+
+    /** @brief The window @p address names (canonical form), or the focused one. */
+    Result<CHyprlandUtils::WindowInfo>
+    resolveWindow(const std::optional<std::string> &address) const;
+
+    /** @brief Output rectangle of @p connector, logical pixels. */
+    std::optional<SRect> outputRect(const std::string &connector) const;
+
+    /**
+     * @brief A slot (lane) that no longer exists: its windows join the same desktop on the
+     *        first remaining slot of its group (else slot 0), and its workspaces lose their
+     *        rules and persistence so that Hyprland destroys them once empty.
+     */
+    void retireLane(const SSlot &gone);
+
+    /** @brief Rebuilds the legacy CLayout bindings from the model. */
+    void rebuildLayout(const std::vector<CHyprlandUtils::MonitorInfo> &monitors);
+
+    /** @brief User rules on single managed workspaces already reported since the last reload. */
+    std::set<std::string> m_reportedRuleConflicts;
+
+    /**
+     * @brief Warns about user rules on a single workspace in the reserved range: the plugin's
+     *        rule takes precedence. Selector rules are not conflicts. Once per rule and reload.
+     */
+    void reportRuleConflicts();
+
+    /**
+     * @brief First sync: each group starts on the desktop of the managed workspace shown on
+     *        its first slot, or 1. Later syncs keep the model's desktops.
+     */
+    void adoptActiveDesktops();
+
+    /** @brief Groups to show again after their active desktop was removed by a reload. */
+    std::vector<std::string> m_groupsToShow;
+
+    /**
+     * @brief count shrinks to @p newCount: the workspaces of the removed desktops lose their
+     *        rules and persistence (windows stay), with a warning naming them.
+     */
+    void releaseRemovedDesktops(int newCount);
 };
 
 } // namespace VDM

@@ -2,7 +2,7 @@
 
 hyprland-vdm is configured in Hyprland's Lua configuration (`hyprland.lua`), through the functions it registers under `hl.plugin.vdm`. The configuration is the only source of truth: everything is rebuilt on every reload. How the options work together is explained in [design.md](design.md).
 
-> **Status.** This page grows with every release. Today the plugin has no options: it always manages 5 desktops with stride 100 on every monitor, ordered by connector name. The sections below say when each option becomes available.
+> **Status (v0.1).** Every field of `vdm.desktops` and `vdm.defaults` is checked. In v0.1 monitors are ordered by connector name and all of them form the group `main`; `binding` and every `vdm.defaults` field except `notify_via` take effect with monitor profiles in v0.2, `swipe` in v0.3. The sections below say when each part becomes available.
 
 ## Loading the plugin
 
@@ -15,7 +15,7 @@ if hl.plugin.vdm then
 end
 ```
 
-The `if hl.plugin.vdm then` guard is required. Hyprland parses the configuration once before the plugin exists and reloads it right after loading it, so the plugin section must be skipped on the first pass. When the plugin is loaded by hand (`hyprctl plugin load`) it asks Hyprland to reload the configuration itself.
+The `if hl.plugin.vdm then` guard is required. Hyprland parses the configuration once before the plugin exists and reloads it right after loading it, so the plugin section must be skipped on the first pass. A plugin loaded by hand (`hyprctl plugin load`) also triggers a reload, so the section runs in both cases.
 
 Invalid declarations raise a Lua error, shown in Hyprland's configuration error overlay with the function, the declaration and the field at fault. A configuration with errors leaves the previous valid state in place.
 
@@ -23,7 +23,7 @@ Invalid declarations raise a Lua error, shown in Hyprland's configuration error 
 
 *Available from v0.1.*
 
-`vdm.desktops(spec)`, at most once:
+`vdm.desktops(spec)`, at most once, only from the configuration file. Unknown fields and wrong types are errors:
 
 | Field | Type | Default | Notes |
 |---|---|---|---|
@@ -53,7 +53,7 @@ if hl.plugin.vdm then
     hl.bind("SUPER + CTRL + left",  function() vdm.switch("prev") end)
 
     -- Open Thunderbird on desktop 4 of the first monitor.
-    hl.window_rule({ match = { class = "thunderbird" }, workspace = vdm.workspace(4, 0) })
+    hl.window_rule({ match = { class = "thunderbird" }, workspace = tostring(vdm.workspace(4, 0)) })
 end
 ```
 

@@ -21,6 +21,8 @@ PLUGIN_SO="$PROJECT_DIR/build/libhyprland-vdm.so"
 LOG_FILE="$SCRIPT_DIR/hyprland_nested.log"
 SCHEMA_DIR="$PROJECT_DIR/docs/schema"
 EVENTS_FILE=$(mktemp -t vdm-events.XXXXXX)
+EXTRA_FILE=$(mktemp -t vdm-extra.XXXXXX.lua)
+LOG_CAPTURE=$(mktemp -t vdm-log.XXXXXX)
 HYPR_RUNTIME="$XDG_RUNTIME_DIR/hypr"
 
 TEST_RULES=0 TEST_WINDOWS=0 AUTOLOAD=0 KEEP=0
@@ -45,6 +47,7 @@ FAILURES=0
 PASSES=0
 HYPR_PID=""
 EVENTS_PID=""
+LOG_PID=""
 
 # ── output ────────────────────────────────────────────────────────────────────
 if [ -t 1 ]; then G=$'\e[32m' R=$'\e[31m' Y=$'\e[33m' B=$'\e[1m' N=$'\e[0m'; else G="" R="" Y="" B="" N=""; fi
@@ -62,7 +65,8 @@ check() { # check <description> <command...>
 # ── nested instance ───────────────────────────────────────────────────────────
 cleanup() {
     events_stop
-    rm -f "$EVENTS_FILE"
+    log_stop
+    rm -f "$EVENTS_FILE" "$EXTRA_FILE" "$LOG_CAPTURE"
     if [ -n "$HYPR_PID" ] && [ "$KEEP" -eq 0 ]; then
         kill "$HYPR_PID" 2>/dev/null
         wait "$HYPR_PID" 2>/dev/null
@@ -85,7 +89,7 @@ start_nested() {
     local before session
     before=$(command ls -1 "$HYPR_RUNTIME" 2>/dev/null)
     (
-        export VDM_TEST_RULES=$TEST_RULES VDM_TEST_WINDOWS=$TEST_WINDOWS
+        export VDM_TEST_RULES=$TEST_RULES VDM_TEST_WINDOWS=$TEST_WINDOWS VDM_TEST_EXTRA=$EXTRA_FILE
         if [ "$AUTOLOAD" -eq 1 ]; then export VDM_PLUGIN="$PLUGIN_SO"; else unset VDM_PLUGIN; fi
         unset HYPRLAND_INSTANCE_SIGNATURE
         exec start-hyprland -- --config "$CONFIG_FILE"
@@ -140,10 +144,57 @@ expect_event() {
 }
 # event_payload <event name>: JSON payload of the last such event (vdm.* events are JSON).
 event_payload() { grep -E "^$1>>" "$EVENTS_FILE" | tail -1 | cut -d'>' -f3-; }
+# vdm_events: the vdm.* lines recorded since events_start
+vdm_events() { grep -E '^vdm\.' "$EVENTS_FILE"; }
+# check_events_valid: every recorded vdm.* event validates against events.schema.json
+check_events_valid() {
+    local line name bad=0
+    while IFS= read -r line; do
+        name=${line%%>>*}
+        schema_ok events "${name#vdm.}" <<<"${line#*>>}" || { bad=$((bad + 1)); info "invalid: $line"; }
+    done < <(vdm_events)
+    check "$(vdm_events | wc -l) vdm.* events validate against the schema" test "$bad" -eq 0
+}
+# check_seq_consecutive: seq of the recorded events grows by one
+check_seq_consecutive() {
+    local seqs
+    seqs=$(vdm_events | sed 's/^[^>]*>>//' | jq -s -c 'map(.seq)')
+    check "seq consecutive $seqs" jqok 'length > 0 and . == [range(.[0]; .[0] + length)]' <<<"$seqs"
+}
 # schema_ok <schema name> [<$defs name>] < json: validate against docs/schema/<name>.schema.json
 schema_ok() { python3 "$SCRIPT_DIR/schema_check.py" "$SCHEMA_DIR/$1.schema.json" "${@:2}"; }
 # vdctl_json <json>: send a vdctl command in its JSON form, print the JSON answer.
 vdctl_json() { hyprctl -j vdctl "$1" 2>/dev/null; }
+
+# ── plugin helpers ─────────────────────────────────────────────────────────────
+vdm() { hc eval "hl.plugin.vdm.$1" | tr -s '\n' ' '; } # vdm '<call>': run a plugin Lua function
+shown() { hcj monitors | jq -r '[sort_by(.name)[] | .activeWorkspace.id] | join(",")'; }
+focused_monitor() { hcj monitors | jq -r '.[] | select(.focused) | .name'; }
+mon_json() { hcj monitors | jq -c --arg m "$1" '.[] | select(.name == $m)'; }
+win_json() { hcj clients | jq -c --arg a "$1" '.[] | select(.address == $a)'; }
+win_ws() { win_json "$1" | jq -r .workspace.id; }
+expect_win_ws() { # expect_win_ws <description> <address> <workspace>
+    wait_for "$1" "[ \"\$(win_ws $2)\" = '$3' ]" 2
+    check "$1 → workspace $3 ($(win_ws "$2"))" test "$(win_ws "$2")" = "$3"
+}
+cursor() { hc cursorpos; }
+expect_shown() { # expect_shown <description> <ids in monitor-name order>
+    local now
+    wait_for "$1" "[ \"\$(shown)\" = '$2' ]" 2
+    now=$(shown)
+    check "$1 → $2 ($now)" test "$now" = "$2"
+}
+
+
+# expect_vdm_event <description> <topic> <jq condition on the payload>
+expect_vdm_event() {
+    local cond="grep '^vdm\\.$2>>' \"\$EVENTS_FILE\" | sed 's/^[^>]*>>//' | jq -e -s 'any(.[]; $3)' >/dev/null"
+    if wait_for "$1" "$cond" 3; then pass "$1"; else fail "$1" "no vdm.$2 with $3"; fi
+}
+# extra_config <lua code using `vdm`>: becomes part of the plugin section on the next reload.
+extra_config() { printf 'local vdm = ...\n%s\n' "$1" >"$EXTRA_FILE"; }
+reload_config() { hc reload >/dev/null; sleep 1; }
+config_errors() { hcj configerrors | jq -r '.[]'; }
 
 # ── expectations ──────────────────────────────────────────────────────────────
 managed_ids() { # all workspace ids the plugin manages
@@ -158,7 +209,7 @@ ws_json() { hcj workspaces | jq -c --argjson id "$1" '.[] | select(.id == $id)';
 
 # A workspace managed by the plugin: exists, persistent, on its monitor.
 # With user rules the workspace 3 is contended (user: WAYLAND-2, plugin: WAYLAND-1):
-# the outcome is reported, not asserted.
+# the plugin's rule wins.
 check_managed_workspaces() {
     local id ws monitor expected missing=() wrong=() notpersistent=()
     local all
@@ -168,9 +219,7 @@ check_managed_workspaces() {
         if [ -z "$ws" ]; then missing+=("$id"); continue; fi
         monitor=$(jq -r .monitor <<<"$ws")
         expected=$(expected_monitor "$id")
-        if [ "$TEST_RULES" -eq 1 ] && [ "$id" -eq 3 ]; then
-            info "workspace 3 contended (user rule WAYLAND-2, plugin WAYLAND-1): on $monitor"
-        elif [ "$monitor" != "$expected" ]; then
+        if [ "$monitor" != "$expected" ]; then
             wrong+=("$id@$monitor(≠$expected)")
         fi
         [ "$(jq -r .ispersistent <<<"$ws")" = true ] || notpersistent+=("$id")
@@ -182,9 +231,43 @@ check_managed_workspaces() {
     [ ${#notpersistent[@]} -eq 0 ] && pass "all managed workspaces persistent" || fail "non-persistent workspaces" "${notpersistent[*]}"
 }
 
-plugin_rule_count() { # enabled persistent rules carrying the plugin's default name
+plugin_rule_count() { # enabled persistent rules carrying the plugin's default name ("<name>:<slot>")
     hcj workspacerules | jq '[.[] | select(.enabled != false and .persistent == true
-        and ((.defaultName // "") | startswith("vd")))] | length'
+        and ((.defaultName // "") | test(":[0-9]+$")))] | length'
+}
+
+# The plugin logs through Hyprland ("[vdm] …"). hyprland.log is written with a delay, so
+# log_mark follows the in-memory rolling log from now on; log_since_mark gives the plugin
+# lines that arrived after the mark.
+LOG_MARK=0
+log_mark() {
+    log_stop
+    : >"$LOG_CAPTURE"
+    stdbuf -oL hyprctl rollinglog -f >"$LOG_CAPTURE" 2>/dev/null & # line-buffered: hyprctl holds file output
+    LOG_PID=$!
+    sleep 0.3 # skip the backlog that rollinglog prints first
+    LOG_MARK=$(wc -l <"$LOG_CAPTURE")
+}
+log_stop() {
+    [ -n "$LOG_PID" ] || return 0
+    kill "$LOG_PID" 2>/dev/null
+    wait "$LOG_PID" 2>/dev/null
+    LOG_PID=""
+}
+log_since_mark() { tail -n "+$((LOG_MARK + 1))" "$LOG_CAPTURE" | grep -F '[vdm] '; }
+lua_prints_since_mark() { tail -n "+$((LOG_MARK + 1))" "$LOG_CAPTURE" | grep -F '[hlPrint] [Lua] '; }
+rule_conflict_warnings() { log_since_mark | grep -c "Workspace rule '$1' targets a workspace managed"; }
+
+check_rule_conflicts() { # one warning per conflicting rule since the mark, none for selectors
+    [ "$TEST_RULES" -eq 1 ] || return 0
+    local n
+    for rule in 3 102; do
+        wait_for "warning on rule $rule" "[ \$(rule_conflict_warnings $rule) -ge 1 ]" 3
+        n=$(rule_conflict_warnings "$rule")
+        check "conflict on user rule '$rule' reported once ($n)" test "$n" -eq 1
+    done
+    n=$(log_since_mark | grep -cE "Workspace rule '(r\[1-10\]|name:mail)'")
+    check "selector rules not reported as conflicts" test "$n" -eq 0
 }
 
 check_user_rules_untouched() {
@@ -237,49 +320,441 @@ info "nested instance $HYPRLAND_INSTANCE_SIGNATURE (pid $(compositor_pid))"
 [ "$TEST_WINDOWS" -eq 1 ] && wait_for "kitty windows" '[ "$(hcj clients | jq length)" -ge 4 ]' 10
 
 section "load"
+log_mark
 if [ "$AUTOLOAD" -eq 1 ]; then
     wait_for "plugin from config" plugin_loaded
 else
+    # Adoption: the first slot (WAYLAND-1) shows workspace 4 before the plugin exists.
+    hc dispatch 'hl.dsp.focus({ monitor = "WAYLAND-1" })' >/dev/null
+    hc dispatch 'hl.dsp.focus({ workspace = "4", on_current_monitor = true })' >/dev/null
     events_start
     out=$(hc plugin load "$PLUGIN_SO")
     [ -n "$out" ] && info "plugin load: $out"
 fi
 check "plugin loaded" plugin_loaded
+# The plugin sets up its workspaces on the configuration reload Hyprland runs after a load.
+wait_for "plugin rules" '[ "$(plugin_rule_count)" -eq $((DESKTOPS * ${#MONITOR_NAMES[@]})) ]'
 if [ "$AUTOLOAD" -eq 0 ]; then
     # Workspace 205 (desktop 5 on the third monitor) is created by the plugin in every scenario.
     expect_event "socket2 announces workspace 205" '^createworkspacev2>>205,'
+    expect_event "vdm.ready after the load, seq 1" '^vdm\.ready>>\{.*"seq":1[,}]'
     events_stop
 fi
 check "plugin rules installed ($((DESKTOPS * ${#MONITOR_NAMES[@]})))" \
     test "$(plugin_rule_count)" -eq $((DESKTOPS * ${#MONITOR_NAMES[@]}))
 check_managed_workspaces
 check_user_rules_untouched
+check_rule_conflicts
 check_windows
+if [ "$AUTOLOAD" -eq 0 ]; then
+    active=$(hcj vdlayout | jq '[.layout.virtualDesktops[] | select(.active) | .id] | first')
+    check "adopted desktop 4 from the first slot ($active)" test "$active" = 4
+fi
 
 section "hyprctl commands"
 check_commands
 
+section "vdctl"
+# vdctl_answer <args…>: JSON answer, checked against docs/schema/response.schema.json
+answer_ok() { schema_ok response <<<"$1"; }
+code_of() { jq -r '.code // "ok"' <<<"$1"; }
+ws_name() { hcj workspaces | jq -r --argjson id "$1" '.[] | select(.id == $id) | .name'; }
+
+out=$(hc vdctl switch 2)
+check "word form answers ok ($out)" test "$out" = ok
+expect_shown "vdctl switch 2" "2,102,202"
+out=$(hcj vdctl switch 3 output=WAYLAND-2)
+check "JSON answer validates: $out" answer_ok "$out"
+check "JSON answer is ok with seq" jqok '.ok == true and (.seq | type == "number")' <<<"$out"
+expect_shown "vdctl switch 3 output=WAYLAND-2" "3,103,203"
+out=$(vdctl_json '{"op":"switch","desktop":"next","group":"main"}')
+check "JSON form: $out" jqok '.ok == true' <<<"$out"
+expect_shown "vdctl JSON switch next" "4,104,204"
+
+for case in 'switch 9|not_found' 'switch 1 output=NOPE-1|not_found' 'move 2 window=0x1|not_found' \
+    'move 2 window=zz|bad_argument' 'jump 2|bad_argument' 'switch 1 group=a output=b|bad_argument' \
+    'profile auto|not_applicable' 'swap window=0x1 with=0x2|not_applicable' \
+    '{"op":"move","desktop":"2"}|bad_argument' '{"op":"focus","window":"0x1"}|not_found'; do
+    # shellcheck disable=SC2086
+    out=$(hcj vdctl ${case%%|*})
+    check "vdctl ${case%%|*} → ${case#*|} ($(code_of "$out"))" test "$(code_of "$out")" = "${case#*|}"
+    check "  error answer validates" answer_ok "$out"
+done
+out=$(hc vdctl switch 9)
+check "text error ($out)" grep -q '^error: no desktop 9' <<<"$out"
+expect_shown "failed commands change nothing" "4,104,204"
+
+# every operation of vdctl.schema.json is accepted (it may still fail on missing targets)
+for request in '{"op":"switch","desktop":1,"output":"WAYLAND-1"}' '{"op":"move","desktop":1,"window":"0x1","slot":0,"x":1,"y":2,"follow":true}' \
+    '{"op":"rename","desktop":3,"name":"Three"}' '{"op":"profile","name":"auto"}' '{"op":"focus","window":"0x1"}' \
+    '{"op":"swap","window":"0x1","with":"0x2"}'; do
+    schema_ok vdctl <<<"$request" || fail "request not valid for the schema: $request"
+    out=$(vdctl_json "$request")
+    check "accepted: $request ($(code_of "$out"))" test "$(code_of "$out")" != bad_argument
+done
+
+out=$(hc vdctl rename 2 Web and mail)
+check "rename answers ok" test "$out" = ok
+check "workspaces renamed on every lane ($(ws_name 2), $(ws_name 102))" \
+    test "$(ws_name 2)|$(ws_name 102)|$(ws_name 202)" = "Web and mail:0|Web and mail:1|Web and mail:2"
+out=$(hcj vdctl rename 4 Web and mail)
+check "duplicate name refused ($(code_of "$out"))" test "$(code_of "$out")" = bad_argument
+out=$(vdm 'rename(5, "Five")')
+check "vdm.rename from Lua ($(ws_name 5))" test "$(ws_name 5)" = "Five:0"
+check "old commands print a deprecation notice" grep -q deprecated <<<"$(hc vdlist)"
+vdctl_json '{"op":"switch","desktop":1}' >/dev/null
+
+section "queries"
+status=$(hcj vdstatus)
+check "vdstatus validates against the schema" schema_ok vdstatus <<<"$status"
+check "vdstatus: count 5, stride 100, max_slots 4, api 1" \
+    jqok '.api == 1 and .count == 5 and .stride == 100 and .max_slots == 4' <<<"$status"
+check "vdstatus: slots in connector order with lanes 0-2" \
+    jqok '[.slots[] | "\(.slot):\(.connector):\(.lane)"] == ["0:WAYLAND-1:0","1:WAYLAND-2:1","2:WAYLAND-3:2"]' <<<"$status"
+check "vdstatus: group main on the shown desktop" jqok '.groups == [{"name":"main","active":1,"slots":[0,1,2]}]' <<<"$status"
+check "vdstatus: logical geometry (WAYLAND-3 at scale 1.5 → 1280x720)" \
+    jqok '.slots[2].geometry | .w == 1280 and .h == 720 and .scale == 1.5 and .x == 3200' <<<"$status"
+check "vdstatus: reserved range of every slot lane" \
+    jqok '.reserved == [{"lane":0,"from":1,"to":5},{"lane":1,"from":101,"to":105},{"lane":2,"from":201,"to":205},{"lane":3,"from":301,"to":305}]' <<<"$status"
+check "vdstatus text" grep -q '^desktops: 5 (stride 100' <<<"$(hc vdstatus)"
+
+wins=$(hcj vdwindows)
+check "vdwindows validates against the schema" schema_ok vdwindows <<<"$wins"
+check "vdwindows lists every desktop on every slot" jqok '[.desktops[] | .slots | length] == [3,3,3,3,3]' <<<"$wins"
+check "vdwindows 2 lists desktop 2 only" jqok '[.desktops[].index] == [2]' <<<"$(hcj vdwindows 2)"
+check "vdwindows 9 → not_found" jqok '.code == "not_found"' <<<"$(hcj vdwindows 9)"
+check "vdwindows abc → bad_argument" jqok '.code == "bad_argument"' <<<"$(hcj vdwindows abc)"
+if [ "$TEST_WINDOWS" -eq 1 ]; then
+    # Every listed window matches hyprctl clients, converted to output coordinates.
+    mismatches=$(jq -n --argjson w "$wins" --argjson c "$(hcj clients)" --argjson m "$(hcj monitors)" '
+        [$w.desktops[].slots[] as $s | $s.windows[] as $win
+         | ($c[] | select(.address == $win.address)) as $cl
+         | ($m[] | select(.name == $s.connector)) as $mon
+         | select($cl.at != [$win.x + $mon.x, $win.y + $mon.y] or $cl.size != [$win.w, $win.h]
+                  or $cl.workspace.id != $s.workspace)
+         | $win.address] | length')
+    count=$(jq '[.desktops[].slots[].windows[]] | length' <<<"$wins")
+    check "vdwindows geometry matches hyprctl clients ($count windows, $mismatches mismatches)" \
+        test "$mismatches" -eq 0 -a "$count" -eq 3
+fi
+check "vdm.status() from Lua" test "$(vdm 'status()')" = "ok "
+check "vdm.windows(2) from Lua" test "$(vdm 'windows(2)')" = "ok "
+check "vdm.windows(9) fails" grep -q "no desktop 9" <<<"$(vdm 'windows(9)')"
+
+section "events"
+vdctl_json '{"op":"switch","desktop":1}' >/dev/null
+log_mark
+extra_config 'hl.on("vdm.desktop.changed", function(group, desktop) print("vdm-lua-event " .. group .. " " .. desktop) end)'
+reload_config
+events_start
+seq_before=$(hcj vdstatus | jq .seq)
+hc vdctl switch 2 >/dev/null
+hc vdctl switch 2 >/dev/null # no change: no event
+hc vdctl rename 3 Third >/dev/null
+hc dispatch 'hl.dsp.focus({ workspace = "104" })' >/dev/null
+expect_vdm_event "vdm.desktop for the switch" desktop '.desktop == 2 and .previous == 1 and .group == "main" and .cause == "plugin"'
+expect_vdm_event "vdm.desktops for the rename" desktops 'any(.desktops[]; .index == 3 and .name == "Third")'
+expect_vdm_event "vdm.desktop with cause external for a native change" desktop '.desktop == 4 and .cause == "external"'
+if [ "$TEST_WINDOWS" -eq 1 ]; then
+    W3=$(hcj clients | jq -r '[.[] | select(.workspace.id == 102)][0].address')
+    vdm "move_window(5, { window = \"$W3\" })" >/dev/null
+    expect_vdm_event "vdm.windows for a moved window" windows '(.workspaces | index(102)) and (.workspaces | index(105))'
+    vdm "move_window(2, { window = \"$W3\" })" >/dev/null
+    expect_win_ws "window back home" "$W3" 102
+fi
+sleep 0.2
+events_stop
+check "one vdm.desktop per change ($(vdm_events | grep -c '^vdm.desktop>>'))" test "$(vdm_events | grep -c '^vdm.desktop>>')" -eq 2
+check_events_valid
+check_seq_consecutive
+first=$(vdm_events | head -1 | sed 's/^[^>]*>>//' | jq .seq)
+check "first event follows the snapshot (seq $seq_before → $first)" test "$first" -eq $((seq_before + 1))
+answer=$(vdctl_json '{"op":"switch","desktop":1}')
+check "vdctl answers the seq of its event ($answer)" jqok --argjson s "$(hcj vdstatus | jq .seq)" '.seq == $s' <<<"$answer"
+wait_for "Lua event" "lua_prints_since_mark | grep -q 'vdm-lua-event main 2'"
+check "Lua event vdm.desktop.changed(group, desktop) received after a reload" \
+    grep -q 'vdm-lua-event main 2' <<<"$(lua_prints_since_mark)"
+extra_config ''
+reload_config
+vdm 'switch(1)' >/dev/null
+
+section "lua configuration"
+
+vdm 'switch(5)' >/dev/null
+log_mark
+extra_config 'vdm.desktops({ count = 3, names = { "One", "Two", "Three" } })'
+reload_config
+wait_for "count warning" "log_since_mark | grep -q 'Desktops 4-5 removed'"
+check "removed desktops reported: $(log_since_mark | grep -o 'workspaces [0-9, ]* are' | head -1)" \
+    grep -q 'workspaces 4, 5, 104, 105, 204, 205 are no longer kept' <<<"$(log_since_mark)"
+expect_shown "group on a removed desktop moves to the last one" "3,103,203"
+# With -r the user rule r[1-10] keeps 4 and 5 persistent: only the plugin's own go.
+removed_left() {
+    hcj workspaces | jq --argjson rules "$TEST_RULES" '[.[] | select(.id != null)
+        | select(.id % 100 == 4 or .id % 100 == 5) | select($rules == 0 or .id > 10)] | length'
+}
+wait_for "removed workspaces destroyed" '[ "$(removed_left)" -eq 0 ]'
+check "workspaces of removed desktops destroyed ($(removed_left) left)" test "$(removed_left)" -eq 0
+check "no configuration errors" test -z "$(config_errors)"
+check "vdm.desktops count = 3 applied" jqok '.vdeskCount == 3' <<<"$(hcj vdlist)"
+check "rules follow the new count (9)" test "$(plugin_rule_count)" -eq 9
+
+extra_config 'vdm.desktops({ count = "four", colour = 1 })'
+reload_config
+errors=$(config_errors)
+check "error overlay names field 'count'" grep -q "hl.plugin.vdm.desktops: field 'count'" <<<"$errors"
+check "error overlay names unknown field 'colour'" grep -q "field 'colour': unknown field" <<<"$errors"
+check "previous settings kept on errors" jqok '.vdeskCount == 3' <<<"$(hcj vdlist)"
+check "compositor alive after the invalid declaration" alive
+
+extra_config 'vdm.desktops({}); vdm.desktops({})'
+reload_config
+check "second vdm.desktops call reported" grep -q "called more than once" <<<"$(config_errors)"
+
+out=$(hc eval 'hl.plugin.vdm.desktops({ count = 2 })')
+check "vdm.desktops refused outside the configuration (${out:0:50})" grep -q "configuration function" <<<"$out"
+
+extra_config 'vdm.desktops({ count = 4, stride = 10 })
+hl.workspace_rule({ workspace = tostring(vdm.workspace(3, 1)), default_name = "from-vdm-workspace" })'
+reload_config
+check "vdm.workspace(3, 1) in the configuration uses the declared stride (13)" \
+    jqok 'any(.[]; .workspaceString == "13" and .defaultName == "from-vdm-workspace")' <<<"$(hcj workspacerules)"
+for call in 'workspace(9, 0)|no desktop 9' 'workspace(1, 7)|outside 0..3' 'workspace(1, "DP-1")|monitor profiles'; do
+    out=$(vdm "${call%%|*}")
+    check "vdm.${call%%|*} fails (${out:0:60})" grep -q "${call#*|}" <<<"$out"
+done
+check "vdm.workspace at runtime" test "$(vdm 'workspace(2, 2)')" = "ok "
+extra_config ''
+reload_config
+check "back to the defaults" jqok --argjson n "$DESKTOPS" '.vdeskCount == $n' <<<"$(hcj vdlist)"
+check "no configuration errors after the fix" test -z "$(config_errors)"
+
+section "switching"
+vdm 'switch(1)' >/dev/null
+focus_before=$(focused_monitor)
+cursor_before=$(cursor)
+vdm 'switch(2)' >/dev/null
+expect_shown "switch(2) shows desktop 2 everywhere" "2,102,202"
+check "focus stays on $focus_before" test "$(focused_monitor)" = "$focus_before"
+check "cursor does not move ($cursor_before)" test "$(cursor)" = "$cursor_before"
+vdm 'switch(3, { output = "WAYLAND-2" })' >/dev/null
+expect_shown "switch(3, output = WAYLAND-2) switches group main" "3,103,203"
+check "focus still on $focus_before" test "$(focused_monitor)" = "$focus_before"
+vdm 'switch("next")' >/dev/null
+expect_shown "next" "4,104,204"
+vdm 'switch(5)' >/dev/null
+vdm 'switch("next")' >/dev/null
+expect_shown "next from the last desktop wraps" "1,101,201"
+vdm 'switch("prev")' >/dev/null
+expect_shown "prev from the first desktop wraps" "5,105,205"
+out=$(vdm 'switch(5)')
+check "switching to the active desktop answers ok (${out:0:30})" test -z "${out#ok }"
+for call in 'switch(9)|no desktop 9' 'switch(1, { output = "NOPE-1" })|no output named' \
+    'switch(1, { group = "side" })|no group named' 'switch("up")|target must be' \
+    'switch(1, { group = "main", output = "WAYLAND-1" })|not both' 'switch(1, { colour = 1 })|unknown option'; do
+    out=$(vdm "${call%%|*}")
+    check "${call%%|*} fails (${out:0:60})" grep -q "${call#*|}" <<<"$out"
+done
+expect_shown "failed switches change nothing" "5,105,205"
+vdm 'switch(1)' >/dev/null
+expect_shown "back to desktop 1" "1,101,201"
+
+if [ "$TEST_WINDOWS" -eq 1 ]; then
+    # A fullscreen window keeps its state when its workspace comes back.
+    addr=$(hcj clients | jq -r '[.[] | select(.workspace.id == 1)][0].address')
+    hc dispatch "hl.dsp.window.fullscreen({ action = \"set\", window = \"address:$addr\" })" >/dev/null
+    wait_for "fullscreen" "hcj clients | jq -e --arg a $addr '.[] | select(.address == \$a) | .fullscreen != 0' >/dev/null"
+    vdm 'switch(2)' >/dev/null
+    vdm 'switch(1)' >/dev/null
+    check "fullscreen window still fullscreen after switching away and back" \
+        jqok --arg a "$addr" '.[] | select(.address == $a) | .fullscreen != 0' <<<"$(hcj clients)"
+    hc dispatch "hl.dsp.window.fullscreen({ action = \"unset\", window = \"address:$addr\" })" >/dev/null
+
+    # An open scratchpad stays open above the new workspace.
+    mon=$(focused_monitor)
+    hc dispatch 'hl.dsp.workspace.toggle_special("scratch")' >/dev/null
+    special_on() { hcj monitors | jq -r --arg m "$mon" '.[] | select(.name == $m) | .specialWorkspace.name'; }
+    wait_for "scratchpad open" '[ "$(special_on)" = "special:scratch" ]'
+    vdm 'switch(3)' >/dev/null
+    check "scratchpad still open on $mon after switching ($(special_on))" test "$(special_on)" = "special:scratch"
+    hc dispatch 'hl.dsp.workspace.toggle_special("scratch")' >/dev/null
+    vdm 'switch(1)' >/dev/null
+fi
+
+section "native workspace changes"
+vdm 'switch(1)' >/dev/null
+hc dispatch 'hl.dsp.focus({ workspace = "103" })' >/dev/null
+expect_shown "native focus on workspace 103: the group follows" "3,103,203"
+hc dispatch 'hl.dsp.focus({ workspace = "5" })' >/dev/null
+expect_shown "native focus on workspace 5: the group follows" "5,105,205"
+vdm 'switch(1)' >/dev/null
+expect_shown "plugin switch after native changes" "1,101,201"
+
+extra_config 'vdm.desktops({ sync_external = false })'
+reload_config
+hc dispatch 'hl.dsp.focus({ workspace = "104" })' >/dev/null
+sleep 0.5
+check "sync_external = false: only WAYLAND-2 changes ($(shown))" test "$(shown)" = "1,104,201"
+vdm 'switch(1)' >/dev/null
+expect_shown "the next switch restores the group" "1,101,201"
+extra_config ''
+reload_config
+
+section "window operations"
+if [ "$TEST_WINDOWS" -eq 1 ]; then
+    # The window on 102 is neither maximized nor fullscreen (Hyprland refuses to move those).
+    W=$(hcj clients | jq -r '[.[] | select(.workspace.id == 102)][0].address')
+    info "test window $W (workspace 102)"
+
+    vdm "move_window(3, { window = \"$W\" })" >/dev/null
+    expect_win_ws "move by address stays on its slot" "$W" 103
+    vdm "move_window(2, { window = \"${W#0x}\", output = \"WAYLAND-2\" })" >/dev/null
+    expect_win_ws "move to an output (address without 0x)" "$W" 102
+    vdm "move_window(4, { window = \"$W\", slot = 2 })" >/dev/null
+    expect_win_ws "move to a slot" "$W" 204
+    vdm 'switch(1)' >/dev/null
+    vdm "move_window(5, { window = \"$W\", slot = 1, follow = true })" >/dev/null
+    expect_win_ws "move with follow" "$W" 105
+    expect_shown "follow switches the destination group" "5,105,205"
+    vdm 'switch(1)' >/dev/null
+
+    # Floating: relative position kept across outputs of different size, or x/y.
+    # Made floating while shown: dispatchers ignore windows on hidden workspaces.
+    vdm "move_window(1, { window = \"$W\", slot = 0 })" >/dev/null
+    expect_win_ws "back on a shown workspace" "$W" 1
+    for mode in maximized fullscreen; do # Hyprland refuses to move or resize those
+        hc dispatch "hl.dsp.window.fullscreen({ action = \"unset\", mode = \"$mode\", window = \"address:$W\" })" >/dev/null
+    done
+    hc dispatch "hl.dsp.window.float({ action = \"set\", window = \"address:$W\" })" >/dev/null
+    hc dispatch "hl.dsp.window.resize({ x = 400, y = 300, window = \"address:$W\" })" >/dev/null
+    wait_for "400x300 floating window" "win_json $W | jq -e '.floating and .size == [400,300]' >/dev/null"
+    vdm "move_window(1, { window = \"$W\", slot = 0, x = 192, y = 108 })" >/dev/null
+    expect_win_ws "floating move with x/y" "$W" 1
+    wait_for "floating window at 192,108" "[ \"\$(win_json $W | jq -c .at)\" = '[192,108]' ]" 2
+    at=$(win_json "$W" | jq -c .at)
+    check "floating window at x/y relative to WAYLAND-1 ($at)" test "$at" = "[192,108]"
+    m1=$(mon_json WAYLAND-1) m2=$(mon_json WAYLAND-2)
+    vdm "move_window(1, { window = \"$W\", slot = 1 })" >/dev/null
+    expect_win_ws "floating move to another output" "$W" 101
+    relpos() { jq -n --argjson w "$(win_json "$W")" --argjson m "$m2" \
+        '[(($w.at[0] - $m.x) / $m.width * 100 | round), (($w.at[1] - $m.y) / $m.height * 100 | round)]' | tr -d ' \n'; }
+    wait_for "relative position" '[ "$(relpos)" = "[10,10]" ]' 2
+    rel=$(jq -n --argjson w "$(win_json "$W")" --argjson m "$m2" \
+        '[(($w.at[0] - $m.x) / $m.width * 100 | round), (($w.at[1] - $m.y) / $m.height * 100 | round)]' | tr -d ' \n')
+    check "floating window keeps its relative position, 10%/10% ($rel)" test "$rel" = "[10,10]"
+    hc dispatch "hl.dsp.window.float({ action = \"unset\", window = \"address:$W\" })" >/dev/null
+
+    # Focus a window on a hidden desktop: its group switches, then it gets focus.
+    vdm "move_window(3, { window = \"$W\", slot = 1 })" >/dev/null
+    expect_win_ws "window parked on desktop 3" "$W" 103
+    vdm 'switch(1)' >/dev/null
+    vdm "focus_window(\"$W\")" >/dev/null
+    expect_shown "focus_window shows the window's desktop" "3,103,203"
+    check "focus_window gives the window focus" jqok --arg a "$W" '.address == $a' <<<"$(hcj activewindow)"
+
+    for call in "move_window(2, { window = \"0x1\" })|no window 0x1" "move_window(2, { window = \"zz\" })|not a window address" \
+        "move_window(2, { window = \"$W\", output = \"NOPE-1\" })|no output named" "move_window(2, { window = \"$W\", slot = 9 })|no slot 9" \
+        "move_window(9, { window = \"$W\" })|no desktop 9" "move_window(2, { window = \"$W\", x = 1 })|together" \
+        "focus_window(\"0x1\")|no window 0x1"; do
+        out=$(vdm "${call%%|*}")
+        check "${call%%|*} fails (${out:0:70})" grep -q "${call#*|}" <<<"$out"
+    done
+    expect_win_ws "failed moves change nothing" "$W" 103
+
+    vdm "move_window(2, { window = \"$W\", slot = 1 })" >/dev/null
+    expect_win_ws "test window back home" "$W" 102
+    vdm 'switch(1)' >/dev/null
+fi
+
+section "notifications"
+# A new conflict (user rule on 105) with notify_via = "events": a vdm.notice, no Hyprland
+# notification. New message, so the 10 s rate limit does not hide it.
+log_mark
+events_start
+extra_config 'hl.workspace_rule({ workspace = "105", monitor = "WAYLAND-1" }); vdm.defaults({ notify_via = "events" })'
+reload_config
+expect_vdm_event "rule conflict as vdm.notice (warn, rule_conflict)" notice \
+    '.level == "warn" and .code == "rule_conflict" and (.message | test("105"))'
+check "no Hyprland notification with notify_via = events" \
+    test "$(log_since_mark | grep -c 'shown as a Hyprland notification')" -eq 0
+events_stop
+check_events_valid
+log_mark
+extra_config 'hl.workspace_rule({ workspace = "104", monitor = "WAYLAND-1" }); vdm.defaults({ notify_via = "both" })'
+reload_config
+wait_for "Hyprland notification" "log_since_mark | grep -q 'shown as a Hyprland notification (rule_conflict)'"
+check "notify_via = both also notifies in Hyprland" grep -q 'shown as a Hyprland notification (rule_conflict)' <<<"$(log_since_mark)"
+extra_config 'vdm.defaults({ notify_via = "telegram" })'
+reload_config
+check "invalid notify_via reported" grep -q "field 'notify_via'" <<<"$(config_errors)"
+extra_config ''
+reload_config
+
 section "config reload"
+vdm 'switch(4)' >/dev/null
+log_mark
 hc reload >/dev/null
 sleep 1
+expect_shown "reload keeps the active desktop" "4,104,204"
+check "runtime names dropped on reload ($(ws_name 2))" test "$(ws_name 2)" = "2:0"
+vdm 'switch("next")' >/dev/null
+expect_shown "and the model agrees (next → 5)" "5,105,205"
+vdm 'switch(1)' >/dev/null
 check "compositor alive after reload" alive
 check "plugin still loaded" plugin_loaded
 check_managed_workspaces
 check_user_rules_untouched
+check_rule_conflicts
 check_windows
 
 section "monitor hot-plug"
+extra_config 'vdm.defaults({ notify_via = "events" })'
+reload_config
+vdm 'switch(3)' >/dev/null
 hc output create wayland >/dev/null
 wait_for "4th monitor" '[ "$(hcj monitors | jq length)" -eq 4 ]'
 extra=$(hcj monitors | jq -r '.[].name' | grep -vxF -f <(printf '%s\n' "${MONITOR_NAMES[@]}") | head -1)
-info "added $extra"
-hc output remove "$extra" >/dev/null
+info "added $extra (slot 3, lane 3)"
+wait_for "rules of lane 3" '[ "$(plugin_rule_count)" -eq $((DESKTOPS * 4)) ]'
+check "lane 3 rules installed ($(plugin_rule_count))" test "$(plugin_rule_count)" -eq $((DESKTOPS * 4))
+check "new output shows the group's desktop (303)" jqok '.activeWorkspace.id == 303' <<<"$(mon_json "$extra")"
+check "workspaces 301-305 on $extra" jqok --arg m "$extra" \
+    '[.[] | select(.id >= 301 and .id <= 305 and .monitor == $m)] | length == 5' <<<"$(hcj workspaces)"
+if [ "$TEST_WINDOWS" -eq 1 ]; then
+    W2=$(hcj clients | jq -r '[.[] | select(.workspace.id == 102)][0].address')
+    vdm "move_window(2, { window = \"$W2\", output = \"$extra\" })" >/dev/null
+    expect_win_ws "window parked on the new output" "$W2" 302
+fi
+# Removing an output starts a transition: commands in the same batch wait for it to end.
+events_start
+out=$(hc --batch "output remove $extra ; vdctl switch 2 ; vdctl switch 1 output=$extra")
+check "commands during the transition answer ok (queued) ($(grep -c 'ok (queued)' <<<"$out"))" \
+    test "$(grep -c 'ok (queued)' <<<"$out")" -eq 2
 wait_for "back to 3 monitors" '[ "$(hcj monitors | jq length)" -eq 3 ]'
+expect_shown "queued switch applied once the outputs settle" "2,102,202"
+expect_vdm_event "a queued command that fails becomes a vdm.notice" notice \
+    '.level == "error" and .code == "not_found"'
+events_stop
 check "compositor alive after hot-plug" alive
+wait_for "lane 3 released" '[ "$(plugin_rule_count)" -eq $((DESKTOPS * 3)) ]'
+check "lane 3 rules released ($(plugin_rule_count))" test "$(plugin_rule_count)" -eq $((DESKTOPS * 3))
+if [ "$TEST_WINDOWS" -eq 1 ]; then
+    expect_win_ws "window of the removed output merged into slot 0, same desktop" "$W2" 2
+    vdm "move_window(2, { window = \"$W2\", slot = 1 })" >/dev/null
+    expect_win_ws "window back home" "$W2" 102
+fi
+wait_for "lane 3 workspaces destroyed" "hcj workspaces | jq -e '[.[] | select(.id >= 301 and .id <= 305)] | length == 0' >/dev/null"
+check "lane 3 workspaces destroyed" jqok '[.[] | select(.id >= 301 and .id <= 305)] | length == 0' <<<"$(hcj workspaces)"
+vdm 'switch(1)' >/dev/null
 check_managed_workspaces
+extra_config ''
+reload_config
 
 section "unload"
+events_start
 hc plugin unload "$PLUGIN_SO" >/dev/null
+expect_event "vdm.unloading before the unload" '^vdm\.unloading>>\{'
+events_stop
 sleep 0.5
 check "compositor alive after unload" alive
 check "plugin unloaded" not plugin_loaded
@@ -299,7 +774,7 @@ for ((c = 1; c <= LOAD_CYCLES; c++)); do
     hc plugin load "$PLUGIN_SO" >/dev/null
     ok=1
     plugin_loaded || ok=0
-    [ "$(plugin_rule_count)" -eq $((DESKTOPS * ${#MONITOR_NAMES[@]})) ] || ok=0
+    wait_for "plugin rules" '[ "$(plugin_rule_count)" -eq $((DESKTOPS * ${#MONITOR_NAMES[@]})) ]' || ok=0
     hc plugin unload "$PLUGIN_SO" >/dev/null
     grep -qF "$PLUGIN_SO" "/proc/$(compositor_pid)/maps" && ok=0
     alive || ok=0

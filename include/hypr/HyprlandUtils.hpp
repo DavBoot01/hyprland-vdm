@@ -14,9 +14,12 @@
 #include <hyprland/src/plugins/PluginAPI.hpp>
 
 #include <cstdint>
+#include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <variant>
 #include <vector>
 
 namespace VDM {
@@ -56,13 +59,16 @@ public:
      */
     struct MonitorInfo {
         MonitorId id;
-        std::string name;
+        std::string name; ///< width/height/x/y below are logical (after scale and transform).
         std::string description;
         int32_t width;
         int32_t height;
         float refreshRate;
         int32_t x;
         int32_t y;
+        double scale = 1;
+        int transform = 0; ///< wl_output_transform, 0..7.
+        double reservedTop = 0, reservedRight = 0, reservedBottom = 0, reservedLeft = 0;
         WorkspaceId activeWorkspaceID;
         std::string activeWorkspaceName;
         std::vector<WorkspaceId> workspaces;
@@ -241,6 +247,54 @@ public:
      */
     void releaseManagedWorkspaceRules();
 
+    /** @brief As releaseManagedWorkspaceRules(), for one workspace. */
+    void releaseManagedWorkspaceRule(WorkspaceId id);
+
+    /** @brief Addresses of the mapped windows on workspace @p id. */
+    std::vector<std::string> getWindowsOnWorkspace(WorkspaceId id) const;
+
+    /** @brief Window snapshot; geometry in logical pixels, layout coordinates. */
+    struct WindowInfo {
+        std::string address; ///< "0x…", as hyprctl clients prints it.
+        std::string appClass;
+        std::string title;
+        WorkspaceId workspace = -1; ///< -1 for named or special workspaces.
+        bool special = false;
+        std::string monitor;
+        double x = 0, y = 0, w = 0, h = 0;
+        bool floating = false;
+        bool pinned = false;
+        int fullscreen = 0;             ///< 0 none, 1 maximized, 2 fullscreen.
+        std::vector<std::string> group; ///< Addresses of its window group; empty if none.
+        int focus = -1;                 ///< Position in the focus history, 0 = most recent.
+    };
+
+    /** @brief Mapped window with this canonical address ("0x…"). */
+    std::optional<WindowInfo> getWindow(std::string_view address) const;
+
+    /** @brief Window with keyboard focus. */
+    std::optional<WindowInfo> getFocusedWindow() const;
+
+    /** @brief Moves a window to a numbered workspace without following it. */
+    bool moveWindowToWorkspace(std::string_view address, WorkspaceId workspace) const;
+
+    /** @brief Sets a floating window's position and size (layout coordinates). */
+    bool setWindowGeometry(std::string_view address, double x, double y, double w, double h) const;
+
+    /** @brief Gives a window keyboard focus, as Hyprland's focuswindow does. */
+    bool focusWindow(std::string_view address) const;
+
+    /** @brief A workspace rule of the user's configuration. */
+    struct UserWorkspaceRule {
+        std::string workspace; ///< Selector as written: "3", "r[1-10]", "name:mail", …
+        std::string monitor;
+        std::optional<std::string> defaultName;
+        bool persistent = false;
+    };
+
+    /** @brief Enabled workspace rules that the plugin does not own. */
+    std::vector<UserWorkspaceRule> getUserWorkspaceRules() const;
+
     /**
      * @brief Subscribes to Hyprland config reloads.
      *
@@ -250,6 +304,106 @@ public:
      * @return Listener handle: the subscription ends when it is destroyed.
      */
     [[nodiscard]] CHyprSignalListener onConfigReloaded(std::function<void()> callback) const;
+
+    /**
+     * @brief Subscribes to outputs being enabled or disabled (Hyprland's monitor.added and
+     *        monitor.removed), including hot-plug and the first outputs at startup.
+     *
+     * The callback runs inside Hyprland's handler, while the monitor list may still be
+     * changing: defer real work with doLater().
+     *
+     * @return Listener handles: the subscriptions end when they are destroyed.
+     */
+    [[nodiscard]] std::vector<CHyprSignalListener>
+    onMonitorsChanged(std::function<void()> callback) const;
+
+    /**
+     * @brief Subscribes to the start of a configuration reload, before the file is parsed.
+     * @return Listener handle: the subscription ends when it is destroyed.
+     */
+    [[nodiscard]] CHyprSignalListener onConfigPreReload(std::function<void()> callback) const;
+
+    // Lua configuration
+    /** @brief Registers @p fn as hl.plugin.vdm.<name>; removed by Hyprland on unload. */
+    bool addLuaFunction(const std::string &name, int (*fn)(lua_State *)) const;
+
+    /** @brief Whether Hyprland is parsing the configuration file right now. */
+    bool isParsingConfig() const;
+
+    /**
+     * @brief Reports a configuration error: shown in Hyprland's error overlay while the
+     *        configuration is parsed, as a notification otherwise. Never interrupts the parse.
+     */
+    void reportConfigError(std::string message) const;
+
+    /**
+     * @brief Subscribes to a workspace becoming the active one of its output (Hyprland's
+     *        workspace.active), whoever caused it. Numbered workspaces only.
+     *
+     * The callback runs inside Hyprland's handler: defer real work with doLater().
+     */
+    [[nodiscard]] CHyprSignalListener onWorkspaceActivated(
+        std::function<void(WorkspaceId, const std::string &monitor)> callback) const;
+
+    /**
+     * @brief Subscribes to changes of windows that may concern workspaces: a window opens,
+     *        closes, moves between workspaces, changes floating, fullscreen or group state,
+     *        and output layout changes. @p callback gets the numbered workspaces involved
+     *        (possibly none). Runs inside Hyprland's handlers.
+     */
+    [[nodiscard]] std::vector<CHyprSignalListener>
+    onWindowsChanged(std::function<void(std::vector<WorkspaceId>)> callback) const;
+
+    /** @brief Posts "<event>>><data>" on socket2. @p data must be a single line. */
+    void postSocket2(const std::string &event, const std::string &data) const;
+
+    /** @brief Handle of a timer: destroying it cancels the timer. */
+    using TimerHandle = std::shared_ptr<void>;
+
+    /**
+     * @brief A timer on Hyprland's event loop calling @p fn, disarmed until armTimer().
+     *        Destroying the handle cancels and unregisters it.
+     */
+    [[nodiscard]] TimerHandle makeTimer(std::function<void()> fn) const;
+
+    /** @brief Fires the timer once in @p ms milliseconds (re-arming moves the deadline). */
+    void armTimer(const TimerHandle &timer, int ms) const;
+
+    /** @brief Whether the timer is waiting to fire. */
+    bool isTimerArmed(const TimerHandle &timer) const;
+
+    /** @brief Lua event argument: a string or an integer. */
+    using LuaEventArg = std::variant<std::string, int>;
+
+    /**
+     * @brief Registers the Lua event @p name for hl.on(); @p stringArgs[i] says whether
+     *        argument i is a string (else an integer). Removed by removeLuaEvents().
+     */
+    bool addLuaEvent(const std::string &name, std::vector<bool> stringArgs) const;
+
+    /** @brief Emits a Lua event registered with addLuaEvent(). */
+    void emitLuaEvent(const std::string &name, const std::vector<LuaEventArg> &args) const;
+
+    /**
+     * @brief Registers the plugin's Lua events again. Call after every configuration reload.
+     *
+     * Workaround for Hyprland 0.57: a reload recreates the Lua event handler, which learns
+     * plugin events only when they are added, so hl.on() handlers would never be called for
+     * events added before the reload.
+     */
+    void refreshLuaEvents() const;
+
+    /** @brief Unregisters every Lua event of the plugin. */
+    void removeLuaEvents() const;
+
+    /**
+     * @brief Runs @p fn once, on a later iteration of Hyprland's event loop.
+     * @return Id for cancelDoLater(), or 0 if the event loop is not available.
+     */
+    uint64_t doLater(std::function<void()> fn) const;
+
+    /** @brief Cancels a doLater() call that has not run yet. 0 is ignored. */
+    void cancelDoLater(uint64_t id) const;
 
     // Query operations
     /**
@@ -290,6 +444,9 @@ public:
      * @brief Returns the active monitor id.
      */
     std::optional<MonitorId> getActiveMonitorID() const;
+
+    /** @brief Connector name of the output with keyboard focus. */
+    std::optional<std::string> getFocusedMonitorName() const;
 
     /**
      * @brief Returns the number of monitors.

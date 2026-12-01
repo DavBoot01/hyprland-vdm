@@ -25,11 +25,11 @@ reload: build
     hyprctl plugin unload {{plugin_so}} || true
     hyprctl plugin load {{plugin_so}}
 
+# Reload the plugin in the running session and show its state
 test: reload
-    hyprctl vdminfo
-    hyprctl printmonitorinfo 0
-    hyprctl printmonitorinfo 1
-    hyprctl printmonitorinfo 2
+    sleep 1
+    hyprctl vdstatus
+    hyprctl vdwindows
 
 # Unit tests of the pure logic (GoogleTest, through CTest)
 unit: build
