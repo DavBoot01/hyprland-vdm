@@ -9,6 +9,27 @@
 
 namespace VDM {
 
+namespace {
+
+/** @brief Marks the plugin as changing workspaces itself for the guard's lifetime. */
+class CApplyingGuard {
+public:
+    explicit CApplyingGuard(bool &flag)
+        : m_flag(flag),
+          m_previous(flag) {
+        m_flag = true;
+    }
+    ~CApplyingGuard() { m_flag = m_previous; }
+    CApplyingGuard(const CApplyingGuard &) = delete;
+    CApplyingGuard &operator=(const CApplyingGuard &) = delete;
+
+private:
+    bool &m_flag;
+    bool m_previous;
+};
+
+} // namespace
+
 CVirtualDesktopManager &CVirtualDesktopManager::getInstance() {
     static CVirtualDesktopManager s_instance;
     return s_instance;
@@ -26,6 +47,10 @@ void CVirtualDesktopManager::initialize() {
     });
     m_configReloadListener = m_hypr->onConfigReloaded([this] { applyConfig(); });
     m_monitorListeners = m_hypr->onMonitorsChanged([this] { scheduleSync(); });
+    m_workspaceActiveListener =
+        m_hypr->onWorkspaceActivated([this](Scheme::WorkspaceId id, const std::string &monitor) {
+            onWorkspaceActivated(id, monitor);
+        });
 
     // Hyprland reloads the configuration after loading any plugin (and right away when the
     // plugin comes from hl.plugin.load): the workspaces are set up on that reload.
@@ -64,10 +89,13 @@ void CVirtualDesktopManager::shutdown() {
     m_configReloadListener.reset();
     m_configPreReloadListener.reset();
     m_monitorListeners.clear();
+    m_workspaceActiveListener.reset();
     if (m_hypr) {
         m_hypr->cancelDoLater(m_pendingSync);
+        m_hypr->cancelDoLater(m_pendingFollow);
     }
     m_pendingSync = 0;
+    m_pendingFollow = 0;
     m_configApplied = false;
     if (m_hypr)
         m_hypr->releaseManagedWorkspaceRules();
@@ -155,6 +183,7 @@ bool CVirtualDesktopManager::syncFromHyprland() {
         return false;
     }
 
+    CApplyingGuard applying(m_applying);
     std::vector<std::string> connectors;
     for (const auto &monitor : monitors)
         connectors.push_back(monitor.name);
@@ -194,16 +223,21 @@ Result<bool> CVirtualDesktopManager::switchDesktop(const SDesktopTarget &target,
     if (!desktop)
         return std::unexpected(desktop.error());
 
-    if (*desktop == m_model.activeDesktop(*targetGroup))
+    // A native change may have left a slot elsewhere: only a group already showing the
+    // desktop everywhere is a no-op.
+    if (*desktop == m_model.activeDesktop(*targetGroup) && groupShows(*targetGroup, *desktop))
         return false;
 
-    for (const auto *slot : m_model.slotsOfGroup(*targetGroup)) {
-        const auto id = m_model.workspaceId(*desktop, *slot);
-        ensureWorkspace(id, slot->connector, m_model.workspaceName(*desktop, *slot));
-        // Focus stays on the focused output, the cursor does not move.
-        if (!m_hypr->switchToWorkspaceOnMonitor(id, slot->connector))
-            AppLog::logError(
-                std::format("switch: cannot show workspace {} on {}", id, slot->connector));
+    {
+        CApplyingGuard applying(m_applying);
+        for (const auto *slot : m_model.slotsOfGroup(*targetGroup)) {
+            const auto id = m_model.workspaceId(*desktop, *slot);
+            ensureWorkspace(id, slot->connector, m_model.workspaceName(*desktop, *slot));
+            // Focus stays on the focused output, the cursor does not move.
+            if (!m_hypr->switchToWorkspaceOnMonitor(id, slot->connector))
+                AppLog::logError(
+                    std::format("switch: cannot show workspace {} on {}", id, slot->connector));
+        }
     }
 
     AppLog::logInfo(std::format("switch: group {} from desktop {} to {}", *targetGroup,
@@ -212,6 +246,43 @@ Result<bool> CVirtualDesktopManager::switchDesktop(const SDesktopTarget &target,
     if (*targetGroup == MAIN_GROUP)
         m_layout.setActiveVirtualDesktop(*desktop);
     return true;
+}
+
+bool CVirtualDesktopManager::groupShows(std::string_view group, int desktop) const {
+    for (const auto *slot : m_model.slotsOfGroup(group)) {
+        const auto info = m_hypr->getMonitorInfo(slot->connector);
+        if (!info || info->activeWorkspaceID != m_model.workspaceId(desktop, *slot))
+            return false;
+    }
+    return true;
+}
+
+void CVirtualDesktopManager::onWorkspaceActivated(Scheme::WorkspaceId workspace,
+                                                  const std::string &monitor) {
+    if (m_applying || !m_configApplied || !m_model.config().syncExternal)
+        return;
+    const auto location = m_model.locate(workspace);
+    const auto *slot = m_model.slotForConnector(monitor);
+    // Only a managed workspace shown on its own slot counts; static slots never switch.
+    if (!location || !slot || !slot->managed || slot->group.empty() || slot->lane != location->lane)
+        return;
+    if (location->desktop == m_model.activeDesktop(slot->group))
+        return;
+
+    // Inside Hyprland's handler: follow on the next iteration, the latest change wins.
+    m_followGroup = slot->group;
+    m_followDesktop = location->desktop;
+    if (m_pendingFollow != 0)
+        return;
+    m_pendingFollow = m_hypr->doLater([this] {
+        m_pendingFollow = 0;
+        AppLog::logInfo(std::format("native change: group {} follows desktop {}", m_followGroup,
+                                    m_followDesktop));
+        if (auto result = switchDesktop(SDesktopTarget::desktop(m_followDesktop), m_followGroup,
+                                        std::nullopt);
+            !result)
+            AppLog::logWarn(std::format("native change: {}", result.error().message));
+    });
 }
 
 Result<CHyprlandUtils::WindowInfo>

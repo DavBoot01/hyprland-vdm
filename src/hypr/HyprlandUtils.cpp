@@ -677,6 +677,19 @@ CHyprlandUtils::onMonitorsChanged(std::function<void()> callback) const {
     return listeners;
 }
 
+CHyprSignalListener CHyprlandUtils::onWorkspaceActivated(
+    std::function<void(WorkspaceId, const std::string &)> callback) const {
+    auto &bus = Event::bus();
+    if (!bus || !callback)
+        return nullptr;
+    return bus->m_events.workspace.active.listen([callback](PHLWORKSPACE workspace) {
+        if (!workspace || !workspace->numberedID())
+            return;
+        const auto monitor = workspace->m_monitor.lock();
+        callback(toPluginID(workspace), monitor ? monitor->m_name : std::string());
+    });
+}
+
 uint64_t CHyprlandUtils::doLater(std::function<void()> fn) const {
     if (!g_pEventLoopManager || !fn)
         return 0;

@@ -2,7 +2,7 @@
 
 hyprland-vdm is configured in Hyprland's Lua configuration (`hyprland.lua`), through the functions it registers under `hl.plugin.vdm`. The configuration is the only source of truth: everything is rebuilt on every reload. How the options work together is explained in [design.md](design.md).
 
-> **Status.** This page grows with every release. Today `vdm.desktops` is available and every field is checked; `count`, `names`, `stride`, `max_slots`, `wrap` and `name_template` take effect, and monitors are ordered by connector name. `vdm.switch`, `vdm.move_window` and `vdm.focus_window` are available for keybinds. The sections below say when each option becomes available.
+> **Status.** This page grows with every release. Today `vdm.desktops` is available and every field is checked; `count`, `names`, `stride`, `max_slots`, `wrap`, `sync_external` and `name_template` take effect, and monitors are ordered by connector name. `vdm.switch`, `vdm.move_window` and `vdm.focus_window` are available for keybinds. The sections below say when each option becomes available.
 
 ## Loading the plugin
 

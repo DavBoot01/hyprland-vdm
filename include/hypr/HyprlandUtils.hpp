@@ -325,6 +325,15 @@ public:
     void reportConfigError(std::string message) const;
 
     /**
+     * @brief Subscribes to a workspace becoming the active one of its output (Hyprland's
+     *        workspace.active), whoever caused it. Numbered workspaces only.
+     *
+     * The callback runs inside Hyprland's handler: defer real work with doLater().
+     */
+    [[nodiscard]] CHyprSignalListener onWorkspaceActivated(
+        std::function<void(WorkspaceId, const std::string &monitor)> callback) const;
+
+    /**
      * @brief Runs @p fn once, on a later iteration of Hyprland's event loop.
      * @return Id for cancelDoLater(), or 0 if the event loop is not available.
      */

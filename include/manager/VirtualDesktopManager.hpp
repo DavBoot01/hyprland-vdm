@@ -135,6 +135,19 @@ private:
     std::vector<CHyprSignalListener> m_monitorListeners;
     uint64_t m_pendingSync = 0;
 
+    // Native workspace changes (keybinds, hyprctl dispatch, bars) on managed workspaces.
+    CHyprSignalListener m_workspaceActiveListener;
+    bool m_applying = false; ///< The plugin itself is changing workspaces: ignore the events.
+    uint64_t m_pendingFollow = 0;
+    std::string m_followGroup;
+    int m_followDesktop = 0;
+
+    /** @brief A managed workspace became active without the plugin: the group follows. */
+    void onWorkspaceActivated(Scheme::WorkspaceId workspace, const std::string &monitor);
+
+    /** @brief Whether every slot of @p group shows its workspace of @p desktop. */
+    bool groupShows(std::string_view group, int desktop) const;
+
     /** @brief Coalesces resyncs requested from Hyprland handlers into one, run later. */
     void scheduleSync();
 

@@ -393,6 +393,25 @@ if [ "$TEST_WINDOWS" -eq 1 ]; then
     vdm 'switch(1)' >/dev/null
 fi
 
+section "native workspace changes"
+vdm 'switch(1)' >/dev/null
+hc dispatch 'hl.dsp.focus({ workspace = "103" })' >/dev/null
+expect_shown "native focus on workspace 103: the group follows" "3,103,203"
+hc dispatch 'hl.dsp.focus({ workspace = "5" })' >/dev/null
+expect_shown "native focus on workspace 5: the group follows" "5,105,205"
+vdm 'switch(1)' >/dev/null
+expect_shown "plugin switch after native changes" "1,101,201"
+
+extra_config 'vdm.desktops({ sync_external = false })'
+reload_config
+hc dispatch 'hl.dsp.focus({ workspace = "104" })' >/dev/null
+sleep 0.5
+check "sync_external = false: only WAYLAND-2 changes ($(shown))" test "$(shown)" = "1,104,201"
+vdm 'switch(1)' >/dev/null
+expect_shown "the next switch restores the group" "1,101,201"
+extra_config ''
+reload_config
+
 section "window operations"
 if [ "$TEST_WINDOWS" -eq 1 ]; then
     win_json() { hcj clients | jq -c --arg a "$1" '.[] | select(.address == $a)'; }
