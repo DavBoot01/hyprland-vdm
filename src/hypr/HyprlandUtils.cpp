@@ -12,6 +12,7 @@
 #include <hyprland/src/config/shared/workspace/WorkspaceRuleManager.hpp>
 #include <hyprland/src/desktop/state/FocusState.hpp>
 #include <hyprland/src/event/EventBus.hpp>
+#include <hyprland/src/managers/eventLoop/EventLoopManager.hpp>
 #include <hyprland/src/managers/fullscreen/FullscreenController.hpp>
 #include <hyprland/src/output/Monitor.hpp>
 #include <hyprland/src/state/MonitorState.hpp>
@@ -514,6 +515,29 @@ CHyprSignalListener CHyprlandUtils::onConfigReloaded(std::function<void()> callb
     if (!bus || !callback)
         return nullptr;
     return bus->m_events.config.reloaded.listen(std::move(callback));
+}
+
+std::vector<CHyprSignalListener>
+CHyprlandUtils::onMonitorsChanged(std::function<void()> callback) const {
+    auto &bus = Event::bus();
+    if (!bus || !callback)
+        return {};
+    std::vector<CHyprSignalListener> listeners;
+    listeners.push_back(bus->m_events.monitor.added.listen([callback](PHLMONITOR) { callback(); }));
+    listeners.push_back(
+        bus->m_events.monitor.removed.listen([callback](PHLMONITOR) { callback(); }));
+    return listeners;
+}
+
+uint64_t CHyprlandUtils::doLater(std::function<void()> fn) const {
+    if (!g_pEventLoopManager || !fn)
+        return 0;
+    return g_pEventLoopManager->doLater(fn);
+}
+
+void CHyprlandUtils::cancelDoLater(uint64_t id) const {
+    if (g_pEventLoopManager && id != 0)
+        g_pEventLoopManager->removeDoLater(id);
 }
 
 std::vector<CHyprlandUtils::WorkspaceInfo> CHyprlandUtils::getAllWorkspaces() const {

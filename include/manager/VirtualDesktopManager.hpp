@@ -90,6 +90,14 @@ private:
     // Hyprland wipes workspace rules on config reload; re-sync to re-install ours.
     CHyprSignalListener m_configReloadListener;
 
+    // Outputs enabled/disabled, including the first ones when the plugin is loaded from the
+    // configuration before any output exists.
+    std::vector<CHyprSignalListener> m_monitorListeners;
+    uint64_t m_pendingSync = 0;
+
+    /** @brief Coalesces resyncs requested from Hyprland handlers into one, run later. */
+    void scheduleSync();
+
     std::vector<CHyprlandUtils::MonitorInfo> getSortedMonitors() const;
     CHyprlandUtils::WorkspaceId computeWorkspaceIdFor(int desktopId, size_t monitorIndex) const;
 };

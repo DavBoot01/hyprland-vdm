@@ -31,11 +31,29 @@ void CVirtualDesktopManager::initialize(int vdeskCount, int workspaceStride) {
         AppLog::logInfo("config reloaded: re-applying VDM workspace rules");
         syncFromHyprland();
     });
+    m_monitorListeners = m_hypr->onMonitorsChanged([this] { scheduleSync(); });
+
+    if (m_hypr->getMonitorCount() == 0)
+        AppLog::logInfo("initialize: no output yet, waiting for the first one");
     syncFromHyprland();
+}
+
+void CVirtualDesktopManager::scheduleSync() {
+    if (m_pendingSync != 0 || !m_hypr)
+        return;
+    m_pendingSync = m_hypr->doLater([this] {
+        m_pendingSync = 0;
+        AppLog::logInfo("outputs changed: re-applying VDM workspaces");
+        syncFromHyprland();
+    });
 }
 
 void CVirtualDesktopManager::shutdown() {
     m_configReloadListener.reset();
+    m_monitorListeners.clear();
+    if (m_hypr)
+        m_hypr->cancelDoLater(m_pendingSync);
+    m_pendingSync = 0;
     if (m_hypr)
         m_hypr->releaseManagedWorkspaceRules();
 
@@ -75,7 +93,7 @@ bool CVirtualDesktopManager::syncFromHyprland() {
 
     const auto monitors = getSortedMonitors();
     if (monitors.empty()) {
-        AppLog::logWarn("syncFromHyprland: no monitors available, skipping");
+        AppLog::logInfo("syncFromHyprland: no output yet, skipping");
         return false;
     }
 

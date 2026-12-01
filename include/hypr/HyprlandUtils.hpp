@@ -251,6 +251,27 @@ public:
      */
     [[nodiscard]] CHyprSignalListener onConfigReloaded(std::function<void()> callback) const;
 
+    /**
+     * @brief Subscribes to outputs being enabled or disabled (Hyprland's monitor.added and
+     *        monitor.removed), including hot-plug and the first outputs at startup.
+     *
+     * The callback runs inside Hyprland's handler, while the monitor list may still be
+     * changing: defer real work with doLater().
+     *
+     * @return Listener handles: the subscriptions end when they are destroyed.
+     */
+    [[nodiscard]] std::vector<CHyprSignalListener>
+    onMonitorsChanged(std::function<void()> callback) const;
+
+    /**
+     * @brief Runs @p fn once, on a later iteration of Hyprland's event loop.
+     * @return Id for cancelDoLater(), or 0 if the event loop is not available.
+     */
+    uint64_t doLater(std::function<void()> fn) const;
+
+    /** @brief Cancels a doLater() call that has not run yet. 0 is ignored. */
+    void cancelDoLater(uint64_t id) const;
+
     // Query operations
     /**
      * @brief Returns information about all workspaces.
