@@ -431,10 +431,47 @@ bool CVirtualDesktopManager::syncFromHyprland() {
 
     CApplyingGuard applying(m_applying);
     const auto previous = m_model.slots();
-    std::vector<std::string> connectors;
-    for (const auto &monitor : monitors)
-        connectors.push_back(monitor.name);
-    m_model.setOutputs(std::move(connectors));
+    std::vector<int> outputLanes;
+    for (const auto &decl : m_outputDecls)
+        if (decl.binding.value_or(m_model.config().binding) == eBinding::Output && decl.lane)
+            outputLanes.push_back(*decl.lane);
+    m_model.setOutputLanes(outputLanes);
+
+    if (m_selection) {
+        // Slot order, groups, static slots and lanes come from the selected profile.
+        std::vector<SSlotSpec> specs;
+        const auto present = [&](const std::string &c) {
+            return std::ranges::any_of(monitors, [&](const auto &m) { return m.name == c; });
+        };
+        for (const auto &plan : m_selection->outputs) {
+            if (!plan.enabled || plan.mirrorOf || !present(plan.connector))
+                continue;
+            SSlotSpec spec{.connector = plan.connector,
+                           .group = plan.group,
+                           .isStatic = plan.isStatic,
+                           .declaration = plan.declaration};
+            const auto decl =
+                std::ranges::find(m_outputDecls, plan.declaration.value_or(""), &SOutputDecl::name);
+            if (decl != m_outputDecls.end() &&
+                decl->binding.value_or(m_model.config().binding) == eBinding::Output)
+                spec.outputLane = decl->lane;
+            specs.push_back(std::move(spec));
+        }
+        // Outputs not in the selection yet (connected during the debounce) follow at the end.
+        for (const auto &monitor : monitors)
+            if (std::ranges::none_of(
+                    specs, [&](const auto &sp) { return sp.connector == monitor.name; }) &&
+                std::ranges::none_of(m_selection->outputs, [&](const auto &p) {
+                    return p.connector == monitor.name && (!p.enabled || p.mirrorOf);
+                }))
+                specs.push_back({.connector = monitor.name});
+        m_model.setSlots(specs);
+    } else {
+        std::vector<std::string> connectors;
+        for (const auto &monitor : monitors)
+            connectors.push_back(monitor.name);
+        m_model.setOutputs(std::move(connectors));
+    }
 
     AppLog::logInfo(
         std::format("sync: {} output(s), {} desktop(s)", monitors.size(), m_model.count()));

@@ -448,10 +448,25 @@ int workspaceImpl(lua_State *L) {
     if (desktop < 1 || desktop > config.count)
         return raise(L, WORKSPACE,
                      std::format("no desktop {} (there are {})", desktop, config.count));
-    if (lua_type(L, 2) == LUA_TSTRING)
-        return raise(L, WORKSPACE,
-                     "outputs with their own lane arrive with monitor profiles (v0.2); give a slot "
-                     "index");
+    if (lua_type(L, 2) == LUA_TSTRING) {
+        // An output with its own lane: its ids do not depend on the profile.
+        const std::string name = lua_tostring(L, 2);
+        const auto &decls = CHyprlandUtils::get().isParsingConfig()
+                                ? g_declarations.outputs
+                                : CVirtualDesktopManager::getInstance().getOutputDecls();
+        const auto decl = std::ranges::find(decls, name, &SOutputDecl::name);
+        if (decl == decls.end())
+            return raise(L, WORKSPACE, std::format("no output named '{}'", name));
+        if (decl->binding.value_or(config.binding) != eBinding::Output || !decl->lane)
+            return raise(L, WORKSPACE,
+                         std::format("output '{}' follows its slot, so its workspace ids depend on "
+                                     "the profile; give a slot index, or declare it with binding "
+                                     "= \"output\" and a lane",
+                                     name));
+        lua_pushinteger(L, Scheme::workspaceIdFor(static_cast<int>(desktop),
+                                                  static_cast<size_t>(*decl->lane), config.stride));
+        return 1;
+    }
     if (!lua_isinteger(L, 2))
         return raise(L, WORKSPACE, "target must be a slot index");
     const auto slot = lua_tointeger(L, 2);

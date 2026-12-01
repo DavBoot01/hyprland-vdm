@@ -65,6 +65,9 @@ public:
     /** @brief Returns the number of managed virtual desktops. */
     int getVirtualDesktopCount() const { return m_model.count(); }
 
+    /** @brief vdm.output declarations in effect. */
+    const std::vector<SOutputDecl> &getOutputDecls() const { return m_outputDecls; }
+
     /** @brief The current profile selection, if outputs or profiles are declared. */
     const std::optional<SSelection> &getSelection() const { return m_selection; }
 

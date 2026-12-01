@@ -533,7 +533,7 @@ hl.workspace_rule({ workspace = tostring(vdm.workspace(3, 1)), default_name = "f
 reload_config
 check "vdm.workspace(3, 1) in the configuration uses the declared stride (13)" \
     jqok 'any(.[]; .workspaceString == "13" and .defaultName == "from-vdm-workspace")' <<<"$(hcj workspacerules)"
-for call in 'workspace(9, 0)|no desktop 9' 'workspace(1, 7)|outside 0..3' 'workspace(1, "DP-1")|monitor profiles'; do
+for call in 'workspace(9, 0)|no desktop 9' 'workspace(1, 7)|outside 0..3' 'workspace(1, "DP-1")|no output named'; do
     out=$(vdm "${call%%|*}")
     check "vdm.${call%%|*} fails (${out:0:60})" grep -q "${call#*|}" <<<"$out"
 done
@@ -788,6 +788,36 @@ log_mark
 reload_config
 check "a reload with the same selection causes no modeset" \
     test "$(tail -n "+$((LOG_MARK + 1))" "$LOG_CAPTURE" | grep -c 'Applying monitor rule for')" -eq 0
+# Groups, a static output and an output with its own lane.
+extra_config 'vdm.output("one", { connector = "WAYLAND-1", mode = "1920x1080" })
+vdm.output("two", { connector = "WAYLAND-2", mode = "1280x720" })
+vdm.output("three", { connector = "WAYLAND-3", mode = "1920x1080", scale = 1.5, binding = "output", lane = 10 })
+vdm.profile("groups", { outputs = {
+    { output = "one", position = "0x0" },
+    { output = "two", position = "1920x0", group = "side" },
+    { output = "three", position = "3200x0", static = true },
+} })'
+reload_config
+wait_for "groups profile" "hcj vdstatus | jq -e '.profile.name == \"groups\"' >/dev/null" 5
+status=$(hcj vdstatus)
+check "vdstatus validates with groups" schema_ok vdstatus <<<"$status"
+check "groups main [0] and side [1]" jqok '[.groups[] | {name, slots}] == [{"name":"main","slots":[0]},{"name":"side","slots":[1]}]' <<<"$status"
+check "static output-bound slot: lane 10, group null, workspace 1001" \
+    jqok '.slots[2] | .static and .group == null and .binding == "output" and .lane == 10 and .workspace == 1001 and .output == "three"' <<<"$status"
+check "reserved range includes lane 10" jqok 'any(.reserved[]; . == {"lane":10,"from":1001,"to":1005})' <<<"$status"
+vdm 'switch(1, { group = "main" })' >/dev/null
+vdm 'switch(1, { group = "side" })' >/dev/null
+expect_shown "each output on its lane" "1,101,1001"
+vdm 'switch(3, { group = "side" })' >/dev/null
+expect_shown "switching side changes WAYLAND-2 only" "1,103,1001"
+vdm 'switch(2, { output = "WAYLAND-1" })' >/dev/null
+expect_shown "switching main changes WAYLAND-1 only" "2,103,1001"
+check "the static output does not switch" grep -q "does not switch" <<<"$(vdm 'switch(2, { output = "WAYLAND-3" })')"
+check "vdm.workspace of an output with its own lane" test "$(vdm 'workspace(4, "three")')" = "ok "
+extra_config "$PROFILE_CONFIG"
+reload_config
+wait_for "trio again" '[ "$(mon_field WAYLAND-3 .disabled)" = true ]' 5
+
 # A dock: two displays in a burst give one profile change, and so does unplugging them.
 profile_events() { vdm_events | grep -c '^vdm.profile>>'; }
 events_start

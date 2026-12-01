@@ -23,6 +23,16 @@ findMonitor(const std::vector<CHyprlandUtils::MonitorInfo> &monitors, const std:
     return it == monitors.end() ? nullptr : &*it;
 }
 
+/** @brief vdm.output name of the display on @p connector, or null. */
+json declarationOf(const CVirtualDesktopManager &manager, const std::string &connector) {
+    if (const auto &selection = manager.getSelection()) {
+        const auto plan = std::ranges::find(selection->outputs, connector, &SOutputPlan::connector);
+        if (plan != selection->outputs.end() && plan->declaration)
+            return *plan->declaration;
+    }
+    return nullptr;
+}
+
 json groupOf(const SSlot &slot) {
     return slot.group.empty() ? json(nullptr) : json(slot.group);
 }
@@ -77,8 +87,12 @@ json status() {
     j["count"] = model.count();
     j["stride"] = model.config().stride;
     j["max_slots"] = model.config().maxSlots;
-    // Monitor profiles arrive with v0.2: every selection is a fallback for now.
-    j["profile"] = json{{"name", ""}, {"kind", "fallback"}, {"forced", false}};
+    if (const auto &selection = manager.getSelection())
+        j["profile"] = json{{"name", selection->profile.value_or("")},
+                            {"kind", matchKindName(selection->kind)},
+                            {"forced", selection->forced}};
+    else
+        j["profile"] = json{{"name", ""}, {"kind", "fallback"}, {"forced", false}};
 
     j["desktops"] = json::array();
     for (int d = 1; d <= model.count(); ++d)
@@ -106,10 +120,10 @@ json status() {
                             {"scale", monitor->scale}, {"transform", monitor->transform}};
         j["slots"].push_back({{"slot", slot->index},
                               {"connector", slot->connector},
-                              {"output", nullptr},
+                              {"output", declarationOf(manager, slot->connector)},
                               {"group", groupOf(*slot)},
                               {"static", slot->isStatic},
-                              {"binding", "slot"},
+                              {"binding", slot->binding == eBinding::Output ? "output" : "slot"},
                               {"lane", slot->lane},
                               {"workspace", model.workspaceId(desktop, *slot)},
                               {"geometry", geometry}});
