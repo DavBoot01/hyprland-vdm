@@ -2,7 +2,7 @@
 
 This is the reference for applications that talk to hyprland-vdm: shells such as yk-qshell, bars and scripts. It covers commands, queries, events and how to keep a client in sync. The concepts (desktops, slots, groups, lanes) are explained in [design.md](design.md).
 
-> **Status.** The interface described here (API version 1) is being completed for v0.1. Available now: `vdctl` in both forms with its answers and error codes (`profile` and `swap` answer `not_applicable` until v0.2 and v0.3), `vdstatus`, `vdwindows`, the Lua runtime functions and the events, except `vdm.profile` and `vdm.profile.applied` (v0.2) and `vdm.notice` (next).
+> **Status.** The interface described here (API version 1) is being completed for v0.1. Available now: `vdctl` in both forms with its answers and error codes (`profile` and `swap` answer `not_applicable` until v0.2 and v0.3), `vdstatus`, `vdwindows`, the Lua runtime functions, the events (except `vdm.profile` and `vdm.profile.applied`, which come with monitor profiles in v0.2), notifications and the command queue. In v0.1 the only transition is the moment between an output change and the plugin catching up with it.
 
 ## Contents
 

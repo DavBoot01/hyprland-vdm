@@ -141,3 +141,48 @@ TEST(DesktopsConfig, CountAndSlotsAtLeastOne) {
     EXPECT_TRUE(mentions(errors, "field 'count'"));
     EXPECT_TRUE(mentions(errors, "field 'max_slots'"));
 }
+
+namespace {
+
+std::expected<SDefaultsConfig, std::vector<std::string>> readDefaults(const std::string &table) {
+    std::unique_ptr<lua_State, decltype(&lua_close)> L(luaL_newstate(), &lua_close);
+    luaL_openlibs(L.get());
+    const std::string code = "return " + table;
+    if (luaL_dostring(L.get(), code.c_str()) != LUA_OK)
+        ADD_FAILURE() << lua_tostring(L.get(), -1);
+    return Lua::readDefaults(L.get(), -1);
+}
+
+} // namespace
+
+TEST(LuaReaderDefaults, EmptyTableGivesDefaults) {
+    const auto config = readDefaults("{}");
+    ASSERT_TRUE(config);
+    EXPECT_EQ(*config, SDefaultsConfig{});
+    EXPECT_EQ(config->notifyVia, eNotifyVia::Hyprland);
+}
+
+TEST(LuaReaderDefaults, ReadsEveryField) {
+    const auto config = readDefaults(R"({ notify_via = "both", notify = false, debounce_ms = 800,
+        extra = { action = "disable", placement = "left", mode = "1920x1080", scale = 1.5, group = false } })");
+    ASSERT_TRUE(config) << config.error().front();
+    EXPECT_EQ(config->notifyVia, eNotifyVia::Both);
+    EXPECT_FALSE(config->notify);
+    EXPECT_EQ(config->debounceMs, 800);
+    EXPECT_EQ(config->extra.action, "disable");
+    EXPECT_EQ(config->extra.placement, "left");
+    EXPECT_EQ(config->extra.scale, 1.5);
+    EXPECT_FALSE(config->extra.group);
+}
+
+TEST(LuaReaderDefaults, Errors) {
+    const auto config = readDefaults(R"({ notify_via = "mail", debounce_ms = -1,
+        extra = { action = "mirror", mirror_of = "x", scale = 0, side = 1 } })");
+    ASSERT_FALSE(config);
+    EXPECT_TRUE(mentions(config.error(), "field 'notify_via'"));
+    EXPECT_TRUE(mentions(config.error(), "field 'debounce_ms': must not be negative"));
+    EXPECT_TRUE(mentions(config.error(), "field 'extra.mirror_of': not allowed"));
+    EXPECT_TRUE(mentions(config.error(), "field 'extra.scale'"));
+    EXPECT_TRUE(mentions(config.error(), "field 'extra.side': unknown field"));
+    EXPECT_TRUE(mentions(config.error(), "field 'extra.action'"));
+}

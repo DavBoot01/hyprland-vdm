@@ -41,6 +41,31 @@ struct SDesktopsConfig {
     bool operator==(const SDesktopsConfig &) const = default;
 };
 
+/** @brief Who shows the plugin's notifications. */
+enum class eNotifyVia { Hyprland, Events, Both };
+
+/** @brief Policy for extra outputs (used from v0.2; checked already). */
+struct SExtraPolicy {
+    std::string action = "extend"; ///< extend | mirror | disable
+    std::string placement = "right";
+    std::optional<std::string> mirrorOf;
+    std::string mode = "preferred";
+    std::optional<double> scale;                            ///< nullopt: auto
+    std::optional<std::string> group = std::string("main"); ///< nullopt: static (false)
+
+    bool operator==(const SExtraPolicy &) const = default;
+};
+
+/** @brief Everything vdm.defaults() can set. */
+struct SDefaultsConfig {
+    SExtraPolicy extra;
+    int debounceMs = 500;
+    bool notify = true;
+    eNotifyVia notifyVia = eNotifyVia::Hyprland;
+
+    bool operator==(const SDefaultsConfig &) const = default;
+};
+
 /**
  * @brief Checks the relations between fields (ranges, uniqueness, id limits).
  * @return One message per problem, each starting with "field '<lua name>': ".

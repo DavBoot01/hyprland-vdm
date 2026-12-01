@@ -136,7 +136,95 @@ void readSwipe(CFieldReader &reader, lua_State *L, int index, SDesktopsConfig &c
     config.swipe = swipe;
 }
 
+/** @brief An extra-output policy table (vdm.defaults{ extra = … }). */
+void readExtra(CFieldReader &reader, lua_State *L, int index, SExtraPolicy &extra) {
+    if (!lua_istable(L, index)) {
+        reader.error("extra", std::format("expected a table, got {}", typeName(L, index)));
+        return;
+    }
+    reader.forEachField("extra", index, [&](std::string_view key, int value) {
+        const auto field = std::format("extra.{}", key);
+        if (key == "action") {
+            if (auto v = reader.string(field, value)) {
+                if (*v != "extend" && *v != "mirror" && *v != "disable")
+                    reader.error(field, "expected \"extend\", \"mirror\" or \"disable\"");
+                extra.action = *v;
+            }
+        } else if (key == "placement") {
+            if (auto v = reader.string(field, value)) {
+                if (*v != "right" && *v != "left" && *v != "above" && *v != "below")
+                    reader.error(field, "expected \"right\", \"left\", \"above\" or \"below\"");
+                extra.placement = *v;
+            }
+        } else if (key == "mirror_of") {
+            reader.error(field, "not allowed in vdm.defaults (a profile output is needed)");
+        } else if (key == "mode") {
+            if (auto v = reader.string(field, value))
+                extra.mode = *v;
+        } else if (key == "scale") {
+            if (lua_type(L, value) == LUA_TSTRING &&
+                std::string_view(lua_tostring(L, value)) == "auto")
+                extra.scale.reset();
+            else if (lua_type(L, value) == LUA_TNUMBER && lua_tonumber(L, value) > 0)
+                extra.scale = lua_tonumber(L, value);
+            else
+                reader.error(field, "expected a positive number or \"auto\"");
+        } else if (key == "group") {
+            if (lua_isboolean(L, value) && !lua_toboolean(L, value))
+                extra.group.reset();
+            else if (auto v = reader.string(field, value))
+                extra.group = *v;
+        } else {
+            reader.error(field, "unknown field");
+        }
+    });
+    if (extra.action == "mirror")
+        reader.error("extra.action", "\"mirror\" needs mirror_of, which only profiles have");
+}
+
 } // namespace
+
+std::expected<SDefaultsConfig, std::vector<std::string>> readDefaults(lua_State *L, int index) {
+    CFieldReader reader(L);
+    SDefaultsConfig config;
+    if (!lua_istable(L, index)) {
+        reader.error("spec", std::format("expected a table, got {}", typeName(L, index)));
+        return std::unexpected(reader.takeErrors());
+    }
+    reader.forEachField("spec", index, [&](std::string_view key, int value) {
+        if (key == "extra") {
+            readExtra(reader, L, value, config.extra);
+        } else if (key == "debounce_ms") {
+            if (auto v = reader.integer(key, value)) {
+                if (*v < 0)
+                    reader.error(key, "must not be negative");
+                config.debounceMs = *v;
+            }
+        } else if (key == "notify") {
+            if (auto v = reader.boolean(key, value))
+                config.notify = *v;
+        } else if (key == "notify_via") {
+            if (auto v = reader.string(key, value)) {
+                if (*v == "hyprland")
+                    config.notifyVia = eNotifyVia::Hyprland;
+                else if (*v == "events")
+                    config.notifyVia = eNotifyVia::Events;
+                else if (*v == "both")
+                    config.notifyVia = eNotifyVia::Both;
+                else
+                    reader.error(
+                        key, std::format(
+                                 "expected \"hyprland\", \"events\" or \"both\", got \"{}\"", *v));
+            }
+        } else {
+            reader.error(key, "unknown field");
+        }
+    });
+    auto errors = reader.takeErrors();
+    if (!errors.empty())
+        return std::unexpected(std::move(errors));
+    return config;
+}
 
 std::expected<SDesktopsConfig, std::vector<std::string>> readDesktops(lua_State *L, int index) {
     CFieldReader reader(L);

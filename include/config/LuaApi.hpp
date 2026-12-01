@@ -14,6 +14,7 @@ namespace VDM::Lua {
 /** @brief What the last configuration parse declared. */
 struct SDeclarations {
     std::optional<SDesktopsConfig> desktops; ///< nullopt: vdm.desktops() not called.
+    std::optional<SDefaultsConfig> defaults; ///< nullopt: vdm.defaults() not called.
     bool hasErrors = false;                  ///< Some declaration was invalid.
 };
 

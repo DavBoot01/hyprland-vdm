@@ -1,5 +1,7 @@
 #include "hypr/HyprlandUtils.hpp"
 
+#include "log/LoggerFacade.hpp"
+
 /**
  * @file HyprlandUtils.cpp
  * @brief Implementation of the Hyprland façade.
@@ -374,21 +376,21 @@ CHyprlandUtils::WorkspaceId CHyprlandUtils::createWorkspace(std::optional<Worksp
     const WorkspaceId workspaceID = id.value_or(getNextAvailableWorkspaceID());
     const auto numbered = toNumberedID(workspaceID);
     if (!numbered) {
-        notify(NotificationLevel::Error, std::format("Invalid workspace id {}", workspaceID));
+        AppLog::logError(std::format("Invalid workspace id {}", workspaceID));
         return -1;
     }
 
     if (findWorkspace(workspaceID)) {
-        notify(NotificationLevel::Warn, std::format("Workspace {} already exists", workspaceID));
+        AppLog::logWarn(std::format("Workspace {} already exists", workspaceID));
         return -1;
     }
 
     const auto monitor =
         monitorSelector.empty() ? focusedMonitor() : getMonitorBySelector(monitorSelector);
     if (!monitor) {
-        notify(NotificationLevel::Error,
-               monitorSelector.empty() ? std::string("No active monitor found")
-                                       : std::format("Monitor {} not found", monitorSelector));
+        AppLog::logError(monitorSelector.empty()
+                             ? std::string("No active monitor found")
+                             : std::format("Monitor {} not found", monitorSelector));
         return -1;
     }
 
@@ -396,7 +398,7 @@ CHyprlandUtils::WorkspaceId CHyprlandUtils::createWorkspace(std::optional<Worksp
     // strong reference until the workspace is made persistent or shown on a monitor.
     auto workspace = state->createNumbered(*numbered, monitor, std::string(name));
     if (!workspace) {
-        notify(NotificationLevel::Error, std::format("Failed to create workspace {}", workspaceID));
+        AppLog::logError(std::format("Failed to create workspace {}", workspaceID));
         return -1;
     }
 
@@ -407,8 +409,8 @@ CHyprlandUtils::WorkspaceId CHyprlandUtils::createWorkspace(std::optional<Worksp
     workspace->ready();
 
     if (!silent)
-        notify(NotificationLevel::Info,
-               std::format("Created workspace {} ({})", workspaceID, workspace->displayName()));
+        AppLog::logInfo(
+            std::format("Created workspace {} ({})", workspaceID, workspace->displayName()));
 
     return workspaceID;
 }
@@ -419,19 +421,19 @@ bool CHyprlandUtils::deleteWorkspace(WorkspaceId id) {
 
     auto workspace = findWorkspace(id);
     if (!workspace) {
-        notify(NotificationLevel::Warn, std::format("Workspace {} not found", id));
+        AppLog::logWarn(std::format("Workspace {} not found", id));
         return false;
     }
 
     const int windowCount = workspace->getWindowCount();
     if (windowCount > 0) {
-        notify(NotificationLevel::Warn,
-               std::format("Cannot delete workspace {} - contains {} windows", id, windowCount));
+        AppLog::logWarn(
+            std::format("Cannot delete workspace {} - contains {} windows", id, windowCount));
         return false;
     }
 
     if (isActiveOnAnyMonitor(workspace)) {
-        notify(NotificationLevel::Warn, std::format("Cannot delete active workspace {}", id));
+        AppLog::logWarn(std::format("Cannot delete active workspace {}", id));
         return false;
     }
 
@@ -439,7 +441,7 @@ bool CHyprlandUtils::deleteWorkspace(WorkspaceId id) {
     // Dropping the persistence self-reference is what actually releases it.
     applyWorkspacePersistentFlag(workspace, false);
 
-    notify(NotificationLevel::Info, std::format("Workspace {} marked for deletion", id));
+    AppLog::logInfo(std::format("Workspace {} marked for deletion", id));
     return true;
 }
 
@@ -493,13 +495,13 @@ bool CHyprlandUtils::moveWorkspaceToMonitor(WorkspaceId workspaceID,
 
     auto workspace = findWorkspace(workspaceID);
     if (!workspace) {
-        notify(NotificationLevel::Warn, std::format("Workspace {} not found", workspaceID));
+        AppLog::logWarn(std::format("Workspace {} not found", workspaceID));
         return false;
     }
 
     auto monitor = getMonitorBySelector(monitorSelector);
     if (!monitor) {
-        notify(NotificationLevel::Warn, std::format("Monitor {} not found", monitorSelector));
+        AppLog::logWarn(std::format("Monitor {} not found", monitorSelector));
         return false;
     }
 
@@ -514,8 +516,8 @@ bool CHyprlandUtils::moveWorkspaceToMonitor(WorkspaceId workspaceID,
                                       /*carryFocus=*/false);
 
     if (!silent)
-        notify(NotificationLevel::Info,
-               std::format("Moved workspace {} to monitor {}", workspaceID, monitor->m_name));
+        AppLog::logInfo(
+            std::format("Moved workspace {} to monitor {}", workspaceID, monitor->m_name));
 
     return true;
 }
@@ -526,7 +528,7 @@ bool CHyprlandUtils::renameWorkspace(WorkspaceId id, std::string_view newName) {
 
     auto workspace = findWorkspace(id);
     if (!workspace) {
-        notify(NotificationLevel::Warn, std::format("Workspace {} not found", id));
+        AppLog::logWarn(std::format("Workspace {} not found", id));
         return false;
     }
 

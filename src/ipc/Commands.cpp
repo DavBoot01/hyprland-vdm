@@ -245,9 +245,10 @@ std::string handleVdctl(OutputFormat format, const std::string &args) {
     const auto command = parseVdctl(rest);
     if (!command)
         return formatError(json, command.error());
-    if (const auto result = CVirtualDesktopManager::getInstance().execute(*command); !result)
-        return formatError(json, result.error());
-    return formatOk(json, Events::currentSeq());
+    const auto queued = CVirtualDesktopManager::getInstance().submit(*command);
+    if (!queued)
+        return formatError(json, queued.error());
+    return formatOk(json, Events::currentSeq(), *queued);
 }
 
 namespace {

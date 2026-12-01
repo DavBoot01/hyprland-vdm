@@ -107,8 +107,23 @@ public:
     /** @brief Renames a desktop and its workspaces on every lane, until the next reload. */
     Result<void> renameDesktop(int desktop, const std::string &name);
 
-    /** @brief Runs any runtime operation (vdctl, Lua functions). */
+    /** @brief Runs any runtime operation now. */
     Result<void> execute(const SVdctlCommand &command);
+
+    /** @brief Commands waiting for a transition to end, at most. */
+    static constexpr size_t MAX_QUEUED = 32;
+
+    /**
+     * @brief Entry point of vdctl and the Lua runtime functions.
+     *
+     * Outside transitions the command runs now. During a transition (outputs changed and
+     * the state not updated yet) it is queued and runs, in arrival order, once the
+     * transition ends; a queued command that then fails is reported as a notice.
+     *
+     * @return true if queued. Errors: not_ready before the first setup or when the queue is
+     *         full, and any error of an immediate run.
+     */
+    Result<bool> submit(const SVdctlCommand &command);
 
 private:
     CVirtualDesktopManager() = default;
@@ -164,6 +179,14 @@ private:
 
     /** @brief Desktops as [{index, name}], for vdm.desktops. */
     nlohmann::json desktopList() const;
+
+    std::vector<SVdctlCommand> m_queue; ///< Commands received during a transition.
+
+    /** @brief Whether the state is changing and commands must wait. */
+    bool inTransition() const { return m_pendingSync != 0; }
+
+    /** @brief Runs the queued commands, in order. */
+    void flushQueue();
 
     /** @brief Coalesces resyncs requested from Hyprland handlers into one, run later. */
     void scheduleSync();

@@ -656,6 +656,30 @@ if [ "$TEST_WINDOWS" -eq 1 ]; then
     vdm 'switch(1)' >/dev/null
 fi
 
+section "notifications"
+# A new conflict (user rule on 105) with notify_via = "events": a vdm.notice, no Hyprland
+# notification. New message, so the 10 s rate limit does not hide it.
+log_mark
+events_start
+extra_config 'hl.workspace_rule({ workspace = "105", monitor = "WAYLAND-1" }); vdm.defaults({ notify_via = "events" })'
+reload_config
+expect_vdm_event "rule conflict as vdm.notice (warn, rule_conflict)" notice \
+    '.level == "warn" and .code == "rule_conflict" and (.message | test("105"))'
+check "no Hyprland notification with notify_via = events" \
+    test "$(log_since_mark | grep -c 'shown as a Hyprland notification')" -eq 0
+events_stop
+check_events_valid
+log_mark
+extra_config 'hl.workspace_rule({ workspace = "104", monitor = "WAYLAND-1" }); vdm.defaults({ notify_via = "both" })'
+reload_config
+wait_for "Hyprland notification" "log_since_mark | grep -q 'shown as a Hyprland notification (rule_conflict)'"
+check "notify_via = both also notifies in Hyprland" grep -q 'shown as a Hyprland notification (rule_conflict)' <<<"$(log_since_mark)"
+extra_config 'vdm.defaults({ notify_via = "telegram" })'
+reload_config
+check "invalid notify_via reported" grep -q "field 'notify_via'" <<<"$(config_errors)"
+extra_config ''
+reload_config
+
 section "config reload"
 vdm 'switch(4)' >/dev/null
 log_mark
@@ -674,6 +698,8 @@ check_rule_conflicts
 check_windows
 
 section "monitor hot-plug"
+extra_config 'vdm.defaults({ notify_via = "events" })'
+reload_config
 vdm 'switch(3)' >/dev/null
 hc output create wayland >/dev/null
 wait_for "4th monitor" '[ "$(hcj monitors | jq length)" -eq 4 ]'
@@ -689,8 +715,16 @@ if [ "$TEST_WINDOWS" -eq 1 ]; then
     vdm "move_window(2, { window = \"$W2\", output = \"$extra\" })" >/dev/null
     expect_win_ws "window parked on the new output" "$W2" 302
 fi
-hc output remove "$extra" >/dev/null
+# Removing an output starts a transition: commands in the same batch wait for it to end.
+events_start
+out=$(hc --batch "output remove $extra ; vdctl switch 2 ; vdctl switch 1 output=$extra")
+check "commands during the transition answer ok (queued) ($(grep -c 'ok (queued)' <<<"$out"))" \
+    test "$(grep -c 'ok (queued)' <<<"$out")" -eq 2
 wait_for "back to 3 monitors" '[ "$(hcj monitors | jq length)" -eq 3 ]'
+expect_shown "queued switch applied once the outputs settle" "2,102,202"
+expect_vdm_event "a queued command that fails becomes a vdm.notice" notice \
+    '.level == "error" and .code == "not_found"'
+events_stop
 check "compositor alive after hot-plug" alive
 wait_for "lane 3 released" '[ "$(plugin_rule_count)" -eq $((DESKTOPS * 3)) ]'
 check "lane 3 rules released ($(plugin_rule_count))" test "$(plugin_rule_count)" -eq $((DESKTOPS * 3))
@@ -703,6 +737,8 @@ wait_for "lane 3 workspaces destroyed" "hcj workspaces | jq -e '[.[] | select(.i
 check "lane 3 workspaces destroyed" jqok '[.[] | select(.id >= 301 and .id <= 305)] | length == 0' <<<"$(hcj workspaces)"
 vdm 'switch(1)' >/dev/null
 check_managed_workspaces
+extra_config ''
+reload_config
 
 section "unload"
 events_start

@@ -28,4 +28,7 @@ namespace VDM::Lua {
  */
 std::expected<SDesktopsConfig, std::vector<std::string>> readDesktops(lua_State *L, int index);
 
+/** @brief Reads the vdm.defaults() table at stack index @p index; same rules. */
+std::expected<SDefaultsConfig, std::vector<std::string>> readDefaults(lua_State *L, int index);
+
 } // namespace VDM::Lua

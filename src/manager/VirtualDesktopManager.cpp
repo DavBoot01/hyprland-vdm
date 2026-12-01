@@ -4,6 +4,7 @@
 #include "core/WorkspaceScheme.hpp"
 #include "globals.hpp"
 #include "ipc/Events.hpp"
+#include "ipc/Notices.hpp"
 #include "ipc/Queries.hpp"
 #include "log/LoggerFacade.hpp"
 
@@ -43,6 +44,7 @@ void CVirtualDesktopManager::initialize() {
     m_hypr = &CHyprlandUtils::get();
     m_initialized = m_hypr->isInitialized();
     Events::reset();
+    Notices::reset();
     (void)m_hypr->addLuaEvent("vdm.desktop.changed", {true, false});
     (void)m_hypr->addLuaEvent("vdm.profile.applied", {true, true});
     m_windowsTimer = m_hypr->makeTimer([this] {
@@ -81,6 +83,7 @@ void CVirtualDesktopManager::applyConfig() {
     if (declarations.hasErrors && m_configApplied) {
         AppLog::logWarn("configuration has errors: keeping the previous desktop settings");
     } else {
+        Notices::configure(declarations.defaults.value_or(SDefaultsConfig{}).notifyVia);
         const auto next = declarations.desktops.value_or(SDesktopsConfig{});
         if (!m_configApplied || next != m_model.config()) {
             AppLog::logInfo(std::format("desktops: count {}, stride {}, max_slots {}", next.count,
@@ -150,8 +153,7 @@ void CVirtualDesktopManager::releaseRemovedDesktops(int newCount) {
         std::format("Desktops {}-{} removed: workspaces {} are no longer kept; their windows "
                     "stay where they are",
                     newCount + 1, m_model.count(), list);
-    AppLog::logWarn(message);
-    m_hypr->notify(CHyprlandUtils::NotificationLevel::Warn, message, 5000);
+    Notices::notify(Notices::eLevel::Warn, "desktops_removed", message);
 }
 
 void CVirtualDesktopManager::scheduleSync() {
@@ -161,6 +163,7 @@ void CVirtualDesktopManager::scheduleSync() {
         m_pendingSync = 0;
         AppLog::logInfo("outputs changed: re-applying VDM workspaces");
         syncFromHyprland();
+        flushQueue();
     });
 }
 
@@ -183,6 +186,7 @@ void CVirtualDesktopManager::shutdown() {
     }
     m_pendingSync = 0;
     m_pendingFollow = 0;
+    m_queue.clear();
     m_configApplied = false;
     if (m_hypr)
         m_hypr->releaseManagedWorkspaceRules();
@@ -269,8 +273,7 @@ void CVirtualDesktopManager::reportRuleConflicts() {
             "Workspace rule '{}' targets a workspace managed by the plugin: the plugin's rule "
             "takes precedence",
             rule.workspace);
-        AppLog::logWarn(message);
-        m_hypr->notify(CHyprlandUtils::NotificationLevel::Warn, message, 5000);
+        Notices::notify(Notices::eLevel::Warn, "rule_conflict", message);
     }
 }
 
@@ -400,6 +403,9 @@ Result<bool> CVirtualDesktopManager::switchDesktop(const SDesktopTarget &target,
                                  {"previous", previous},
                                  {"cause", cause}});
         m_hypr->emitLuaEvent("vdm.desktop.changed", {*targetGroup, *desktop});
+        if (m_model.config().notify)
+            Notices::notify(Notices::eLevel::Info, "desktop_changed",
+                            std::format("Desktop {}: {}", *desktop, m_model.desktopName(*desktop)));
     }
     return true;
 }
@@ -597,6 +603,32 @@ Result<void> CVirtualDesktopManager::execute(const SVdctlCommand &command) {
             }
         },
         command);
+}
+
+Result<bool> CVirtualDesktopManager::submit(const SVdctlCommand &command) {
+    if (!isReady())
+        return fail(eErrorCode::NotReady, "the plugin has not set up its desktops yet");
+    if (inTransition()) {
+        if (m_queue.size() >= MAX_QUEUED)
+            return fail(eErrorCode::NotReady,
+                        std::format("{} commands are already waiting for the outputs to settle",
+                                    MAX_QUEUED));
+        m_queue.push_back(command);
+        AppLog::logInfo(
+            std::format("queued a command until the outputs settle ({} waiting)", m_queue.size()));
+        return true;
+    }
+    if (auto result = execute(command); !result)
+        return std::unexpected(result.error());
+    return false;
+}
+
+void CVirtualDesktopManager::flushQueue() {
+    for (const auto &command : std::exchange(m_queue, {})) {
+        if (auto result = execute(command); !result)
+            Notices::notify(Notices::eLevel::Error, errorCodeName(result.error().code),
+                            std::format("Queued command failed: {}", result.error().message));
+    }
 }
 
 std::string CVirtualDesktopManager::toString(bool detailed) const {
