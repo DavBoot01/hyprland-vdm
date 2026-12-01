@@ -83,7 +83,10 @@ void CVirtualDesktopManager::applyConfig() {
     if (declarations.hasErrors && m_configApplied) {
         AppLog::logWarn("configuration has errors: keeping the previous desktop settings");
     } else {
-        Notices::configure(declarations.defaults.value_or(SDefaultsConfig{}).notifyVia);
+        m_defaults = declarations.defaults.value_or(SDefaultsConfig{});
+        Notices::configure(m_defaults.notifyVia);
+        m_outputDecls = declarations.outputs;
+        m_profileDecls = declarations.profiles;
         const auto next = declarations.desktops.value_or(SDesktopsConfig{});
         if (!m_configApplied || next != m_model.config()) {
             AppLog::logInfo(std::format("desktops: count {}, stride {}, max_slots {}", next.count,
@@ -103,6 +106,7 @@ void CVirtualDesktopManager::applyConfig() {
         m_configApplied = true;
     }
 
+    applySelection();
     syncFromHyprland();
     for (const auto &group : std::exchange(m_groupsToShow, {}))
         (void)switchDesktop(SDesktopTarget::desktop(m_model.activeDesktop(group)), group,
@@ -110,6 +114,65 @@ void CVirtualDesktopManager::applyConfig() {
     if (!firstSetup && desktopList() != desktopsBefore)
         Events::post("desktops", {{"desktops", desktopList()}});
     Events::post("ready", {{"version", PLUGIN_VERSION}});
+}
+
+void CVirtualDesktopManager::applySelection() {
+    if (m_outputDecls.empty() && m_profileDecls.empty()) {
+        // No monitor configuration: Hyprland's own (hl.monitor) stays in effect.
+        if (m_selection)
+            m_hypr->clearPluginMonitorRules();
+        m_selection.reset();
+        return;
+    }
+    if (auto selection = installSelection(m_outputDecls, m_profileDecls, m_defaults, true)) {
+        AppLog::logInfo(std::format(
+            "profile: {} ({}), slots {}", selection->profile.value_or("none"),
+            matchKindName(selection->kind), nlohmann::json(selection->slotConnectors()).dump()));
+        m_selection = std::move(selection);
+    }
+}
+
+void CVirtualDesktopManager::onMonitorDeclarations() {
+    if (!m_hypr)
+        return;
+    const auto &d = Lua::declarations();
+    if (d.hasErrors || (d.outputs.empty() && d.profiles.empty()))
+        return;
+    (void)installSelection(d.outputs, d.profiles, d.defaults.value_or(SDefaultsConfig{}), false);
+}
+
+std::optional<SSelection>
+CVirtualDesktopManager::installSelection(const std::vector<SOutputDecl> &outputs,
+                                         const std::vector<SProfileDecl> &profiles,
+                                         const SDefaultsConfig &defaults, bool report) {
+    std::vector<SConnectedOutput> connected;
+    for (const auto &o : m_hypr->getConnectedOutputs())
+        connected.push_back(
+            {o.connector, o.make, o.model, o.serial, o.preferredWidth, o.preferredHeight});
+    if (connected.empty())
+        return std::nullopt; // selection waits for the first output
+
+    auto selection = selectProfile(connected, outputs, profiles, defaults);
+    if (report)
+        for (const auto &warning : selection.warnings)
+            Notices::notify(Notices::eLevel::Warn, "profile_warning", warning);
+
+    std::vector<CHyprlandUtils::MonitorRuleSpec> rules;
+    for (const auto &plan : selection.outputs)
+        rules.push_back({.connector = plan.connector,
+                         .disabled = !plan.enabled,
+                         .mode = plan.mode,
+                         .scale = plan.scale,
+                         .transform = plan.transform,
+                         .vrr = plan.vrr,
+                         .x = plan.position.x,
+                         .y = plan.position.y,
+                         .mirrorOf = plan.mirrorOf});
+    const auto errors = m_hypr->setPluginMonitorRules(rules);
+    if (report)
+        for (const auto &error : errors)
+            Notices::notify(Notices::eLevel::Error, "monitor_rule", error);
+    return selection;
 }
 
 nlohmann::json CVirtualDesktopManager::desktopList() const {
@@ -188,8 +251,11 @@ void CVirtualDesktopManager::shutdown() {
     m_pendingFollow = 0;
     m_queue.clear();
     m_configApplied = false;
-    if (m_hypr)
+    if (m_hypr) {
         m_hypr->releaseManagedWorkspaceRules();
+        m_hypr->clearPluginMonitorRules();
+    }
+    m_selection.reset();
 
     m_initialized = false;
     m_model = {};

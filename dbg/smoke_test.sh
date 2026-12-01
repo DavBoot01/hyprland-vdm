@@ -764,6 +764,41 @@ check_managed_workspaces
 extra_config ''
 reload_config
 
+section "monitor profiles"
+mon_field() { hcj monitors all | jq -r --arg m "$1" ".[] | select(.name == \$m) | $2"; }
+layout_of() { hcj monitors all | jq -c '[sort_by(.name)[] | {name, x, y, scale, disabled}]'; }
+initial_layout=$(layout_of)
+PROFILE_CONFIG='vdm.output("one", { connector = "WAYLAND-1", mode = "1280x720" })
+vdm.output("two", { connector = "WAYLAND-2", mode = "1280x720", scale = 2 })
+vdm.output("three", { connector = "WAYLAND-3" })
+vdm.profile("trio", { outputs = {
+    { output = "one", position = "0x0" },
+    { output = "two" },
+    { output = "three", disabled = true },
+} })'
+extra_config "$PROFILE_CONFIG"
+reload_config
+wait_for "profile applied" '[ "$(mon_field WAYLAND-3 .disabled)" = true ]' 5
+check "profile output WAYLAND-3 disabled" test "$(mon_field WAYLAND-3 .disabled)" = true
+check "WAYLAND-1 mode 1280x720 at 0,0" test "$(mon_field WAYLAND-1 '"\(.width)x\(.height)@\(.x),\(.y)"')" = "1280x720@0,0"
+check "WAYLAND-2 scale 2, auto position right of WAYLAND-1 ($(mon_field WAYLAND-2 '"\(.scale)@\(.x),\(.y)"'))" \
+    test "$(mon_field WAYLAND-2 '"\(.scale)@\(.x),\(.y)"')" = "2@1280,0"
+check "plugin rules follow the two slots ($(plugin_rule_count))" test "$(plugin_rule_count)" -eq $((DESKTOPS * 2))
+log_mark
+reload_config
+check "a reload with the same selection causes no modeset" \
+    test "$(tail -n "+$((LOG_MARK + 1))" "$LOG_CAPTURE" | grep -c 'Applying monitor rule for')" -eq 0
+hc plugin unload "$PLUGIN_SO" >/dev/null
+wait_for "hl.monitor layout back" '[ "$(layout_of)" = "$initial_layout" ]' 5
+check "unload restores the hl.monitor configuration" test "$(layout_of)" = "$initial_layout"
+hc plugin load "$PLUGIN_SO" >/dev/null
+wait_for "profile again" '[ "$(mon_field WAYLAND-3 .disabled)" = true ]' 5
+extra_config ''
+reload_config
+wait_for "no declarations" '[ "$(layout_of)" = "$initial_layout" ]' 5
+check "without declarations the plugin installs no monitor rule" test "$(layout_of)" = "$initial_layout"
+wait_for "rules of three slots" '[ "$(plugin_rule_count)" -eq $((DESKTOPS * 3)) ]'
+
 section "unload"
 events_start
 hc plugin unload "$PLUGIN_SO" >/dev/null

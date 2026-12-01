@@ -14,6 +14,8 @@
 #include <hyprland/src/config/ConfigManager.hpp>
 #include <hyprland/src/config/lua/ConfigManager.hpp>
 #include <hyprland/src/config/shared/actions/ConfigActions.hpp>
+#include <hyprland/src/config/shared/monitor/MonitorRuleManager.hpp>
+#include <hyprland/src/config/shared/monitor/Parser.hpp>
 #include <hyprland/src/config/shared/workspace/WorkspaceRuleManager.hpp>
 #include <hyprland/src/desktop/history/WindowHistoryTracker.hpp>
 #include <hyprland/src/desktop/state/FocusState.hpp>
@@ -23,6 +25,7 @@
 #include <hyprland/src/desktop/view/window/Window.hpp>
 #include <hyprland/src/desktop/view/window/WindowGroupMembership.hpp>
 #include <hyprland/src/event/EventBus.hpp>
+#include <aquamarine/backend/Backend.hpp>
 #include <hyprland/src/ipc/s2/S2.hpp>
 #include <hyprland/src/managers/eventLoop/EventLoopManager.hpp>
 #include <hyprland/src/managers/eventLoop/EventLoopTimer.hpp>
@@ -45,6 +48,30 @@ namespace VDM {
 namespace {
 
 using WorkspaceId = CHyprlandUtils::WorkspaceId;
+
+// Monitor rules installed by the plugin (copies, to find and remove them again).
+std::vector<Config::CMonitorRule> g_pluginMonitorRules;
+
+/** @brief Removes the plugin's rules from Hyprland's list, newest first. */
+bool removePluginMonitorRules() {
+    auto &mgr = Config::monitorRuleMgr();
+    if (!mgr)
+        return false;
+    auto &rules = mgr->allMut();
+    bool removed = false;
+    for (const auto &ours : g_pluginMonitorRules) {
+        // Ours were appended: search from the end, remove one identical rule.
+        for (auto it = rules.rbegin(); it != rules.rend(); ++it) {
+            if (it->m_name == ours.m_name && it->compare(ours) == Config::COMPARISON_FULL_MATCH) {
+                rules.erase(std::next(it).base());
+                removed = true;
+                break;
+            }
+        }
+    }
+    g_pluginMonitorRules.clear();
+    return removed;
+}
 
 // Lua events registered by the plugin, by name.
 std::unordered_map<std::string, SP<Event::CEventBus::CCustomEvent>> g_luaEvents;
@@ -649,6 +676,71 @@ bool CHyprlandUtils::focusWindow(std::string_view address) const {
     if (!window)
         return false;
     return Config::Actions::focus(window).has_value();
+}
+
+std::vector<CHyprlandUtils::ConnectedOutput> CHyprlandUtils::getConnectedOutputs() const {
+    std::vector<ConnectedOutput> out;
+    auto *state = monitorState();
+    if (!state)
+        return out;
+    for (const auto &monitor : state->allMonitors()) {
+        if (!monitor || !monitor->m_output || monitor->m_isUnsafeFallback ||
+            monitor->m_name.empty())
+            continue;
+        if (monitor->m_output->getBackend()->type() == Aquamarine::AQ_BACKEND_HEADLESS)
+            continue;
+        ConnectedOutput info;
+        info.connector = monitor->m_name;
+        info.make = monitor->m_output->make;
+        info.model = monitor->m_output->model;
+        info.serial = monitor->m_output->serial;
+        if (const auto mode = monitor->m_output->preferredMode()) {
+            info.preferredWidth = static_cast<int>(mode->pixelSize.x);
+            info.preferredHeight = static_cast<int>(mode->pixelSize.y);
+        }
+        info.enabled = monitor->m_enabled;
+        out.push_back(std::move(info));
+    }
+    return out;
+}
+
+std::vector<std::string>
+CHyprlandUtils::setPluginMonitorRules(const std::vector<MonitorRuleSpec> &specs) const {
+    std::vector<std::string> errors;
+    auto &mgr = Config::monitorRuleMgr();
+    if (!mgr)
+        return errors;
+    removePluginMonitorRules();
+    for (const auto &spec : specs) {
+        // Hyprland's own parser, so the rules equal what hl.monitor would produce.
+        Config::CMonitorRuleParser parser(spec.connector);
+        if (spec.disabled) {
+            parser.setDisabled();
+        } else {
+            parser.parseMode(spec.mode);
+            parser.parsePosition(std::format("{}x{}", spec.x, spec.y));
+            parser.parseScale(spec.scale > 0 ? std::format("{}", spec.scale) : "auto");
+            parser.parseTransform(std::to_string(spec.transform));
+            if (spec.vrr)
+                parser.parseVRR(std::to_string(*spec.vrr));
+            if (spec.mirrorOf)
+                parser.setMirror(*spec.mirrorOf);
+        }
+        if (const auto error = parser.getError()) {
+            errors.push_back(std::format("monitor rule for {}: {}", spec.connector, *error));
+            continue;
+        }
+        g_pluginMonitorRules.push_back(parser.rule());
+        mgr->allMut().push_back(parser.rule());
+    }
+    mgr->scheduleReload();
+    return errors;
+}
+
+void CHyprlandUtils::clearPluginMonitorRules() const {
+    if (removePluginMonitorRules())
+        if (auto &mgr = Config::monitorRuleMgr(); mgr)
+            mgr->scheduleReload();
 }
 
 std::vector<CHyprlandUtils::UserWorkspaceRule> CHyprlandUtils::getUserWorkspaceRules() const {

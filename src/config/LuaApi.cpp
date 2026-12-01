@@ -184,8 +184,10 @@ int declareNamed(lua_State *L, std::string_view fn, std::vector<T> &list, Reader
     const auto errors = check(*value);
     for (const auto &error : errors)
         report(error);
-    if (errors.empty())
+    if (errors.empty()) {
         list.push_back(std::move(*value));
+        CVirtualDesktopManager::getInstance().onMonitorDeclarations();
+    }
     return 0;
 }
 
@@ -213,7 +215,10 @@ constexpr char DEFAULTS[] = "defaults";
 
 /** @brief hl.plugin.vdm.defaults(spec). */
 int defaultsImpl(lua_State *L) {
-    return declare(L, DEFAULTS, g_declarations.defaults, readDefaults);
+    const int results = declare(L, DEFAULTS, g_declarations.defaults, readDefaults);
+    if (results != RAISE)
+        CVirtualDesktopManager::getInstance().onMonitorDeclarations();
+    return results;
 }
 
 // ── runtime functions ───────────────────────────────────────────────────────
