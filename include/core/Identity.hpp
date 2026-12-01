@@ -17,6 +17,7 @@ namespace VDM {
 struct SConnectedOutput {
     std::string connector; ///< e.g. "DP-3"
     std::string make, model, serial;
+    int preferredWidth = 0, preferredHeight = 0; ///< Pixels of the preferred mode, 0 if unknown.
 };
 
 /** @brief Result of the identity resolution. */
