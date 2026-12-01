@@ -65,8 +65,18 @@ public:
      */
     bool syncFromHyprland();
 
-    /** @brief Shows desktop @p desktopId on every slot of group main (best effort). */
-    bool activateVirtualDesktop(int desktopId);
+    /**
+     * @brief Switches a group to a desktop.
+     *
+     * The group is @p group, else the group of @p output, else the focused output's group,
+     * else "main". Every slot of the group shows its workspace of the desktop, all in this
+     * call; keyboard focus and the cursor stay where they are.
+     *
+     * @return true if something changed, false for the desktop already shown.
+     */
+    Result<bool> switchDesktop(const SDesktopTarget &target,
+                               const std::optional<std::string> &group,
+                               const std::optional<std::string> &output);
 
     /**
      * @brief Debug representation of the current manager state.

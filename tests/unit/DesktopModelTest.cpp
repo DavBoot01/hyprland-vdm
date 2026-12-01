@@ -139,3 +139,63 @@ TEST(DesktopModel, SlotForConnector) {
     EXPECT_EQ(m.slotForConnector("A-2")->index, 1U);
     EXPECT_EQ(m.slotForConnector("B-1"), nullptr);
 }
+
+TEST(DesktopModelSwitch, TargetGroupPrecedence) {
+    auto m = model({"A-1", "A-2"});
+    EXPECT_EQ(m.targetGroup("main", "B-9", "A-1").value(), "main"); // group wins
+    EXPECT_EQ(m.targetGroup(std::nullopt, "A-2", std::nullopt).value(), "main");
+    EXPECT_EQ(m.targetGroup(std::nullopt, std::nullopt, "A-1").value(), "main");
+    EXPECT_EQ(m.targetGroup(std::nullopt, std::nullopt, std::nullopt).value(), "main");
+}
+
+TEST(DesktopModelSwitch, TargetGroupErrors) {
+    SDesktopsConfig config;
+    config.maxSlots = 1;
+    auto m = model({"A-1", "A-2"}, config);
+    EXPECT_EQ(m.targetGroup("side", std::nullopt, std::nullopt).error().code, eErrorCode::NotFound);
+    EXPECT_EQ(m.targetGroup(std::nullopt, "B-1", std::nullopt).error().code, eErrorCode::NotFound);
+    // A-2 is beyond max_slots: connected but unmanaged
+    EXPECT_EQ(m.targetGroup(std::nullopt, "A-2", std::nullopt).error().code,
+              eErrorCode::NotApplicable);
+    // focused on an unmanaged output: main
+    EXPECT_EQ(m.targetGroup(std::nullopt, std::nullopt, "A-2").value(), "main");
+}
+
+TEST(DesktopModelSwitch, NextAndPrevWrap) {
+    auto m = model({"A-1"});
+    m.setActiveDesktop("main", 5);
+    EXPECT_EQ(m.targetDesktop("main", SDesktopTarget::next()).value(), 1);
+    m.setActiveDesktop("main", 1);
+    EXPECT_EQ(m.targetDesktop("main", SDesktopTarget::prev()).value(), 5);
+    m.setActiveDesktop("main", 3);
+    EXPECT_EQ(m.targetDesktop("main", SDesktopTarget::next()).value(), 4);
+    EXPECT_EQ(m.targetDesktop("main", SDesktopTarget::prev()).value(), 2);
+}
+
+TEST(DesktopModelSwitch, NextAndPrevStopWithoutWrap) {
+    SDesktopsConfig config;
+    config.wrap = false;
+    auto m = model({"A-1"}, config);
+    m.setActiveDesktop("main", 5);
+    EXPECT_EQ(m.targetDesktop("main", SDesktopTarget::next()).value(), 5);
+    m.setActiveDesktop("main", 1);
+    EXPECT_EQ(m.targetDesktop("main", SDesktopTarget::prev()).value(), 1);
+}
+
+TEST(DesktopModelSwitch, DesktopNumberMustExist) {
+    auto m = model({"A-1"});
+    EXPECT_EQ(m.targetDesktop("main", SDesktopTarget::desktop(2)).value(), 2);
+    EXPECT_EQ(m.targetDesktop("main", SDesktopTarget::desktop(0)).error().code,
+              eErrorCode::NotFound);
+    EXPECT_EQ(m.targetDesktop("main", SDesktopTarget::desktop(6)).error().code,
+              eErrorCode::NotFound);
+}
+
+TEST(DesktopModelSwitch, SlotsOfGroup) {
+    SDesktopsConfig config;
+    config.maxSlots = 2;
+    auto m = model({"A-1", "A-2", "A-3"}, config);
+    const auto slots = m.slotsOfGroup("main");
+    ASSERT_EQ(slots.size(), 2U);
+    EXPECT_EQ(slots[1]->connector, "A-2");
+}

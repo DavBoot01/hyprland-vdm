@@ -342,6 +342,9 @@ public:
      */
     std::optional<MonitorId> getActiveMonitorID() const;
 
+    /** @brief Connector name of the output with keyboard focus. */
+    std::optional<std::string> getFocusedMonitorName() const;
+
     /**
      * @brief Returns the number of monitors.
      */

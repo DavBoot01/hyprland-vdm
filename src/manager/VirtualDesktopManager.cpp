@@ -181,23 +181,37 @@ bool CVirtualDesktopManager::syncFromHyprland() {
     return true;
 }
 
-bool CVirtualDesktopManager::activateVirtualDesktop(int desktopId) {
-    if (!m_hypr || desktopId < 1 || desktopId > m_model.count())
+Result<bool> CVirtualDesktopManager::switchDesktop(const SDesktopTarget &target,
+                                                   const std::optional<std::string> &group,
+                                                   const std::optional<std::string> &output) {
+    if (!m_hypr || !m_configApplied || m_model.slots().empty())
+        return fail(eErrorCode::NotReady, "the plugin has not set up its desktops yet");
+
+    const auto targetGroup = m_model.targetGroup(group, output, m_hypr->getFocusedMonitorName());
+    if (!targetGroup)
+        return std::unexpected(targetGroup.error());
+    const auto desktop = m_model.targetDesktop(*targetGroup, target);
+    if (!desktop)
+        return std::unexpected(desktop.error());
+
+    if (*desktop == m_model.activeDesktop(*targetGroup))
         return false;
 
-    bool ok = true;
-    for (const auto *slot : m_model.managedSlots()) {
-        if (slot->group != MAIN_GROUP)
-            continue;
-        const auto id = m_model.workspaceId(desktopId, *slot);
-        ensureWorkspace(id, slot->connector, m_model.workspaceName(desktopId, *slot));
-        // Shows it without stealing focus from the focused output.
-        ok = m_hypr->switchToWorkspaceOnMonitor(id, slot->connector) && ok;
+    for (const auto *slot : m_model.slotsOfGroup(*targetGroup)) {
+        const auto id = m_model.workspaceId(*desktop, *slot);
+        ensureWorkspace(id, slot->connector, m_model.workspaceName(*desktop, *slot));
+        // Focus stays on the focused output, the cursor does not move.
+        if (!m_hypr->switchToWorkspaceOnMonitor(id, slot->connector))
+            AppLog::logError(
+                std::format("switch: cannot show workspace {} on {}", id, slot->connector));
     }
 
-    m_model.setActiveDesktop(MAIN_GROUP, desktopId);
-    m_layout.setActiveVirtualDesktop(desktopId);
-    return ok;
+    AppLog::logInfo(std::format("switch: group {} from desktop {} to {}", *targetGroup,
+                                m_model.activeDesktop(*targetGroup), *desktop));
+    m_model.setActiveDesktop(*targetGroup, *desktop);
+    if (*targetGroup == MAIN_GROUP)
+        m_layout.setActiveVirtualDesktop(*desktop);
+    return true;
 }
 
 std::string CVirtualDesktopManager::toString(bool detailed) const {

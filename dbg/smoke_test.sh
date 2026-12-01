@@ -330,6 +330,69 @@ reload_config
 check "back to the defaults" jqok --argjson n "$DESKTOPS" '.vdeskCount == $n' <<<"$(hcj vdlist)"
 check "no configuration errors after the fix" test -z "$(config_errors)"
 
+section "switching"
+vdm() { hc eval "hl.plugin.vdm.$1" | tr -s '\n' ' '; } # vdm '<call>': run a plugin Lua function
+shown() { hcj monitors | jq -r '[sort_by(.name)[] | .activeWorkspace.id] | join(",")'; }
+focused_monitor() { hcj monitors | jq -r '.[] | select(.focused) | .name'; }
+cursor() { hc cursorpos; }
+expect_shown() { # expect_shown <description> <ids in monitor-name order>
+    local now
+    wait_for "$1" "[ \"\$(shown)\" = '$2' ]" 2
+    now=$(shown)
+    check "$1 → $2 ($now)" test "$now" = "$2"
+}
+
+vdm 'switch(1)' >/dev/null
+focus_before=$(focused_monitor)
+cursor_before=$(cursor)
+vdm 'switch(2)' >/dev/null
+expect_shown "switch(2) shows desktop 2 everywhere" "2,102,202"
+check "focus stays on $focus_before" test "$(focused_monitor)" = "$focus_before"
+check "cursor does not move ($cursor_before)" test "$(cursor)" = "$cursor_before"
+vdm 'switch(3, { output = "WAYLAND-2" })' >/dev/null
+expect_shown "switch(3, output = WAYLAND-2) switches group main" "3,103,203"
+check "focus still on $focus_before" test "$(focused_monitor)" = "$focus_before"
+vdm 'switch("next")' >/dev/null
+expect_shown "next" "4,104,204"
+vdm 'switch(5)' >/dev/null
+vdm 'switch("next")' >/dev/null
+expect_shown "next from the last desktop wraps" "1,101,201"
+vdm 'switch("prev")' >/dev/null
+expect_shown "prev from the first desktop wraps" "5,105,205"
+out=$(vdm 'switch(5)')
+check "switching to the active desktop answers ok (${out:0:30})" test -z "${out#ok }"
+for call in 'switch(9)|no desktop 9' 'switch(1, { output = "NOPE-1" })|no output named' \
+    'switch(1, { group = "side" })|no group named' 'switch("up")|target must be' \
+    'switch(1, { group = "main", output = "WAYLAND-1" })|not both' 'switch(1, { colour = 1 })|unknown option'; do
+    out=$(vdm "${call%%|*}")
+    check "${call%%|*} fails (${out:0:60})" grep -q "${call#*|}" <<<"$out"
+done
+expect_shown "failed switches change nothing" "5,105,205"
+vdm 'switch(1)' >/dev/null
+expect_shown "back to desktop 1" "1,101,201"
+
+if [ "$TEST_WINDOWS" -eq 1 ]; then
+    # A fullscreen window keeps its state when its workspace comes back.
+    addr=$(hcj clients | jq -r '[.[] | select(.workspace.id == 1)][0].address')
+    hc dispatch "hl.dsp.window.fullscreen({ action = \"set\", window = \"address:$addr\" })" >/dev/null
+    wait_for "fullscreen" "hcj clients | jq -e --arg a $addr '.[] | select(.address == \$a) | .fullscreen != 0' >/dev/null"
+    vdm 'switch(2)' >/dev/null
+    vdm 'switch(1)' >/dev/null
+    check "fullscreen window still fullscreen after switching away and back" \
+        jqok --arg a "$addr" '.[] | select(.address == $a) | .fullscreen != 0' <<<"$(hcj clients)"
+    hc dispatch "hl.dsp.window.fullscreen({ action = \"unset\", window = \"address:$addr\" })" >/dev/null
+
+    # An open scratchpad stays open above the new workspace.
+    mon=$(focused_monitor)
+    hc dispatch 'hl.dsp.workspace.toggle_special("scratch")' >/dev/null
+    special_on() { hcj monitors | jq -r --arg m "$mon" '.[] | select(.name == $m) | .specialWorkspace.name'; }
+    wait_for "scratchpad open" '[ "$(special_on)" = "special:scratch" ]'
+    vdm 'switch(3)' >/dev/null
+    check "scratchpad still open on $mon after switching ($(special_on))" test "$(special_on)" = "special:scratch"
+    hc dispatch 'hl.dsp.workspace.toggle_special("scratch")' >/dev/null
+    vdm 'switch(1)' >/dev/null
+fi
+
 section "config reload"
 log_mark
 hc reload >/dev/null

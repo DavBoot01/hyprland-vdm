@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <format>
 
 namespace VDM {
 
@@ -154,6 +155,67 @@ void CDesktopModel::setActiveDesktop(std::string_view group, int desktop) {
     if (desktop < 1 || desktop > m_config.count)
         return;
     m_active.insert_or_assign(std::string(group), desktop);
+}
+
+} // namespace VDM
+
+namespace VDM {
+
+Result<std::string>
+CDesktopModel::targetGroup(const std::optional<std::string> &group,
+                           const std::optional<std::string> &output,
+                           const std::optional<std::string> &focusedOutput) const {
+    if (group) {
+        const auto known = groups();
+        if (std::ranges::find(known, *group) == known.end())
+            return fail(eErrorCode::NotFound, std::format("no group named '{}'", *group));
+        return *group;
+    }
+    if (output) {
+        const auto *slot = slotForConnector(*output);
+        if (!slot)
+            return fail(eErrorCode::NotFound, std::format("no output named '{}'", *output));
+        if (!slot->managed || slot->group.empty())
+            return fail(eErrorCode::NotApplicable,
+                        std::format("output '{}' does not switch desktops", *output));
+        return slot->group;
+    }
+    if (focusedOutput) {
+        if (const auto *slot = slotForConnector(*focusedOutput);
+            slot && slot->managed && !slot->group.empty())
+            return slot->group;
+    }
+    return std::string(MAIN_GROUP);
+}
+
+Result<int> CDesktopModel::targetDesktop(std::string_view group,
+                                         const SDesktopTarget &target) const {
+    const int count = m_config.count;
+    const int active = activeDesktop(group);
+    switch (target.kind) {
+    case SDesktopTarget::eKind::Number:
+        if (target.number < 1 || target.number > count)
+            return fail(eErrorCode::NotFound,
+                        std::format("no desktop {} (there are {})", target.number, count));
+        return target.number;
+    case SDesktopTarget::eKind::Next:
+        if (active < count)
+            return active + 1;
+        return m_config.wrap ? 1 : count;
+    case SDesktopTarget::eKind::Prev:
+        if (active > 1)
+            return active - 1;
+        return m_config.wrap ? count : 1;
+    }
+    return active;
+}
+
+std::vector<const SSlot *> CDesktopModel::slotsOfGroup(std::string_view group) const {
+    std::vector<const SSlot *> out;
+    for (const auto &slot : m_slots)
+        if (slot.managed && slot.group == group)
+            out.push_back(&slot);
+    return out;
 }
 
 } // namespace VDM

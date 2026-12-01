@@ -9,6 +9,7 @@
  */
 
 #include "core/DesktopsConfig.hpp"
+#include "core/Result.hpp"
 #include "core/WorkspaceScheme.hpp"
 
 #include <map>
@@ -21,6 +22,16 @@ namespace VDM {
 
 /** @brief Name of the group every slot belongs to until profiles assign others. */
 inline constexpr std::string_view MAIN_GROUP = "main";
+
+/** @brief Target of a switch: a desktop number, or relative to the active one. */
+struct SDesktopTarget {
+    enum class eKind { Number, Next, Prev } kind = eKind::Number;
+    int number = 0;
+
+    static SDesktopTarget desktop(int n) { return {eKind::Number, n}; }
+    static SDesktopTarget next() { return {eKind::Next, 0}; }
+    static SDesktopTarget prev() { return {eKind::Prev, 0}; }
+};
 
 /** @brief An enabled output in slot order. */
 struct SSlot {
@@ -106,6 +117,28 @@ public:
 
     /** @brief Sets the active desktop of @p group. Out-of-range values are ignored. */
     void setActiveDesktop(std::string_view group, int desktop);
+
+    /**
+     * @brief Group a switch applies to: @p group if given; otherwise the group of @p output;
+     *        otherwise the group of the focused output; otherwise "main".
+     *
+     * Errors: unknown group or output (not_found); an output that is static or unmanaged
+     * (not_applicable).
+     */
+    Result<std::string> targetGroup(const std::optional<std::string> &group,
+                                    const std::optional<std::string> &output,
+                                    const std::optional<std::string> &focusedOutput) const;
+
+    /**
+     * @brief Desktop a switch of @p group goes to. next/prev wrap around when the
+     *        configuration says so, and stop at the ends otherwise.
+     *
+     * Errors: a desktop number outside 1..count (not_found).
+     */
+    Result<int> targetDesktop(std::string_view group, const SDesktopTarget &target) const;
+
+    /** @brief Managed slots of @p group, in slot order. */
+    std::vector<const SSlot *> slotsOfGroup(std::string_view group) const;
 
 private:
     SDesktopsConfig m_config;

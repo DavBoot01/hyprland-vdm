@@ -658,6 +658,12 @@ std::optional<CHyprlandUtils::MonitorId> CHyprlandUtils::getActiveMonitorID() co
     return std::nullopt;
 }
 
+std::optional<std::string> CHyprlandUtils::getFocusedMonitorName() const {
+    if (const auto monitor = focusedMonitor(); monitor)
+        return monitor->m_name;
+    return std::nullopt;
+}
+
 size_t CHyprlandUtils::getMonitorCount() const {
     auto *state = monitorState();
     if (!state)

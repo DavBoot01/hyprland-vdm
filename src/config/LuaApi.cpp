@@ -3,6 +3,7 @@
 #include "config/LuaReader.hpp"
 #include "hypr/HyprlandUtils.hpp"
 #include "log/LoggerFacade.hpp"
+#include "manager/VirtualDesktopManager.hpp"
 
 extern "C" {
 #include <lauxlib.h>
@@ -18,6 +19,38 @@ namespace {
 
 SDeclarations g_declarations;
 
+/** @brief Returned by an implementation after pushing an error message. */
+constexpr int RAISE = -1;
+
+/** @brief Pushes "hl.plugin.vdm.<fn>: <message>" and returns RAISE. */
+int raise(lua_State *L, std::string_view fn, std::string_view message) {
+    const auto text = std::format("hl.plugin.vdm.{}: {}", fn, message);
+    lua_pushlstring(L, text.data(), text.size());
+    return RAISE;
+}
+
+/**
+ * @brief Entry point for a Lua function implemented by @p Impl.
+ *
+ * @p Impl returns the number of results, or RAISE after pushing an error message. The
+ * error is raised here, once every C++ object of @p Impl is destroyed: lua_error does not
+ * unwind C++ frames. C++ exceptions never cross into Lua.
+ */
+template <int (*Impl)(lua_State *), const char *Name>
+int entry(lua_State *L) {
+    int results = RAISE;
+    try {
+        results = Impl(L);
+    } catch (const std::exception &e) {
+        lua_pushfstring(L, "hl.plugin.vdm.%s: internal error: %s", Name, e.what());
+    } catch (...) {
+        lua_pushfstring(L, "hl.plugin.vdm.%s: internal error", Name);
+    }
+    if (results == RAISE)
+        return lua_error(L);
+    return results;
+}
+
 /** @brief "file:line:" of the Lua code calling the current C function. */
 std::string callerLocation(lua_State *L) {
     luaL_where(L, 1);
@@ -26,67 +59,134 @@ std::string callerLocation(lua_State *L) {
     return where;
 }
 
+/** @brief Runtime functions cannot run while the configuration is parsed. */
+bool inRuntimePhase(lua_State *L, std::string_view fn, int &results) {
+    if (!CHyprlandUtils::get().isParsingConfig())
+        return true;
+    results = raise(L, fn,
+                    "runtime function, it cannot be called while the configuration is "
+                    "parsed (use it in keybinds or event handlers)");
+    return false;
+}
+
+/** @brief Optional string field @p key of the table at @p index. */
+Result<std::optional<std::string>> optionalString(lua_State *L, int index, const char *key) {
+    lua_getfield(L, index, key);
+    std::optional<std::string> value;
+    if (lua_type(L, -1) == LUA_TSTRING)
+        value = lua_tostring(L, -1);
+    const bool ok = lua_isnil(L, -1) || value;
+    lua_pop(L, 1);
+    if (!ok)
+        return fail(eErrorCode::BadArgument, std::format("option '{}' must be a string", key));
+    return value;
+}
+
+/** @brief Fails when the table at @p index has keys outside @p allowed. */
+Result<void> onlyKeys(lua_State *L, int index, std::initializer_list<std::string_view> allowed) {
+    std::string unknown;
+    lua_pushnil(L);
+    while (lua_next(L, index) != 0) {
+        lua_pop(L, 1);
+        const bool known =
+            lua_type(L, -1) == LUA_TSTRING &&
+            std::ranges::find(allowed, std::string_view(lua_tostring(L, -1))) != allowed.end();
+        if (!known && unknown.empty())
+            unknown = lua_type(L, -1) == LUA_TSTRING ? lua_tostring(L, -1) : "(not a name)";
+    }
+    if (!unknown.empty())
+        return fail(eErrorCode::BadArgument, std::format("unknown option '{}'", unknown));
+    return {};
+}
+
+// ── configuration functions ─────────────────────────────────────────────────
+
+constexpr char DESKTOPS[] = "desktops";
+
 /**
- * @brief Body of hl.plugin.vdm.desktops(spec).
+ * @brief hl.plugin.vdm.desktops(spec).
  *
  * Configuration errors go to Hyprland's error overlay and do not stop the parse, as for
- * Hyprland's own functions. Misuse outside the parse is a Lua error: the message is pushed
- * and false returned, so that the caller raises it once every C++ object is destroyed
- * (lua_error does not unwind C++ frames).
+ * Hyprland's own functions. Calling it outside the parse is a Lua error.
  */
-bool desktopsImpl(lua_State *L) {
-    constexpr std::string_view FN = "hl.plugin.vdm.desktops";
+int desktopsImpl(lua_State *L) {
     auto &hypr = CHyprlandUtils::get();
-
-    if (!hypr.isParsingConfig()) {
-        lua_pushstring(L, std::format("{}: configuration function, call it from the "
-                                      "configuration file",
-                                      FN)
-                              .c_str());
-        return false;
-    }
+    if (!hypr.isParsingConfig())
+        return raise(L, DESKTOPS, "configuration function, call it from the configuration file");
 
     const auto where = callerLocation(L);
     const auto report = [&](std::string_view message) {
         g_declarations.hasErrors = true;
-        hypr.reportConfigError(std::format("{} {}: {}", where, FN, message));
+        hypr.reportConfigError(std::format("{} hl.plugin.vdm.{}: {}", where, DESKTOPS, message));
     };
 
     if (g_declarations.desktops) {
         report("called more than once");
-        return true;
+        return 0;
     }
 
     auto config = readDesktops(L, 1);
     if (!config) {
         for (const auto &error : config.error())
             report(error);
-        return true;
+        return 0;
     }
 
     g_declarations.desktops = std::move(*config);
-    return true;
+    return 0;
 }
 
-int luaDesktops(lua_State *L) {
-    bool ok = false;
-    try {
-        ok = desktopsImpl(L);
-    } catch (const std::exception &e) {
-        lua_pushfstring(L, "hl.plugin.vdm.desktops: internal error: %s", e.what());
-    } catch (...) {
-        lua_pushstring(L, "hl.plugin.vdm.desktops: internal error");
+// ── runtime functions ───────────────────────────────────────────────────────
+
+constexpr char SWITCH[] = "switch";
+
+/** @brief hl.plugin.vdm.switch(target, opts): target is a number, "next" or "prev". */
+int switchImpl(lua_State *L) {
+    int results = 0;
+    if (!inRuntimePhase(L, SWITCH, results))
+        return results;
+
+    SDesktopTarget target;
+    if (lua_isinteger(L, 1)) {
+        target = SDesktopTarget::desktop(static_cast<int>(lua_tointeger(L, 1)));
+    } else if (lua_type(L, 1) == LUA_TSTRING && std::string_view(lua_tostring(L, 1)) == "next") {
+        target = SDesktopTarget::next();
+    } else if (lua_type(L, 1) == LUA_TSTRING && std::string_view(lua_tostring(L, 1)) == "prev") {
+        target = SDesktopTarget::prev();
+    } else {
+        return raise(L, SWITCH, "target must be a desktop number, \"next\" or \"prev\"");
     }
-    if (!ok)
-        return lua_error(L);
+
+    std::optional<std::string> group, output;
+    if (!lua_isnoneornil(L, 2)) {
+        if (!lua_istable(L, 2))
+            return raise(L, SWITCH, "opts must be a table");
+        if (auto ok = onlyKeys(L, 2, {"group", "output"}); !ok)
+            return raise(L, SWITCH, ok.error().message);
+        auto g = optionalString(L, 2, "group");
+        auto o = optionalString(L, 2, "output");
+        if (!g || !o)
+            return raise(L, SWITCH, (!g ? g.error() : o.error()).message);
+        group = *g;
+        output = *o;
+        if (group && output)
+            return raise(L, SWITCH, "give either 'group' or 'output', not both");
+    }
+
+    const auto result = CVirtualDesktopManager::getInstance().switchDesktop(target, group, output);
+    if (!result)
+        return raise(L, SWITCH, result.error().message);
     return 0;
 }
 
 } // namespace
 
 void registerFunctions() {
-    if (!CHyprlandUtils::get().addLuaFunction("desktops", &luaDesktops))
+    auto &hypr = CHyprlandUtils::get();
+    if (!hypr.addLuaFunction(DESKTOPS, &entry<desktopsImpl, DESKTOPS>))
         AppLog::logError("failed to register hl.plugin.vdm.desktops");
+    if (!hypr.addLuaFunction(SWITCH, &entry<switchImpl, SWITCH>))
+        AppLog::logError("failed to register hl.plugin.vdm.switch");
 }
 
 void resetDeclarations() {
