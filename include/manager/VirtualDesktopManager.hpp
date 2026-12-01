@@ -162,6 +162,13 @@ private:
     /** @brief Output rectangle of @p connector, logical pixels. */
     std::optional<SRect> outputRect(const std::string &connector) const;
 
+    /**
+     * @brief A slot (lane) that no longer exists: its windows join the same desktop on the
+     *        first remaining slot of its group (else slot 0), and its workspaces lose their
+     *        rules and persistence so that Hyprland destroys them once empty.
+     */
+    void retireLane(const SSlot &gone);
+
     /** @brief Rebuilds the legacy CLayout bindings from the model. */
     void rebuildLayout(const std::vector<CHyprlandUtils::MonitorInfo> &monitors);
 

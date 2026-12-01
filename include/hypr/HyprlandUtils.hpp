@@ -241,6 +241,12 @@ public:
      */
     void releaseManagedWorkspaceRules();
 
+    /** @brief As releaseManagedWorkspaceRules(), for one workspace. */
+    void releaseManagedWorkspaceRule(WorkspaceId id);
+
+    /** @brief Addresses of the mapped windows on workspace @p id. */
+    std::vector<std::string> getWindowsOnWorkspace(WorkspaceId id) const;
+
     /** @brief Window snapshot; geometry in logical pixels, layout coordinates. */
     struct WindowInfo {
         std::string address; ///< "0x…", as hyprctl clients prints it.

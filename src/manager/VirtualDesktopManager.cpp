@@ -129,6 +129,34 @@ void CVirtualDesktopManager::ensureWorkspace(Scheme::WorkspaceId id, const std::
         AppLog::logWarn(std::format("sync: failed to place workspace {} on {}", id, connector));
 }
 
+void CVirtualDesktopManager::retireLane(const SSlot &gone) {
+    const SSlot *target = nullptr;
+    if (!gone.group.empty()) {
+        const auto inGroup = m_model.slotsOfGroup(gone.group);
+        if (!inGroup.empty())
+            target = inGroup.front();
+    }
+    if (!target && !m_model.managedSlots().empty())
+        target = m_model.managedSlots().front();
+
+    const int last = gone.isStatic ? 1 : m_model.count();
+    for (int desktop = 1; desktop <= last; ++desktop) {
+        const auto from = m_model.workspaceId(desktop, gone);
+        if (target) {
+            const int into = gone.isStatic ? 1 : desktop;
+            const auto to = m_model.workspaceId(into, *target);
+            for (const auto &window : m_hypr->getWindowsOnWorkspace(from)) {
+                if (!m_hypr->moveWindowToWorkspace(window, to))
+                    AppLog::logWarn(
+                        std::format("lane {} gone: cannot move {} to {}", gone.lane, window, to));
+            }
+        }
+        m_hypr->releaseManagedWorkspaceRule(from);
+    }
+    AppLog::logInfo(std::format("lane {} ({}) gone: windows merged into {}", gone.lane,
+                                gone.connector, target ? target->connector : "nothing"));
+}
+
 void CVirtualDesktopManager::rebuildLayout(
     const std::vector<CHyprlandUtils::MonitorInfo> &monitors) {
     m_layout.setVirtualDesktopCount(m_model.count());
@@ -184,6 +212,7 @@ bool CVirtualDesktopManager::syncFromHyprland() {
     }
 
     CApplyingGuard applying(m_applying);
+    const auto previous = m_model.slots();
     std::vector<std::string> connectors;
     for (const auto &monitor : monitors)
         connectors.push_back(monitor.name);
@@ -202,6 +231,25 @@ bool CVirtualDesktopManager::syncFromHyprland() {
         for (int desktop = 1; desktop <= last; ++desktop)
             ensureWorkspace(m_model.workspaceId(desktop, slot), slot.connector,
                             m_model.workspaceName(desktop, slot));
+    }
+
+    // Lanes whose slot is gone: merge their windows, release their workspaces.
+    for (const auto &gone : previous)
+        if (gone.managed && !m_model.slotForLane(gone.lane))
+            retireLane(gone);
+
+    // A new slot, or a slot now on another output, shows its group's desktop. Not on the
+    // first sync: what the outputs show at load is adopted as it is.
+    if (!previous.empty()) {
+        for (const auto *slot : m_model.managedSlots()) {
+            const auto before = std::ranges::find_if(
+                previous, [&](const SSlot &old) { return old.managed && old.lane == slot->lane; });
+            if (before != previous.end() && before->connector == slot->connector)
+                continue;
+            const int desktop = slot->isStatic ? 1 : m_model.activeDesktop(slot->group);
+            (void)m_hypr->switchToWorkspaceOnMonitor(m_model.workspaceId(desktop, *slot),
+                                                     slot->connector);
+        }
     }
 
     reportRuleConflicts();

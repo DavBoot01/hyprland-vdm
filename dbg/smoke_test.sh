@@ -334,6 +334,13 @@ section "switching"
 vdm() { hc eval "hl.plugin.vdm.$1" | tr -s '\n' ' '; } # vdm '<call>': run a plugin Lua function
 shown() { hcj monitors | jq -r '[sort_by(.name)[] | .activeWorkspace.id] | join(",")'; }
 focused_monitor() { hcj monitors | jq -r '.[] | select(.focused) | .name'; }
+mon_json() { hcj monitors | jq -c --arg m "$1" '.[] | select(.name == $m)'; }
+win_json() { hcj clients | jq -c --arg a "$1" '.[] | select(.address == $a)'; }
+win_ws() { win_json "$1" | jq -r .workspace.id; }
+expect_win_ws() { # expect_win_ws <description> <address> <workspace>
+    wait_for "$1" "[ \"\$(win_ws $2)\" = '$3' ]" 2
+    check "$1 → workspace $3 ($(win_ws "$2"))" test "$(win_ws "$2")" = "$3"
+}
 cursor() { hc cursorpos; }
 expect_shown() { # expect_shown <description> <ids in monitor-name order>
     local now
@@ -414,13 +421,6 @@ reload_config
 
 section "window operations"
 if [ "$TEST_WINDOWS" -eq 1 ]; then
-    win_json() { hcj clients | jq -c --arg a "$1" '.[] | select(.address == $a)'; }
-    win_ws() { win_json "$1" | jq -r .workspace.id; }
-    expect_win_ws() { # expect_win_ws <description> <address> <workspace>
-        wait_for "$1" "[ \"\$(win_ws $2)\" = '$3' ]" 2
-        check "$1 → workspace $3 ($(win_ws "$2"))" test "$(win_ws "$2")" = "$3"
-    }
-    mon_json() { hcj monitors | jq -c --arg m "$1" '.[] | select(.name == $m)'; }
     # The window on 102 is neither maximized nor fullscreen (Hyprland refuses to move those).
     W=$(hcj clients | jq -r '[.[] | select(.workspace.id == 102)][0].address')
     info "test window $W (workspace 102)"
@@ -493,13 +493,34 @@ check_rule_conflicts
 check_windows
 
 section "monitor hot-plug"
+vdm 'switch(3)' >/dev/null
 hc output create wayland >/dev/null
 wait_for "4th monitor" '[ "$(hcj monitors | jq length)" -eq 4 ]'
 extra=$(hcj monitors | jq -r '.[].name' | grep -vxF -f <(printf '%s\n' "${MONITOR_NAMES[@]}") | head -1)
-info "added $extra"
+info "added $extra (slot 3, lane 3)"
+wait_for "rules of lane 3" '[ "$(plugin_rule_count)" -eq $((DESKTOPS * 4)) ]'
+check "lane 3 rules installed ($(plugin_rule_count))" test "$(plugin_rule_count)" -eq $((DESKTOPS * 4))
+check "new output shows the group's desktop (303)" jqok '.activeWorkspace.id == 303' <<<"$(mon_json "$extra")"
+check "workspaces 301-305 on $extra" jqok --arg m "$extra" \
+    '[.[] | select(.id >= 301 and .id <= 305 and .monitor == $m)] | length == 5' <<<"$(hcj workspaces)"
+if [ "$TEST_WINDOWS" -eq 1 ]; then
+    W2=$(hcj clients | jq -r '[.[] | select(.workspace.id == 102)][0].address')
+    vdm "move_window(2, { window = \"$W2\", output = \"$extra\" })" >/dev/null
+    expect_win_ws "window parked on the new output" "$W2" 302
+fi
 hc output remove "$extra" >/dev/null
 wait_for "back to 3 monitors" '[ "$(hcj monitors | jq length)" -eq 3 ]'
 check "compositor alive after hot-plug" alive
+wait_for "lane 3 released" '[ "$(plugin_rule_count)" -eq $((DESKTOPS * 3)) ]'
+check "lane 3 rules released ($(plugin_rule_count))" test "$(plugin_rule_count)" -eq $((DESKTOPS * 3))
+if [ "$TEST_WINDOWS" -eq 1 ]; then
+    expect_win_ws "window of the removed output merged into slot 0, same desktop" "$W2" 2
+    vdm "move_window(2, { window = \"$W2\", slot = 1 })" >/dev/null
+    expect_win_ws "window back home" "$W2" 102
+fi
+wait_for "lane 3 workspaces destroyed" "hcj workspaces | jq -e '[.[] | select(.id >= 301 and .id <= 305)] | length == 0' >/dev/null"
+check "lane 3 workspaces destroyed" jqok '[.[] | select(.id >= 301 and .id <= 305)] | length == 0' <<<"$(hcj workspaces)"
+vdm 'switch(1)' >/dev/null
 check_managed_workspaces
 
 section "unload"

@@ -565,6 +565,29 @@ bool CHyprlandUtils::setManagedWorkspaceRule(WorkspaceId id, std::string_view mo
     return true;
 }
 
+void CHyprlandUtils::releaseManagedWorkspaceRule(WorkspaceId id) {
+    if (const auto it = g_managedRules.find(id); it != g_managedRules.end()) {
+        if (it->second)
+            it->second->setEnabled(false);
+        g_managedRules.erase(it);
+    }
+    (void)setWorkspacePersistent(id, false);
+}
+
+std::vector<std::string> CHyprlandUtils::getWindowsOnWorkspace(WorkspaceId id) const {
+    std::vector<std::string> addresses;
+    auto &views = Desktop::viewState();
+    if (!views)
+        return addresses;
+    for (const auto &window : views->windows()) {
+        if (window && window->mapped() && window->m_workspace &&
+            toPluginID(window->m_workspace) == id &&
+            window->m_workspace->type() != Workspace::eWorkspaceType::SPECIAL)
+            addresses.push_back(windowAddress(window));
+    }
+    return addresses;
+}
+
 void CHyprlandUtils::releaseManagedWorkspaceRules() {
     for (auto &[id, rule] : g_managedRules) {
         if (rule)
