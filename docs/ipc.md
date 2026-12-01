@@ -2,7 +2,7 @@
 
 This is the reference for applications that talk to hyprland-vdm: shells such as yk-qshell, bars and scripts. It covers commands, queries, events and how to keep a client in sync. The concepts (desktops, slots, groups, lanes) are explained in [design.md](design.md).
 
-> **Status.** The interface described here (API version 1) is being completed for v0.1. Available now: `vdctl` in both forms with its answers and error codes (`profile` and `swap` answer `not_applicable` until v0.2 and v0.3), `vdstatus`, `vdwindows`, the Lua runtime functions, the events (except `vdm.profile` and `vdm.profile.applied`, which come with monitor profiles in v0.2), notifications and the command queue. In v0.1 the only transition is the moment between an output change and the plugin catching up with it.
+> **Status (v0.1).** The interface (API version 1) is complete, with three exceptions until monitor profiles exist (v0.2) and window swapping (v0.3): `vdctl profile` and `vdctl swap` answer `not_applicable`, `vdm.profile` / `vdm.profile.applied` are not emitted, and `vdstatus` always reports a `fallback` profile with every slot in group `main`.
 
 ## Contents
 
@@ -106,7 +106,7 @@ Errors are `error: <message>` in text and `{"error": "<message>", "code": "<code
 
 ### Commands during transitions
 
-While the plugin's state is changing (hot-plug debounce, a profile being applied, a configuration reload), commands that change state are queued and run in arrival order as soon as the transition ends, against the new state. The answer is sent at once, after the arguments are checked: `{"ok": true, "queued": true, "seq": N}`. If a queued command then fails, the failure is logged and reported as a `vdm.notice` at error level with the error `code`. The queue holds up to 32 commands; beyond that commands fail with `not_ready`. Lua runtime functions follow the same rule. Queries are never queued: they answer with the last consistent state.
+While the plugin's state is changing (outputs connected or disconnected and the plugin not caught up yet; from v0.2 also the hot-plug debounce and a profile being applied), commands that change state are queued and run in arrival order as soon as the transition ends, against the new state. The answer is sent at once, after the arguments are checked: `{"ok": true, "queued": true, "seq": N}`. If a queued command then fails, the failure is logged and reported as a `vdm.notice` at error level with the error `code`. The queue holds up to 32 commands; beyond that commands fail with `not_ready`. Lua runtime functions follow the same rule. Queries are never queued: they answer with the last consistent state.
 
 Before the first setup (no output connected yet), commands that change state fail with `not_ready` and queries answer with an empty state.
 
@@ -220,7 +220,7 @@ Configuration functions (`vdm.output`, `vdm.profile`, `vdm.defaults`, `vdm.deskt
 
 | Function | When | Does |
 |---|---|---|
-| `vdm.workspace(desktop, target)` | always | Workspace id of a desktop on a slot index or an output with its own lane. |
+| `vdm.workspace(desktop, target)` | always | Workspace id of a desktop on a slot index (or, from v0.2, an output with its own lane); in the configuration it uses the `vdm.desktops` declared before it. |
 | `vdm.switch(target, opts)` | runtime | `target`: desktop number, `"next"` or `"prev"`; `opts.group` or `opts.output`. |
 | `vdm.move_window(desktop, opts)` | runtime | `opts.window`, `opts.slot` or `opts.output`, `opts.x` and `opts.y`, `opts.follow`. |
 | `vdm.rename(desktop, name)` | runtime | Rename a desktop until the next reload. |

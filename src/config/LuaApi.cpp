@@ -357,6 +357,40 @@ void pushJson(lua_State *L, const nlohmann::json &value) {
     }
 }
 
+constexpr char WORKSPACE[] = "workspace";
+
+/**
+ * @brief hl.plugin.vdm.workspace(desktop, target): id of a desktop's workspace on a slot.
+ *
+ * Works in the configuration too (for window rules): there it uses what vdm.desktops()
+ * declared earlier in the file, else the settings in effect.
+ */
+int workspaceImpl(lua_State *L) {
+    if (!lua_isinteger(L, 1))
+        return raise(L, WORKSPACE, "desktop must be a desktop number");
+    const auto desktop = lua_tointeger(L, 1);
+    const auto &config = CHyprlandUtils::get().isParsingConfig() && g_declarations.desktops
+                             ? *g_declarations.desktops
+                             : CVirtualDesktopManager::getInstance().getConfig();
+    if (desktop < 1 || desktop > config.count)
+        return raise(L, WORKSPACE,
+                     std::format("no desktop {} (there are {})", desktop, config.count));
+    if (lua_type(L, 2) == LUA_TSTRING)
+        return raise(L, WORKSPACE,
+                     "outputs with their own lane arrive with monitor profiles (v0.2); give a slot "
+                     "index");
+    if (!lua_isinteger(L, 2))
+        return raise(L, WORKSPACE, "target must be a slot index");
+    const auto slot = lua_tointeger(L, 2);
+    if (slot < 0 || slot >= config.maxSlots)
+        return raise(
+            L, WORKSPACE,
+            std::format("slot {} is outside 0..{} (max_slots)", slot, config.maxSlots - 1));
+    lua_pushinteger(L, Scheme::workspaceIdFor(static_cast<int>(desktop), static_cast<size_t>(slot),
+                                              config.stride));
+    return 1;
+}
+
 constexpr char STATUS[] = "status";
 
 /** @brief hl.plugin.vdm.status(): same content as vdstatus. */
@@ -408,6 +442,8 @@ void registerFunctions() {
         AppLog::logError("failed to register hl.plugin.vdm.use_profile");
     if (!hypr.addLuaFunction(SWAP_WINDOWS, &entry<swapWindowsImpl, SWAP_WINDOWS>))
         AppLog::logError("failed to register hl.plugin.vdm.swap_windows");
+    if (!hypr.addLuaFunction(WORKSPACE, &entry<workspaceImpl, WORKSPACE>))
+        AppLog::logError("failed to register hl.plugin.vdm.workspace");
     if (!hypr.addLuaFunction(STATUS, &entry<statusImpl, STATUS>))
         AppLog::logError("failed to register hl.plugin.vdm.status");
     if (!hypr.addLuaFunction(WINDOWS, &entry<windowsImpl, WINDOWS>))

@@ -514,6 +514,16 @@ check "second vdm.desktops call reported" grep -q "called more than once" <<<"$(
 out=$(hc eval 'hl.plugin.vdm.desktops({ count = 2 })')
 check "vdm.desktops refused outside the configuration (${out:0:50})" grep -q "configuration function" <<<"$out"
 
+extra_config 'vdm.desktops({ count = 4, stride = 10 })
+hl.workspace_rule({ workspace = tostring(vdm.workspace(3, 1)), default_name = "from-vdm-workspace" })'
+reload_config
+check "vdm.workspace(3, 1) in the configuration uses the declared stride (13)" \
+    jqok 'any(.[]; .workspaceString == "13" and .defaultName == "from-vdm-workspace")' <<<"$(hcj workspacerules)"
+for call in 'workspace(9, 0)|no desktop 9' 'workspace(1, 7)|outside 0..3' 'workspace(1, "DP-1")|monitor profiles'; do
+    out=$(vdm "${call%%|*}")
+    check "vdm.${call%%|*} fails (${out:0:60})" grep -q "${call#*|}" <<<"$out"
+done
+check "vdm.workspace at runtime" test "$(vdm 'workspace(2, 2)')" = "ok "
 extra_config ''
 reload_config
 check "back to the defaults" jqok --argjson n "$DESKTOPS" '.vdeskCount == $n' <<<"$(hcj vdlist)"

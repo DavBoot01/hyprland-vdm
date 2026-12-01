@@ -2,7 +2,7 @@
 
 hyprland-vdm is configured in Hyprland's Lua configuration (`hyprland.lua`), through the functions it registers under `hl.plugin.vdm`. The configuration is the only source of truth: everything is rebuilt on every reload. How the options work together is explained in [design.md](design.md).
 
-> **Status.** This page grows with every release. Today `vdm.desktops` is available and every field is checked; `count`, `names`, `stride`, `max_slots`, `wrap`, `sync_external` and `name_template` take effect, and monitors are ordered by connector name. The runtime functions listed in [ipc.md](ipc.md#lua-functions) are available, and `vdm.defaults` accepts every field, but only `notify_via` takes effect before v0.2. The sections below say when each option becomes available.
+> **Status (v0.1).** Every field of `vdm.desktops` and `vdm.defaults` is checked. In v0.1 monitors are ordered by connector name and all of them form the group `main`; `binding` and every `vdm.defaults` field except `notify_via` take effect with monitor profiles in v0.2, `swipe` in v0.3. The sections below say when each part becomes available.
 
 ## Loading the plugin
 
@@ -53,7 +53,7 @@ if hl.plugin.vdm then
     hl.bind("SUPER + CTRL + left",  function() vdm.switch("prev") end)
 
     -- Open Thunderbird on desktop 4 of the first monitor.
-    hl.window_rule({ match = { class = "thunderbird" }, workspace = vdm.workspace(4, 0) })
+    hl.window_rule({ match = { class = "thunderbird" }, workspace = tostring(vdm.workspace(4, 0)) })
 end
 ```
 

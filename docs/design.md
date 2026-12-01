@@ -2,7 +2,7 @@
 
 This document explains how hyprland-vdm works: the concepts it is built on, how it reacts to the displays connected to the machine, and why it was designed this way. The configuration options are listed in [configuration.md](configuration.md); the interface for external applications is described in [ipc.md](ipc.md).
 
-> **Status.** This is the target design. Today the plugin manages a fixed set of 5 desktops on every monitor, ordered by connector name, with the workspace id scheme described below, and offers the debug commands listed in [ipc.md](ipc.md#deprecated-commands). The rest arrives in milestones: desktops, switching and the client interface in v0.1, monitor profiles in v0.2, manual profile selection, swipe and window swapping in v0.3.
+> **Status.** This is the target design. v0.1 implements desktops, lanes and workspace names, switching, window operations, native workspace changes, outputs appearing and disappearing, the lifecycle and the client interface; without monitor profiles, slots follow the natural order of connector names and every slot is in group `main`. Monitor profiles, groups and static slots arrive in v0.2; manual profile selection, swipe and window swapping in v0.3.
 
 ## Contents
 
@@ -86,7 +86,7 @@ Some consequences of the scheme:
 - A static slot uses only the first workspace of its lane.
 - The **reserved range** is every id `L × stride + 1 … L × stride + count` for the slot lanes `0 … max_slots − 1` and the declared output lanes. Those are the **managed workspaces**; the plugin never touches anything else.
 - Because the scheme is simple arithmetic, a client that knows `count`, `stride` and `max_slots` can map any workspace id seen in Hyprland's own events to a desktop (`id mod stride`) and a lane (`id div stride`) without asking the plugin.
-- `vdm.workspace(desktop, target)` returns the id of a desktop on a slot index or on an output with its own lane, for use in ordinary window rules, e.g. `hl.window_rule({ match = { class = "thunderbird" }, workspace = vdm.workspace(4, 0) })`. It refuses slot-bound outputs by name, because their id depends on the active profile.
+- `vdm.workspace(desktop, target)` returns the id of a desktop on a slot index or on an output with its own lane, for use in ordinary window rules, e.g. `hl.window_rule({ match = { class = "thunderbird" }, workspace = tostring(vdm.workspace(4, 0)) })`. It refuses slot-bound outputs by name, because their id depends on the active profile.
 
 ### Workspace names
 
@@ -324,7 +324,7 @@ Existing workspaces with managed ids are adopted with their windows; only those 
 
 ### Configuration reload
 
-Declarations are dropped when Hyprland starts a reload (`config.preReload`) and rebuilt from the new parse, then selection runs again. Each group keeps its active desktop if it still exists, otherwise it moves to the last one. When `count` decreases, the workspaces of the removed desktops lose their persistence; their windows stay where they are, reachable with native commands, and a warning names them. A configuration with errors leaves the previous valid state in place.
+Declarations are dropped when Hyprland starts a reload (`config.preReload`) and rebuilt from the new parse, then selection runs again. After every reload the plugin also registers its Lua events again: Hyprland 0.57 recreates its Lua event handler on reload and would otherwise stop delivering them to `hl.on` handlers. Each group keeps its active desktop if it still exists, otherwise it moves to the last one. When `count` decreases, the workspaces of the removed desktops lose their persistence; their windows stay where they are, reachable with native commands, and a warning names them. A configuration with errors leaves the previous valid state in place.
 
 ```mermaid
 sequenceDiagram
