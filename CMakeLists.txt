@@ -30,18 +30,22 @@ find_package(PkgConfig REQUIRED)
 pkg_check_modules(HYPRLAND REQUIRED hyprland)
 pkg_check_modules(HYPRUTILS REQUIRED hyprutils)
 pkg_check_modules(DRM REQUIRED libdrm)
+# Same Lua as Hyprland (0.57 links liblua 5.5): the plugin's functions run in its state.
+pkg_check_modules(LUA REQUIRED IMPORTED_TARGET lua5.5)
 
 # Find nlohmann/json
 find_package(nlohmann_json 3.11.0 REQUIRED)
 
-# Pure logic (model, workspace id scheme): no Hyprland headers, so it can be
-# unit-tested on its own. Linked into the plugin, hence position independent.
+# Pure logic (model, workspace id scheme, settings and their Lua readers): no
+# Hyprland headers, so it can be unit-tested on its own. Linked into the plugin, hence position independent.
 add_library(vdm_core STATIC
     src/core/VirtualDesktop.cpp
     src/core/Layout.cpp
+    src/core/DesktopsConfig.cpp
+    src/config/LuaReader.cpp
 )
 target_include_directories(vdm_core PUBLIC ${CMAKE_SOURCE_DIR}/include)
-target_link_libraries(vdm_core PUBLIC nlohmann_json::nlohmann_json)
+target_link_libraries(vdm_core PUBLIC nlohmann_json::nlohmann_json PkgConfig::LUA)
 set_target_properties(vdm_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_compile_options(vdm_core PRIVATE -Wall -Wextra -g)
 if (CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
@@ -55,6 +59,7 @@ add_library(${PROJECT_NAME} MODULE
     src/log/LoggerFacade.cpp
     src/manager/VirtualDesktopManager.cpp
     src/ipc/Commands.cpp
+    src/config/LuaApi.cpp
 )
 target_link_libraries(${PROJECT_NAME} PRIVATE vdm_core)
 
@@ -112,6 +117,7 @@ if (VDM_BUILD_TESTS)
         add_executable(vdm_unit_tests
             tests/unit/WorkspaceSchemeTest.cpp
             tests/unit/LayoutTest.cpp
+            tests/unit/LuaReaderTest.cpp
         )
         target_link_libraries(vdm_unit_tests PRIVATE vdm_core GTest::gtest_main)
         target_compile_options(vdm_unit_tests PRIVATE -Wall -Wextra)

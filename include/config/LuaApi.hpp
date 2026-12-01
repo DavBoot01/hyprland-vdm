@@ -1,0 +1,29 @@
+#pragma once
+
+/**
+ * @file LuaApi.hpp
+ * @brief The hl.plugin.vdm Lua functions and the declarations they collect.
+ */
+
+#include "core/DesktopsConfig.hpp"
+
+#include <optional>
+
+namespace VDM::Lua {
+
+/** @brief What the last configuration parse declared. */
+struct SDeclarations {
+    std::optional<SDesktopsConfig> desktops; ///< nullopt: vdm.desktops() not called.
+    bool hasErrors = false;                  ///< Some declaration was invalid.
+};
+
+/** @brief Registers the hl.plugin.vdm functions. Hyprland removes them on unload. */
+void registerFunctions();
+
+/** @brief Forgets the declarations: call when a configuration reload starts. */
+void resetDeclarations();
+
+/** @brief Declarations collected since the last resetDeclarations(). */
+const SDeclarations &declarations();
+
+} // namespace VDM::Lua

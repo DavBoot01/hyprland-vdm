@@ -264,6 +264,31 @@ public:
     onMonitorsChanged(std::function<void()> callback) const;
 
     /**
+     * @brief Subscribes to the start of a configuration reload, before the file is parsed.
+     * @return Listener handle: the subscription ends when it is destroyed.
+     */
+    [[nodiscard]] CHyprSignalListener onConfigPreReload(std::function<void()> callback) const;
+
+    // Lua configuration
+    /** @brief Registers @p fn as hl.plugin.vdm.<name>; removed by Hyprland on unload. */
+    bool addLuaFunction(const std::string &name, int (*fn)(lua_State *)) const;
+
+    /** @brief Whether Hyprland is parsing the configuration file right now. */
+    bool isParsingConfig() const;
+
+    /**
+     * @brief Reports a configuration error: shown in Hyprland's error overlay while the
+     *        configuration is parsed, as a notification otherwise. Never interrupts the parse.
+     */
+    void reportConfigError(std::string message) const;
+
+    /**
+     * @brief Asks Hyprland to reload its configuration, on a later event-loop iteration.
+     * @return Id for cancelDoLater(): cancel it on unload, the callback is plugin code.
+     */
+    uint64_t requestConfigReload() const;
+
+    /**
      * @brief Runs @p fn once, on a later iteration of Hyprland's event loop.
      * @return Id for cancelDoLater(), or 0 if the event loop is not available.
      */

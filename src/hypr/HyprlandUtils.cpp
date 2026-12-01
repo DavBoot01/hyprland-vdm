@@ -9,6 +9,8 @@
  * of the plugin.
  */
 
+#include <hyprland/src/config/ConfigManager.hpp>
+#include <hyprland/src/config/lua/ConfigManager.hpp>
 #include <hyprland/src/config/shared/workspace/WorkspaceRuleManager.hpp>
 #include <hyprland/src/desktop/state/FocusState.hpp>
 #include <hyprland/src/event/EventBus.hpp>
@@ -36,6 +38,14 @@ using WorkspaceId = CHyprlandUtils::WorkspaceId;
 // Workspace rules owned by the plugin, keyed by workspace id. Kept here rather than
 // in the class so the public header stays free of Hyprland config internals.
 std::unordered_map<WorkspaceId, SP<Config::CWorkspaceRule>> g_managedRules;
+
+/** @brief Hyprland's Lua configuration manager, or nullptr (legacy config, shutdown). */
+Config::Lua::CConfigManager *luaConfig() {
+    auto &mgr = Config::mgr();
+    if (!mgr || mgr->type() != Config::CONFIG_LUA)
+        return nullptr;
+    return dynamic_cast<Config::Lua::CConfigManager *>(mgr.get());
+}
 
 /** @brief Hyprland's workspace registry, or nullptr before/after compositor lifetime. */
 State::Workspace::CState *workspaceState() {
@@ -515,6 +525,34 @@ CHyprSignalListener CHyprlandUtils::onConfigReloaded(std::function<void()> callb
     if (!bus || !callback)
         return nullptr;
     return bus->m_events.config.reloaded.listen(std::move(callback));
+}
+
+CHyprSignalListener CHyprlandUtils::onConfigPreReload(std::function<void()> callback) const {
+    auto &bus = Event::bus();
+    if (!bus || !callback)
+        return nullptr;
+    return bus->m_events.config.preReload.listen(std::move(callback));
+}
+
+bool CHyprlandUtils::addLuaFunction(const std::string &name, int (*fn)(lua_State *)) const {
+    return m_hHandle && HyprlandAPI::addLuaFunction(m_hHandle, "vdm", name, fn);
+}
+
+bool CHyprlandUtils::isParsingConfig() const {
+    const auto *config = luaConfig();
+    return config && !config->isDynamicParse();
+}
+
+void CHyprlandUtils::reportConfigError(std::string message) const {
+    if (auto *config = luaConfig())
+        config->addError(std::move(message));
+}
+
+uint64_t CHyprlandUtils::requestConfigReload() const {
+    return doLater([] {
+        if (auto &mgr = Config::mgr(); mgr)
+            mgr->reload();
+    });
 }
 
 std::vector<CHyprSignalListener>

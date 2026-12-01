@@ -1,3 +1,4 @@
+#include "config/LuaApi.hpp"
 #include "globals.hpp"
 #include "hypr/HyprlandUtils.hpp"
 #include "ipc/Commands.hpp"
@@ -46,6 +47,7 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
     AppLog::setMinLevel(AppLog::LogLevel::Trace);
 
     VDM::Commands::registerAll(handle);
+    VDM::Lua::registerFunctions();
 
     // Initialize the plugin orchestrator (layout + actions)
     VDM::CVirtualDesktopManager::getInstance().initialize();

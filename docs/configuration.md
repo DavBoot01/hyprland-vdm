@@ -2,7 +2,7 @@
 
 hyprland-vdm is configured in Hyprland's Lua configuration (`hyprland.lua`), through the functions it registers under `hl.plugin.vdm`. The configuration is the only source of truth: everything is rebuilt on every reload. How the options work together is explained in [design.md](design.md).
 
-> **Status.** This page grows with every release. Today the plugin has no options: it always manages 5 desktops with stride 100 on every monitor, ordered by connector name. The sections below say when each option becomes available.
+> **Status.** This page grows with every release. Today `vdm.desktops` is available and every field is checked, but only `count` and `stride` take effect; monitors are ordered by connector name. The sections below say when each option becomes available.
 
 ## Loading the plugin
 
@@ -23,7 +23,7 @@ Invalid declarations raise a Lua error, shown in Hyprland's configuration error 
 
 *Available from v0.1.*
 
-`vdm.desktops(spec)`, at most once:
+`vdm.desktops(spec)`, at most once, only from the configuration file. Unknown fields and wrong types are errors:
 
 | Field | Type | Default | Notes |
 |---|---|---|---|

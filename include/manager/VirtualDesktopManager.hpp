@@ -5,6 +5,7 @@
  * @brief Orchestrator singleton for the VDM plugin.
  */
 
+#include "core/DesktopsConfig.hpp"
 #include "core/Layout.hpp"
 #include "core/WorkspaceScheme.hpp"
 #include "hypr/HyprlandUtils.hpp"
@@ -30,11 +31,13 @@ public:
     static CVirtualDesktopManager &getInstance();
 
     /**
-     * @brief Initializes the manager.
-     * @param vdeskCount Number of virtual desktops. If 0, a default is used.
-     * @param workspaceStride Stride used to map (desktop, monitorIndex) -> workspaceId.
+     * @brief Starts the manager.
+     *
+     * The settings come from the configuration (vdm.desktops), so the workspaces are set
+     * up when the configuration has been (re)loaded: loaded from hyprland.lua, Hyprland
+     * reloads it right after loading the plugin; loaded by hand, the plugin asks for it.
      */
-    void initialize(int vdeskCount = 0, int workspaceStride = Scheme::DEFAULT_STRIDE);
+    void initialize();
 
     /** @brief Whether initialize() has been called. */
     bool isInitialized() const { return m_initialized; }
@@ -48,12 +51,8 @@ public:
     /** @brief Returns the number of managed virtual desktops. */
     int getVirtualDesktopCount() const { return m_layout.getVirtualDesktopCount(); }
 
-    /**
-     * @brief Updates the number of managed virtual desktops.
-     *
-     * This rebuilds the layout list and re-syncs bindings from Hyprland.
-     */
-    void setVirtualDesktopCount(int count);
+    /** @brief Settings in effect (vdm.desktops or the defaults). */
+    const SDesktopsConfig &getConfig() const { return m_config; }
 
     /**
      * @brief Rebuilds bindings in the layout from the current Hyprland state.
@@ -89,6 +88,14 @@ private:
 
     // Hyprland wipes workspace rules on config reload; re-sync to re-install ours.
     CHyprSignalListener m_configReloadListener;
+    CHyprSignalListener m_configPreReloadListener;
+    uint64_t m_pendingReload = 0;
+
+    SDesktopsConfig m_config;
+    bool m_configApplied = false;
+
+    /** @brief Applies the declarations of the parse that just ended, then re-syncs. */
+    void applyConfig();
 
     // Outputs enabled/disabled, including the first ones when the plugin is loaded from the
     // configuration before any output exists.

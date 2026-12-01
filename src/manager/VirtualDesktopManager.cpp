@@ -1,5 +1,6 @@
 #include "manager/VirtualDesktopManager.hpp"
 
+#include "config/LuaApi.hpp"
 #include "core/WorkspaceScheme.hpp"
 #include "log/LoggerFacade.hpp"
 
@@ -13,33 +14,47 @@ CVirtualDesktopManager &CVirtualDesktopManager::getInstance() {
     return s_instance;
 }
 
-void CVirtualDesktopManager::initialize(int vdeskCount, int workspaceStride) {
+void CVirtualDesktopManager::initialize() {
     m_hypr = &CHyprlandUtils::get();
-
-    const int finalCount = Scheme::effectiveDesktopCount(vdeskCount);
-    m_layout.setVirtualDesktopCount(finalCount);
-
-    m_workspaceStride = Scheme::effectiveStride(finalCount, workspaceStride);
-    if (workspaceStride > 0 && workspaceStride != m_workspaceStride) {
-        AppLog::logWarn(std::format(
-            "initialize: workspaceStride {} is too small for {} desktops (min {}); clamping",
-            workspaceStride, finalCount, Scheme::minStride(finalCount)));
-    }
-
     m_initialized = m_hypr->isInitialized();
-    m_configReloadListener = m_hypr->onConfigReloaded([this] {
-        AppLog::logInfo("config reloaded: re-applying VDM workspace rules");
-        syncFromHyprland();
-    });
+
+    // Hyprland clears every workspace rule on reload: declarations and rules are rebuilt
+    // from the new parse.
+    m_configPreReloadListener = m_hypr->onConfigPreReload([] { Lua::resetDeclarations(); });
+    m_configReloadListener = m_hypr->onConfigReloaded([this] { applyConfig(); });
     m_monitorListeners = m_hypr->onMonitorsChanged([this] { scheduleSync(); });
 
-    if (m_hypr->getMonitorCount() == 0)
-        AppLog::logInfo("initialize: no output yet, waiting for the first one");
+    if (m_hypr->isParsingConfig()) {
+        AppLog::logInfo("initialize: loaded from the configuration, waiting for its reload");
+    } else {
+        AppLog::logInfo("initialize: loaded by hand, reloading the configuration");
+        m_pendingReload = m_hypr->requestConfigReload();
+    }
+}
+
+void CVirtualDesktopManager::applyConfig() {
+    m_pendingReload = 0;
+    const auto &declarations = Lua::declarations();
+
+    if (declarations.hasErrors && m_configApplied) {
+        AppLog::logWarn("configuration has errors: keeping the previous desktop settings");
+    } else {
+        const auto next = declarations.desktops.value_or(SDesktopsConfig{});
+        if (!m_configApplied || next != m_config) {
+            AppLog::logInfo(std::format("desktops: count {}, stride {}, max_slots {}", next.count,
+                                        next.stride, next.maxSlots));
+            m_config = next;
+            m_layout.setVirtualDesktopCount(m_config.count);
+            m_workspaceStride = m_config.stride;
+        }
+        m_configApplied = true;
+    }
+
     syncFromHyprland();
 }
 
 void CVirtualDesktopManager::scheduleSync() {
-    if (m_pendingSync != 0 || !m_hypr)
+    if (m_pendingSync != 0 || !m_hypr || !m_configApplied)
         return;
     m_pendingSync = m_hypr->doLater([this] {
         m_pendingSync = 0;
@@ -50,27 +65,21 @@ void CVirtualDesktopManager::scheduleSync() {
 
 void CVirtualDesktopManager::shutdown() {
     m_configReloadListener.reset();
+    m_configPreReloadListener.reset();
     m_monitorListeners.clear();
-    if (m_hypr)
+    if (m_hypr) {
         m_hypr->cancelDoLater(m_pendingSync);
+        m_hypr->cancelDoLater(m_pendingReload);
+    }
     m_pendingSync = 0;
+    m_pendingReload = 0;
+    m_configApplied = false;
     if (m_hypr)
         m_hypr->releaseManagedWorkspaceRules();
 
     m_initialized = false;
     m_layout.setVirtualDesktopCount(0);
     m_hypr = nullptr;
-}
-
-void CVirtualDesktopManager::setVirtualDesktopCount(int count) {
-    const int clamped = std::max(0, count);
-    if (clamped >= m_workspaceStride) {
-        AppLog::logWarn(std::format("setVirtualDesktopCount: count {} >= stride {}; workspace IDs "
-                                    "will collide across monitors",
-                                    clamped, m_workspaceStride));
-    }
-    m_layout.setVirtualDesktopCount(clamped);
-    syncFromHyprland();
 }
 
 std::vector<CHyprlandUtils::MonitorInfo> CVirtualDesktopManager::getSortedMonitors() const {

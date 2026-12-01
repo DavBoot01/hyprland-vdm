@@ -21,6 +21,7 @@ PLUGIN_SO="$PROJECT_DIR/build/libhyprland-vdm.so"
 LOG_FILE="$SCRIPT_DIR/hyprland_nested.log"
 SCHEMA_DIR="$PROJECT_DIR/docs/schema"
 EVENTS_FILE=$(mktemp -t vdm-events.XXXXXX)
+EXTRA_FILE=$(mktemp -t vdm-extra.XXXXXX.lua)
 HYPR_RUNTIME="$XDG_RUNTIME_DIR/hypr"
 
 TEST_RULES=0 TEST_WINDOWS=0 AUTOLOAD=0 KEEP=0
@@ -62,7 +63,7 @@ check() { # check <description> <command...>
 # ── nested instance ───────────────────────────────────────────────────────────
 cleanup() {
     events_stop
-    rm -f "$EVENTS_FILE"
+    rm -f "$EVENTS_FILE" "$EXTRA_FILE"
     if [ -n "$HYPR_PID" ] && [ "$KEEP" -eq 0 ]; then
         kill "$HYPR_PID" 2>/dev/null
         wait "$HYPR_PID" 2>/dev/null
@@ -85,7 +86,7 @@ start_nested() {
     local before session
     before=$(command ls -1 "$HYPR_RUNTIME" 2>/dev/null)
     (
-        export VDM_TEST_RULES=$TEST_RULES VDM_TEST_WINDOWS=$TEST_WINDOWS
+        export VDM_TEST_RULES=$TEST_RULES VDM_TEST_WINDOWS=$TEST_WINDOWS VDM_TEST_EXTRA=$EXTRA_FILE
         if [ "$AUTOLOAD" -eq 1 ]; then export VDM_PLUGIN="$PLUGIN_SO"; else unset VDM_PLUGIN; fi
         unset HYPRLAND_INSTANCE_SIGNATURE
         exec start-hyprland -- --config "$CONFIG_FILE"
@@ -245,6 +246,8 @@ else
     [ -n "$out" ] && info "plugin load: $out"
 fi
 check "plugin loaded" plugin_loaded
+# Loaded by hand, the plugin sets up its workspaces after the configuration reload it requests.
+wait_for "plugin rules" '[ "$(plugin_rule_count)" -eq $((DESKTOPS * ${#MONITOR_NAMES[@]})) ]'
 if [ "$AUTOLOAD" -eq 0 ]; then
     # Workspace 205 (desktop 5 on the third monitor) is created by the plugin in every scenario.
     expect_event "socket2 announces workspace 205" '^createworkspacev2>>205,'
@@ -258,6 +261,38 @@ check_windows
 
 section "hyprctl commands"
 check_commands
+
+section "lua configuration"
+# extra_config <lua code using `vdm`>: becomes part of the plugin section on the next reload.
+extra_config() { printf 'local vdm = ...\n%s\n' "$1" >"$EXTRA_FILE"; }
+reload_config() { hc reload >/dev/null; sleep 1; }
+config_errors() { hcj configerrors | jq -r '.[]'; }
+
+extra_config 'vdm.desktops({ count = 3, names = { "One", "Two", "Three" } })'
+reload_config
+check "no configuration errors" test -z "$(config_errors)"
+check "vdm.desktops count = 3 applied" jqok '.vdeskCount == 3' <<<"$(hcj vdlist)"
+check "rules follow the new count (9)" test "$(plugin_rule_count)" -eq 9
+
+extra_config 'vdm.desktops({ count = "four", colour = 1 })'
+reload_config
+errors=$(config_errors)
+check "error overlay names field 'count'" grep -q "hl.plugin.vdm.desktops: field 'count'" <<<"$errors"
+check "error overlay names unknown field 'colour'" grep -q "field 'colour': unknown field" <<<"$errors"
+check "previous settings kept on errors" jqok '.vdeskCount == 3' <<<"$(hcj vdlist)"
+check "compositor alive after the invalid declaration" alive
+
+extra_config 'vdm.desktops({}); vdm.desktops({})'
+reload_config
+check "second vdm.desktops call reported" grep -q "called more than once" <<<"$(config_errors)"
+
+out=$(hc eval 'hl.plugin.vdm.desktops({ count = 2 })')
+check "vdm.desktops refused outside the configuration (${out:0:50})" grep -q "configuration function" <<<"$out"
+
+extra_config ''
+reload_config
+check "back to the defaults" jqok --argjson n "$DESKTOPS" '.vdeskCount == $n' <<<"$(hcj vdlist)"
+check "no configuration errors after the fix" test -z "$(config_errors)"
 
 section "config reload"
 hc reload >/dev/null
@@ -299,7 +334,7 @@ for ((c = 1; c <= LOAD_CYCLES; c++)); do
     hc plugin load "$PLUGIN_SO" >/dev/null
     ok=1
     plugin_loaded || ok=0
-    [ "$(plugin_rule_count)" -eq $((DESKTOPS * ${#MONITOR_NAMES[@]})) ] || ok=0
+    wait_for "plugin rules" '[ "$(plugin_rule_count)" -eq $((DESKTOPS * ${#MONITOR_NAMES[@]})) ]' || ok=0
     hc plugin unload "$PLUGIN_SO" >/dev/null
     grep -qF "$PLUGIN_SO" "/proc/$(compositor_pid)/maps" && ok=0
     alive || ok=0
