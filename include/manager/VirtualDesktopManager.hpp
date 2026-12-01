@@ -15,6 +15,7 @@
 
 #include <cstddef>
 #include <map>
+#include <nlohmann/json.hpp>
 #include <set>
 #include <string>
 #include <vector>
@@ -82,7 +83,8 @@ public:
      */
     Result<bool> switchDesktop(const SDesktopTarget &target,
                                const std::optional<std::string> &group,
-                               const std::optional<std::string> &output);
+                               const std::optional<std::string> &output,
+                               std::string_view cause = "plugin");
 
     /**
      * @brief Debug representation of the current manager state.
@@ -148,6 +150,20 @@ private:
 
     /** @brief Whether every slot of @p group shows its workspace of @p desktop. */
     bool groupShows(std::string_view group, int desktop) const;
+
+    // vdm.windows: workspaces touched since the first change, posted 50 ms later.
+    std::vector<CHyprSignalListener> m_windowListeners;
+    std::set<Scheme::WorkspaceId> m_touchedWorkspaces;
+    CHyprlandUtils::TimerHandle m_windowsTimer;
+
+    /** @brief Last layout reported by vdm.layout (slots, groups, geometry). */
+    nlohmann::json m_lastLayout;
+
+    /** @brief Window changes from Hyprland: collect managed workspaces, post vdm.windows. */
+    void onWindowsChanged(const std::vector<Scheme::WorkspaceId> &workspaces);
+
+    /** @brief Desktops as [{index, name}], for vdm.desktops. */
+    nlohmann::json desktopList() const;
 
     /** @brief Coalesces resyncs requested from Hyprland handlers into one, run later. */
     void scheduleSync();

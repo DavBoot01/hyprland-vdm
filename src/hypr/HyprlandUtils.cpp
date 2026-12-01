@@ -21,7 +21,9 @@
 #include <hyprland/src/desktop/view/window/Window.hpp>
 #include <hyprland/src/desktop/view/window/WindowGroupMembership.hpp>
 #include <hyprland/src/event/EventBus.hpp>
+#include <hyprland/src/ipc/s2/S2.hpp>
 #include <hyprland/src/managers/eventLoop/EventLoopManager.hpp>
+#include <hyprland/src/managers/eventLoop/EventLoopTimer.hpp>
 #include <hyprland/src/managers/fullscreen/FullscreenController.hpp>
 #include <hyprland/src/output/Monitor.hpp>
 #include <hyprland/src/state/MonitorState.hpp>
@@ -41,6 +43,9 @@ namespace VDM {
 namespace {
 
 using WorkspaceId = CHyprlandUtils::WorkspaceId;
+
+// Lua events registered by the plugin, by name.
+std::unordered_map<std::string, SP<Event::CEventBus::CCustomEvent>> g_luaEvents;
 
 // Workspace rules owned by the plugin, keyed by workspace id. Kept here rather than
 // in the class so the public header stays free of Hyprland config internals.
@@ -715,6 +720,105 @@ CHyprSignalListener CHyprlandUtils::onWorkspaceActivated(
         const auto monitor = workspace->m_monitor.lock();
         callback(toPluginID(workspace), monitor ? monitor->m_name : std::string());
     });
+}
+
+std::vector<CHyprSignalListener>
+CHyprlandUtils::onWindowsChanged(std::function<void(std::vector<WorkspaceId>)> callback) const {
+    auto &bus = Event::bus();
+    if (!bus || !callback)
+        return {};
+    const auto ids = [](const PHLWINDOW &window, const PHLWORKSPACE &other = nullptr) {
+        std::vector<WorkspaceId> out;
+        for (const auto &ws : {window ? window->m_workspace : nullptr, other})
+            if (ws && ws->numberedID())
+                out.push_back(toPluginID(ws));
+        return out;
+    };
+    std::vector<CHyprSignalListener> l;
+    auto &w = bus->m_events.window;
+    l.push_back(w.open.listen([=](PHLWINDOW win) { callback(ids(win)); }));
+    l.push_back(w.close.listen([=](PHLWINDOW win) { callback(ids(win)); }));
+    l.push_back(
+        w.moveToWorkspace.listen([=](PHLWINDOW win, PHLWORKSPACE to) { callback(ids(win, to)); }));
+    l.push_back(w.floating.listen([=](PHLWINDOW win) { callback(ids(win)); }));
+    l.push_back(w.fullscreen.listen([=](PHLWINDOW win) { callback(ids(win)); }));
+    l.push_back(w.updateState.listen(
+        [=](PHLWINDOW win, const Desktop::View::SWindowStateUpdate &) { callback(ids(win)); }));
+    l.push_back(bus->m_events.monitor.layoutChanged.listen([=] { callback({}); }));
+    return l;
+}
+
+void CHyprlandUtils::postSocket2(const std::string &event, const std::string &data) const {
+    if (auto &sock = IPC::Socket2::sock(); sock)
+        sock->postEvent({event, data});
+}
+
+CHyprlandUtils::TimerHandle CHyprlandUtils::makeTimer(std::function<void()> fn) const {
+    if (!g_pEventLoopManager || !fn)
+        return nullptr;
+    auto timer = makeShared<CEventLoopTimer>(
+        std::nullopt, [fn](SP<CEventLoopTimer>, void *) { fn(); }, nullptr);
+    g_pEventLoopManager->addTimer(timer);
+    // The handle holds the only strong reference besides the event loop's list.
+    auto *holder = new SP<CEventLoopTimer>(timer);
+    return {holder, [](void *p) {
+                auto *t = static_cast<SP<CEventLoopTimer> *>(p);
+                (*t)->cancel();
+                if (g_pEventLoopManager)
+                    g_pEventLoopManager->removeTimer(*t);
+                delete t;
+            }};
+}
+
+void CHyprlandUtils::armTimer(const TimerHandle &timer, int ms) const {
+    if (timer)
+        (*static_cast<SP<CEventLoopTimer> *>(timer.get()))
+            ->updateTimeout(std::chrono::milliseconds(ms));
+}
+
+bool CHyprlandUtils::isTimerArmed(const TimerHandle &timer) const {
+    return timer && (*static_cast<SP<CEventLoopTimer> *>(timer.get()))->armed();
+}
+
+bool CHyprlandUtils::addLuaEvent(const std::string &name, std::vector<bool> stringArgs) const {
+    if (!m_hHandle)
+        return false;
+    std::vector<Event::CEventBus::CCustomEvent::eType> types;
+    for (const bool isString : stringArgs)
+        types.push_back(isString ? Event::CEventBus::CCustomEvent::TYPE_STRING
+                                 : Event::CEventBus::CCustomEvent::TYPE_INT);
+    auto event = makeShared<Event::CEventBus::CCustomEvent>(name, types);
+    if (!HyprlandAPI::addEvent(m_hHandle, event))
+        return false;
+    g_luaEvents[name] = event;
+    return true;
+}
+
+void CHyprlandUtils::emitLuaEvent(const std::string &name,
+                                  const std::vector<LuaEventArg> &args) const {
+    const auto it = g_luaEvents.find(name);
+    if (it == g_luaEvents.end() || !it->second)
+        return;
+    std::vector<Event::CEventBus::CCustomEvent::ValidVariant> values;
+    for (const auto &arg : args)
+        std::visit([&](const auto &v) { values.emplace_back(v); }, arg);
+    (void)it->second->emit(values);
+}
+
+void CHyprlandUtils::refreshLuaEvents() const {
+    if (!m_hHandle)
+        return;
+    for (const auto &[name, event] : g_luaEvents) {
+        HyprlandAPI::removeEvent(m_hHandle, name);
+        (void)HyprlandAPI::addEvent(m_hHandle, event);
+    }
+}
+
+void CHyprlandUtils::removeLuaEvents() const {
+    for (const auto &[name, event] : g_luaEvents)
+        if (m_hHandle)
+            HyprlandAPI::removeEvent(m_hHandle, name);
+    g_luaEvents.clear();
 }
 
 uint64_t CHyprlandUtils::doLater(std::function<void()> fn) const {

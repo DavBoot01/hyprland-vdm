@@ -2,6 +2,9 @@
 
 #include "config/LuaApi.hpp"
 #include "core/WorkspaceScheme.hpp"
+#include "globals.hpp"
+#include "ipc/Events.hpp"
+#include "ipc/Queries.hpp"
 #include "log/LoggerFacade.hpp"
 
 #include <algorithm>
@@ -39,6 +42,17 @@ CVirtualDesktopManager &CVirtualDesktopManager::getInstance() {
 void CVirtualDesktopManager::initialize() {
     m_hypr = &CHyprlandUtils::get();
     m_initialized = m_hypr->isInitialized();
+    Events::reset();
+    (void)m_hypr->addLuaEvent("vdm.desktop.changed", {true, false});
+    (void)m_hypr->addLuaEvent("vdm.profile.applied", {true, true});
+    m_windowsTimer = m_hypr->makeTimer([this] {
+        auto ids = nlohmann::json::array();
+        for (const auto id : std::exchange(m_touchedWorkspaces, {}))
+            ids.push_back(id);
+        Events::post("windows", {{"workspaces", ids}});
+    });
+    m_windowListeners = m_hypr->onWindowsChanged(
+        [this](std::vector<Scheme::WorkspaceId> ids) { onWindowsChanged(ids); });
 
     // Hyprland clears every workspace rule on reload: declarations and rules are rebuilt
     // from the new parse.
@@ -60,6 +74,9 @@ void CVirtualDesktopManager::initialize() {
 
 void CVirtualDesktopManager::applyConfig() {
     const auto &declarations = Lua::declarations();
+    const bool firstSetup = !m_configApplied;
+    const auto desktopsBefore = desktopList();
+    m_hypr->refreshLuaEvents();
 
     if (declarations.hasErrors && m_configApplied) {
         AppLog::logWarn("configuration has errors: keeping the previous desktop settings");
@@ -87,6 +104,30 @@ void CVirtualDesktopManager::applyConfig() {
     for (const auto &group : std::exchange(m_groupsToShow, {}))
         (void)switchDesktop(SDesktopTarget::desktop(m_model.activeDesktop(group)), group,
                             std::nullopt);
+    if (!firstSetup && desktopList() != desktopsBefore)
+        Events::post("desktops", {{"desktops", desktopList()}});
+    Events::post("ready", {{"version", PLUGIN_VERSION}});
+}
+
+nlohmann::json CVirtualDesktopManager::desktopList() const {
+    auto list = nlohmann::json::array();
+    for (int d = 1; d <= m_model.count(); ++d)
+        list.push_back({{"index", d}, {"name", m_model.desktopName(d)}});
+    return list;
+}
+
+void CVirtualDesktopManager::onWindowsChanged(const std::vector<Scheme::WorkspaceId> &workspaces) {
+    if (!m_configApplied)
+        return;
+    bool managed = false;
+    for (const auto id : workspaces)
+        if (m_model.locate(id)) {
+            m_touchedWorkspaces.insert(id);
+            managed = true;
+        }
+    // One event for everything that changes in the next 50 ms.
+    if (managed && !m_hypr->isTimerArmed(m_windowsTimer))
+        m_hypr->armTimer(m_windowsTimer, 50);
 }
 
 void CVirtualDesktopManager::releaseRemovedDesktops(int newCount) {
@@ -124,6 +165,14 @@ void CVirtualDesktopManager::scheduleSync() {
 }
 
 void CVirtualDesktopManager::shutdown() {
+    if (m_hypr)
+        Events::post("unloading");
+    m_windowListeners.clear();
+    m_windowsTimer.reset();
+    m_touchedWorkspaces.clear();
+    m_lastLayout = nullptr;
+    if (m_hypr)
+        m_hypr->removeLuaEvents();
     m_configReloadListener.reset();
     m_configPreReloadListener.reset();
     m_monitorListeners.clear();
@@ -293,13 +342,25 @@ bool CVirtualDesktopManager::syncFromHyprland() {
     reportRuleConflicts();
     if (previous.empty())
         adoptActiveDesktops();
+
+    // vdm.layout when slots, groups or output geometry changed (not on the first setup).
+    const auto status = Queries::status();
+    nlohmann::json layout = {{"slots", status["slots"]}, {"groups", nlohmann::json::array()}};
+    for (const auto &group : status["groups"])
+        layout["groups"].push_back({{"name", group["name"]}, {"slots", group["slots"]}});
+    for (auto &slot : layout["slots"])
+        slot.erase("workspace"); // which desktop is shown is vdm.desktop's business
+    if (!m_lastLayout.is_null() && layout != m_lastLayout)
+        Events::post("layout");
+    m_lastLayout = std::move(layout);
     rebuildLayout(monitors);
     return true;
 }
 
 Result<bool> CVirtualDesktopManager::switchDesktop(const SDesktopTarget &target,
                                                    const std::optional<std::string> &group,
-                                                   const std::optional<std::string> &output) {
+                                                   const std::optional<std::string> &output,
+                                                   std::string_view cause) {
     if (!m_hypr || !m_configApplied || m_model.slots().empty())
         return fail(eErrorCode::NotReady, "the plugin has not set up its desktops yet");
 
@@ -329,9 +390,17 @@ Result<bool> CVirtualDesktopManager::switchDesktop(const SDesktopTarget &target,
 
     AppLog::logInfo(std::format("switch: group {} from desktop {} to {}", *targetGroup,
                                 m_model.activeDesktop(*targetGroup), *desktop));
+    const int previous = m_model.activeDesktop(*targetGroup);
     m_model.setActiveDesktop(*targetGroup, *desktop);
     if (*targetGroup == MAIN_GROUP)
         m_layout.setActiveVirtualDesktop(*desktop);
+    if (previous != *desktop) {
+        Events::post("desktop", {{"group", *targetGroup},
+                                 {"desktop", *desktop},
+                                 {"previous", previous},
+                                 {"cause", cause}});
+        m_hypr->emitLuaEvent("vdm.desktop.changed", {*targetGroup, *desktop});
+    }
     return true;
 }
 
@@ -366,7 +435,7 @@ void CVirtualDesktopManager::onWorkspaceActivated(Scheme::WorkspaceId workspace,
         AppLog::logInfo(std::format("native change: group {} follows desktop {}", m_followGroup,
                                     m_followDesktop));
         if (auto result = switchDesktop(SDesktopTarget::desktop(m_followDesktop), m_followGroup,
-                                        std::nullopt);
+                                        std::nullopt, "external");
             !result)
             AppLog::logWarn(std::format("native change: {}", result.error().message));
     });
@@ -500,6 +569,7 @@ Result<void> CVirtualDesktopManager::renameDesktop(int desktop, const std::strin
     if (desktop >= 1 && desktop <= m_layout.getVirtualDesktopCount())
         m_layout.getVirtualDesktops()[static_cast<size_t>(desktop - 1)].setName(name);
     AppLog::logInfo(std::format("rename: desktop {} is now '{}'", desktop, name));
+    Events::post("desktops", {{"desktops", desktopList()}});
     return {};
 }
 

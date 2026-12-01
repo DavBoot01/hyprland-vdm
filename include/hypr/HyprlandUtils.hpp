@@ -14,9 +14,12 @@
 #include <hyprland/src/plugins/PluginAPI.hpp>
 
 #include <cstdint>
+#include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <variant>
 #include <vector>
 
 namespace VDM {
@@ -341,6 +344,57 @@ public:
      */
     [[nodiscard]] CHyprSignalListener onWorkspaceActivated(
         std::function<void(WorkspaceId, const std::string &monitor)> callback) const;
+
+    /**
+     * @brief Subscribes to changes of windows that may concern workspaces: a window opens,
+     *        closes, moves between workspaces, changes floating, fullscreen or group state,
+     *        and output layout changes. @p callback gets the numbered workspaces involved
+     *        (possibly none). Runs inside Hyprland's handlers.
+     */
+    [[nodiscard]] std::vector<CHyprSignalListener>
+    onWindowsChanged(std::function<void(std::vector<WorkspaceId>)> callback) const;
+
+    /** @brief Posts "<event>>><data>" on socket2. @p data must be a single line. */
+    void postSocket2(const std::string &event, const std::string &data) const;
+
+    /** @brief Handle of a timer: destroying it cancels the timer. */
+    using TimerHandle = std::shared_ptr<void>;
+
+    /**
+     * @brief A timer on Hyprland's event loop calling @p fn, disarmed until armTimer().
+     *        Destroying the handle cancels and unregisters it.
+     */
+    [[nodiscard]] TimerHandle makeTimer(std::function<void()> fn) const;
+
+    /** @brief Fires the timer once in @p ms milliseconds (re-arming moves the deadline). */
+    void armTimer(const TimerHandle &timer, int ms) const;
+
+    /** @brief Whether the timer is waiting to fire. */
+    bool isTimerArmed(const TimerHandle &timer) const;
+
+    /** @brief Lua event argument: a string or an integer. */
+    using LuaEventArg = std::variant<std::string, int>;
+
+    /**
+     * @brief Registers the Lua event @p name for hl.on(); @p stringArgs[i] says whether
+     *        argument i is a string (else an integer). Removed by removeLuaEvents().
+     */
+    bool addLuaEvent(const std::string &name, std::vector<bool> stringArgs) const;
+
+    /** @brief Emits a Lua event registered with addLuaEvent(). */
+    void emitLuaEvent(const std::string &name, const std::vector<LuaEventArg> &args) const;
+
+    /**
+     * @brief Registers the plugin's Lua events again. Call after every configuration reload.
+     *
+     * Workaround for Hyprland 0.57: a reload recreates the Lua event handler, which learns
+     * plugin events only when they are added, so hl.on() handlers would never be called for
+     * events added before the reload.
+     */
+    void refreshLuaEvents() const;
+
+    /** @brief Unregisters every Lua event of the plugin. */
+    void removeLuaEvents() const;
 
     /**
      * @brief Runs @p fn once, on a later iteration of Hyprland's event loop.

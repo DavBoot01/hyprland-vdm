@@ -144,6 +144,23 @@ expect_event() {
 }
 # event_payload <event name>: JSON payload of the last such event (vdm.* events are JSON).
 event_payload() { grep -E "^$1>>" "$EVENTS_FILE" | tail -1 | cut -d'>' -f3-; }
+# vdm_events: the vdm.* lines recorded since events_start
+vdm_events() { grep -E '^vdm\.' "$EVENTS_FILE"; }
+# check_events_valid: every recorded vdm.* event validates against events.schema.json
+check_events_valid() {
+    local line name bad=0
+    while IFS= read -r line; do
+        name=${line%%>>*}
+        schema_ok events "${name#vdm.}" <<<"${line#*>>}" || { bad=$((bad + 1)); info "invalid: $line"; }
+    done < <(vdm_events)
+    check "$(vdm_events | wc -l) vdm.* events validate against the schema" test "$bad" -eq 0
+}
+# check_seq_consecutive: seq of the recorded events grows by one
+check_seq_consecutive() {
+    local seqs
+    seqs=$(vdm_events | sed 's/^[^>]*>>//' | jq -s -c 'map(.seq)')
+    check "seq consecutive $seqs" jqok 'length > 0 and . == [range(.[0]; .[0] + length)]' <<<"$seqs"
+}
 # schema_ok <schema name> [<$defs name>] < json: validate against docs/schema/<name>.schema.json
 schema_ok() { python3 "$SCRIPT_DIR/schema_check.py" "$SCHEMA_DIR/$1.schema.json" "${@:2}"; }
 # vdctl_json <json>: send a vdctl command in its JSON form, print the JSON answer.
@@ -168,6 +185,16 @@ expect_shown() { # expect_shown <description> <ids in monitor-name order>
     check "$1 → $2 ($now)" test "$now" = "$2"
 }
 
+
+# expect_vdm_event <description> <topic> <jq condition on the payload>
+expect_vdm_event() {
+    local cond="grep '^vdm\\.$2>>' \"\$EVENTS_FILE\" | sed 's/^[^>]*>>//' | jq -e -s 'any(.[]; $3)' >/dev/null"
+    if wait_for "$1" "$cond" 3; then pass "$1"; else fail "$1" "no vdm.$2 with $3"; fi
+}
+# extra_config <lua code using `vdm`>: becomes part of the plugin section on the next reload.
+extra_config() { printf 'local vdm = ...\n%s\n' "$1" >"$EXTRA_FILE"; }
+reload_config() { hc reload >/dev/null; sleep 1; }
+config_errors() { hcj configerrors | jq -r '.[]'; }
 
 # ── expectations ──────────────────────────────────────────────────────────────
 managed_ids() { # all workspace ids the plugin manages
@@ -228,6 +255,7 @@ log_stop() {
     LOG_PID=""
 }
 log_since_mark() { tail -n "+$((LOG_MARK + 1))" "$LOG_CAPTURE" | grep -F '[vdm] '; }
+lua_prints_since_mark() { tail -n "+$((LOG_MARK + 1))" "$LOG_CAPTURE" | grep -F '[hlPrint] [Lua] '; }
 rule_conflict_warnings() { log_since_mark | grep -c "Workspace rule '$1' targets a workspace managed"; }
 
 check_rule_conflicts() { # one warning per conflicting rule since the mark, none for selectors
@@ -309,6 +337,7 @@ wait_for "plugin rules" '[ "$(plugin_rule_count)" -eq $((DESKTOPS * ${#MONITOR_N
 if [ "$AUTOLOAD" -eq 0 ]; then
     # Workspace 205 (desktop 5 on the third monitor) is created by the plugin in every scenario.
     expect_event "socket2 announces workspace 205" '^createworkspacev2>>205,'
+    expect_event "vdm.ready after the load, seq 1" '^vdm\.ready>>\{.*"seq":1[,}]'
     events_stop
 fi
 check "plugin rules installed ($((DESKTOPS * ${#MONITOR_NAMES[@]})))" \
@@ -412,11 +441,44 @@ check "vdm.status() from Lua" test "$(vdm 'status()')" = "ok "
 check "vdm.windows(2) from Lua" test "$(vdm 'windows(2)')" = "ok "
 check "vdm.windows(9) fails" grep -q "no desktop 9" <<<"$(vdm 'windows(9)')"
 
+section "events"
+vdctl_json '{"op":"switch","desktop":1}' >/dev/null
+log_mark
+extra_config 'hl.on("vdm.desktop.changed", function(group, desktop) print("vdm-lua-event " .. group .. " " .. desktop) end)'
+reload_config
+events_start
+seq_before=$(hcj vdstatus | jq .seq)
+hc vdctl switch 2 >/dev/null
+hc vdctl switch 2 >/dev/null # no change: no event
+hc vdctl rename 3 Third >/dev/null
+hc dispatch 'hl.dsp.focus({ workspace = "104" })' >/dev/null
+expect_vdm_event "vdm.desktop for the switch" desktop '.desktop == 2 and .previous == 1 and .group == "main" and .cause == "plugin"'
+expect_vdm_event "vdm.desktops for the rename" desktops 'any(.desktops[]; .index == 3 and .name == "Third")'
+expect_vdm_event "vdm.desktop with cause external for a native change" desktop '.desktop == 4 and .cause == "external"'
+if [ "$TEST_WINDOWS" -eq 1 ]; then
+    W3=$(hcj clients | jq -r '[.[] | select(.workspace.id == 102)][0].address')
+    vdm "move_window(5, { window = \"$W3\" })" >/dev/null
+    expect_vdm_event "vdm.windows for a moved window" windows '(.workspaces | index(102)) and (.workspaces | index(105))'
+    vdm "move_window(2, { window = \"$W3\" })" >/dev/null
+    expect_win_ws "window back home" "$W3" 102
+fi
+sleep 0.2
+events_stop
+check "one vdm.desktop per change ($(vdm_events | grep -c '^vdm.desktop>>'))" test "$(vdm_events | grep -c '^vdm.desktop>>')" -eq 2
+check_events_valid
+check_seq_consecutive
+first=$(vdm_events | head -1 | sed 's/^[^>]*>>//' | jq .seq)
+check "first event follows the snapshot (seq $seq_before → $first)" test "$first" -eq $((seq_before + 1))
+answer=$(vdctl_json '{"op":"switch","desktop":1}')
+check "vdctl answers the seq of its event ($answer)" jqok --argjson s "$(hcj vdstatus | jq .seq)" '.seq == $s' <<<"$answer"
+wait_for "Lua event" "lua_prints_since_mark | grep -q 'vdm-lua-event main 2'"
+check "Lua event vdm.desktop.changed(group, desktop) received after a reload" \
+    grep -q 'vdm-lua-event main 2' <<<"$(lua_prints_since_mark)"
+extra_config ''
+reload_config
+vdm 'switch(1)' >/dev/null
+
 section "lua configuration"
-# extra_config <lua code using `vdm`>: becomes part of the plugin section on the next reload.
-extra_config() { printf 'local vdm = ...\n%s\n' "$1" >"$EXTRA_FILE"; }
-reload_config() { hc reload >/dev/null; sleep 1; }
-config_errors() { hcj configerrors | jq -r '.[]'; }
 
 vdm 'switch(5)' >/dev/null
 log_mark
@@ -643,7 +705,10 @@ vdm 'switch(1)' >/dev/null
 check_managed_workspaces
 
 section "unload"
+events_start
 hc plugin unload "$PLUGIN_SO" >/dev/null
+expect_event "vdm.unloading before the unload" '^vdm\.unloading>>\{'
+events_stop
 sleep 0.5
 check "compositor alive after unload" alive
 check "plugin unloaded" not plugin_loaded
