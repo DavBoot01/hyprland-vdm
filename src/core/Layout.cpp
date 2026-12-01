@@ -1,6 +1,6 @@
-#include "Layout.hpp"
+#include "core/Layout.hpp"
 
-#include "JsonUtils.hpp"
+#include "core/JsonUtils.hpp"
 
 #include <algorithm>
 #include <nlohmann/json.hpp>

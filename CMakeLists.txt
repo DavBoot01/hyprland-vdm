@@ -34,37 +34,34 @@ pkg_check_modules(DRM REQUIRED libdrm)
 # Find nlohmann/json
 find_package(nlohmann_json 3.11.0 REQUIRED)
 
+# Pure logic (model, workspace id scheme): no Hyprland headers, so it can be
+# unit-tested on its own. Linked into the plugin, hence position independent.
+add_library(vdm_core STATIC
+    src/core/VirtualDesktop.cpp
+    src/core/Layout.cpp
+)
+target_include_directories(vdm_core PUBLIC ${CMAKE_SOURCE_DIR}/include)
+target_link_libraries(vdm_core PUBLIC nlohmann_json::nlohmann_json)
+set_target_properties(vdm_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_compile_options(vdm_core PRIVATE -Wall -Wextra -g)
+if (CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    target_compile_options(vdm_core PRIVATE -fno-gnu-unique)
+endif()
+
 # Plugin source files
 add_library(${PROJECT_NAME} MODULE
     src/main.cpp
-    src/commands.cpp
-    src/HyprlandUtils.cpp
-    src/LoggerFacade.cpp
-    src/VirtualDesktop.cpp
-    src/Layout.cpp
-    src/VirtualDesktopManager.cpp
+    src/hypr/HyprlandUtils.cpp
+    src/log/LoggerFacade.cpp
+    src/manager/VirtualDesktopManager.cpp
+    src/ipc/Commands.cpp
 )
-
-# nlohmann/json integration (prefer system package, fallback to header-only)
-if (nlohmann_json_FOUND)
-    target_link_libraries(
-        ${PROJECT_NAME} 
-        PRIVATE 
-        nlohmann_json::nlohmann_json
-    )
-else()
-    message(STATUS "nlohmann_json not found, falling back to header-only include in ${CMAKE_SOURCE_DIR}/include")
-    target_include_directories(
-        ${PROJECT_NAME} 
-        PRIVATE 
-        ${CMAKE_SOURCE_DIR}/include
-    )
-endif()
+target_link_libraries(${PROJECT_NAME} PRIVATE vdm_core)
 
 # Wire up clang-tidy if enabled (set on target, not globally, to avoid
 # running it on FetchContent or other auto-generated targets).
 if (ENABLE_CLANG_TIDY)
-    set_target_properties(${PROJECT_NAME} PROPERTIES
+    set_target_properties(${PROJECT_NAME} vdm_core PROPERTIES
         CXX_CLANG_TIDY "${CLANG_TIDY_CMD}"
     )
 endif()

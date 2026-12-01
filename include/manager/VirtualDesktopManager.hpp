@@ -5,8 +5,9 @@
  * @brief Orchestrator singleton for the VDM plugin.
  */
 
-#include "HyprlandUtils.hpp"
-#include "Layout.hpp"
+#include "core/Layout.hpp"
+#include "core/WorkspaceScheme.hpp"
+#include "hypr/HyprlandUtils.hpp"
 
 #include <cstddef>
 #include <string>
@@ -33,7 +34,7 @@ public:
      * @param vdeskCount Number of virtual desktops. If 0, a default is used.
      * @param workspaceStride Stride used to map (desktop, monitorIndex) -> workspaceId.
      */
-    void initialize(int vdeskCount = 0, int workspaceStride = 100);
+    void initialize(int vdeskCount = 0, int workspaceStride = Scheme::DEFAULT_STRIDE);
 
     /** @brief Whether initialize() has been called. */
     bool isInitialized() const { return m_initialized; }
@@ -82,7 +83,7 @@ private:
     CVirtualDesktopManager &operator=(CVirtualDesktopManager &&) = delete;
 
     bool m_initialized = false;
-    int m_workspaceStride = 100;
+    int m_workspaceStride = Scheme::DEFAULT_STRIDE;
     CHyprlandUtils *m_hypr = nullptr;
     CLayout m_layout;
 

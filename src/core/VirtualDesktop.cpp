@@ -1,6 +1,6 @@
-#include "VirtualDesktop.hpp"
+#include "core/VirtualDesktop.hpp"
 
-#include "JsonUtils.hpp"
+#include "core/JsonUtils.hpp"
 
 #include <algorithm>
 #include <nlohmann/json.hpp>

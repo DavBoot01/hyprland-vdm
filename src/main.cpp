@@ -1,8 +1,8 @@
-#include "HyprlandUtils.hpp"
-#include "LoggerFacade.hpp"
-#include "VirtualDesktopManager.hpp"
-#include "commands.hpp"
 #include "globals.hpp"
+#include "hypr/HyprlandUtils.hpp"
+#include "ipc/Commands.hpp"
+#include "log/LoggerFacade.hpp"
+#include "manager/VirtualDesktopManager.hpp"
 
 #include <hyprland/src/plugins/PluginAPI.hpp>
 

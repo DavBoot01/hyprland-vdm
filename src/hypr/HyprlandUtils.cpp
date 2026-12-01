@@ -1,4 +1,4 @@
-#include "HyprlandUtils.hpp"
+#include "hypr/HyprlandUtils.hpp"
 
 /**
  * @file HyprlandUtils.cpp
