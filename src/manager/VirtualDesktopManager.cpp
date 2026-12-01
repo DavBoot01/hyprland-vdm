@@ -53,6 +53,15 @@ void CVirtualDesktopManager::initialize() {
             ids.push_back(id);
         Events::post("windows", {{"workspaces", ids}});
     });
+    m_debounceTimer = m_hypr->makeTimer([this] {
+        AppLog::logInfo("outputs settled: selecting a profile");
+        applySelection();
+        syncFromHyprland();
+        flushQueue();
+    });
+    m_plugListeners = m_hypr->onOutputsPlugged(
+        [this](const std::string &connector) { onOutputConnected(connector); },
+        [this](const std::string &) { restartDebounce(); });
     m_windowListeners = m_hypr->onWindowsChanged(
         [this](std::vector<Scheme::WorkspaceId> ids) { onWindowsChanged(ids); });
 
@@ -125,11 +134,72 @@ void CVirtualDesktopManager::applySelection() {
         return;
     }
     if (auto selection = installSelection(m_outputDecls, m_profileDecls, m_defaults, true)) {
+        const bool changed = !m_selection || m_selection->profile != selection->profile ||
+                             m_selection->kind != selection->kind ||
+                             m_selection->forced != selection->forced ||
+                             m_selection->slotConnectors() != selection->slotConnectors();
+        if (changed) {
+            const auto name = selection->profile.value_or("");
+            const auto kind = std::string(matchKindName(selection->kind));
+            Events::post("profile",
+                         {{"name", name}, {"kind", kind}, {"forced", selection->forced}});
+            m_hypr->emitLuaEvent("vdm.profile.applied", {name, kind});
+            if (m_defaults.notify)
+                Notices::notify(Notices::eLevel::Info, "profile_applied",
+                                selection->profile ? std::format("Profile {} ({})", name, kind)
+                                                   : "No profile matches: displays extended");
+        }
         AppLog::logInfo(std::format(
             "profile: {} ({}), slots {}", selection->profile.value_or("none"),
             matchKindName(selection->kind), nlohmann::json(selection->slotConnectors()).dump()));
         m_selection = std::move(selection);
     }
+}
+
+std::vector<CHyprlandUtils::MonitorRuleSpec>
+CVirtualDesktopManager::rulesOf(const SSelection &selection) {
+    std::vector<CHyprlandUtils::MonitorRuleSpec> rules;
+    for (const auto &plan : selection.outputs)
+        rules.push_back({.connector = plan.connector,
+                         .disabled = !plan.enabled,
+                         .mode = plan.mode,
+                         .scale = plan.scale,
+                         .transform = plan.transform,
+                         .vrr = plan.vrr,
+                         .x = plan.position.x,
+                         .y = plan.position.y,
+                         .mirrorOf = plan.mirrorOf});
+    return rules;
+}
+
+void CVirtualDesktopManager::onOutputConnected(const std::string &connector) {
+    restartDebounce();
+    if (!m_configApplied || (m_outputDecls.empty() && m_profileDecls.empty()))
+        return;
+    // Inside Hyprland's newMon handler, before the output is configured: a rule for it now is
+    // used by its first modeset. Only this output changes until the debounce ends.
+    std::vector<SConnectedOutput> connected;
+    for (const auto &o : m_hypr->getConnectedOutputs())
+        connected.push_back(
+            {o.connector, o.make, o.model, o.serial, o.preferredWidth, o.preferredHeight});
+    const auto preview = selectProfile(connected, m_outputDecls, m_profileDecls, m_defaults);
+    const auto plan = std::ranges::find(preview.outputs, connector, &SOutputPlan::connector);
+    if (plan == preview.outputs.end())
+        return;
+    auto rules =
+        m_selection ? rulesOf(*m_selection) : std::vector<CHyprlandUtils::MonitorRuleSpec>{};
+    std::erase_if(rules, [&](const auto &r) { return r.connector == connector; });
+    SSelection single;
+    single.outputs.push_back(*plan);
+    rules.push_back(rulesOf(single).front());
+    (void)m_hypr->setPluginMonitorRules(rules);
+    AppLog::logInfo(
+        std::format("{} connected: provisional rule, profile after the debounce", connector));
+}
+
+void CVirtualDesktopManager::restartDebounce() {
+    if (m_configApplied)
+        m_hypr->armTimer(m_debounceTimer, m_defaults.debounceMs);
 }
 
 void CVirtualDesktopManager::onMonitorDeclarations() {
@@ -157,17 +227,7 @@ CVirtualDesktopManager::installSelection(const std::vector<SOutputDecl> &outputs
         for (const auto &warning : selection.warnings)
             Notices::notify(Notices::eLevel::Warn, "profile_warning", warning);
 
-    std::vector<CHyprlandUtils::MonitorRuleSpec> rules;
-    for (const auto &plan : selection.outputs)
-        rules.push_back({.connector = plan.connector,
-                         .disabled = !plan.enabled,
-                         .mode = plan.mode,
-                         .scale = plan.scale,
-                         .transform = plan.transform,
-                         .vrr = plan.vrr,
-                         .x = plan.position.x,
-                         .y = plan.position.y,
-                         .mirrorOf = plan.mirrorOf});
+    const auto rules = rulesOf(selection);
     const auto errors = m_hypr->setPluginMonitorRules(rules);
     if (report)
         for (const auto &error : errors)
@@ -235,6 +295,8 @@ void CVirtualDesktopManager::shutdown() {
         Events::post("unloading");
     m_windowListeners.clear();
     m_windowsTimer.reset();
+    m_plugListeners.clear();
+    m_debounceTimer.reset();
     m_touchedWorkspaces.clear();
     m_lastLayout = nullptr;
     if (m_hypr)

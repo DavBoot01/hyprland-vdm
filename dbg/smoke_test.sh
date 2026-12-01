@@ -788,6 +788,27 @@ log_mark
 reload_config
 check "a reload with the same selection causes no modeset" \
     test "$(tail -n "+$((LOG_MARK + 1))" "$LOG_CAPTURE" | grep -c 'Applying monitor rule for')" -eq 0
+# A dock: two displays in a burst give one profile change, and so does unplugging them.
+profile_events() { vdm_events | grep -c '^vdm.profile>>'; }
+events_start
+hc --batch "output create wayland ; output create wayland" >/dev/null
+wait_for "partial profile" "vdm_events | grep -q '^vdm.profile>>.*\"partial\"'" 5
+sleep 1
+check "two displays connected in a burst: one vdm.profile ($(profile_events))" test "$(profile_events)" -eq 1
+expect_vdm_event "trio with two extras is a partial match" profile '.name == "trio" and .kind == "partial"'
+docked=$(hcj monitors all | jq -r '.[].name' | grep -vE '^WAYLAND-[123]$' | tr '\n' ' ')
+check "extras extended to the right of the profile" \
+    test "$(hcj monitors | jq '[.[] | select(.name != "WAYLAND-1" and .name != "WAYLAND-2") | .x] | min')" -ge 1920
+events_stop
+events_start
+# shellcheck disable=SC2086
+hc --batch "$(for o in $docked; do printf 'output remove %s ; ' "$o"; done)" >/dev/null
+wait_for "exact again" "vdm_events | grep -q '^vdm.profile>>.*\"exact\"'" 5
+sleep 1
+check "both unplugged: one vdm.profile ($(profile_events))" test "$(profile_events)" -eq 1
+events_stop
+check_events_valid
+
 hc plugin unload "$PLUGIN_SO" >/dev/null
 wait_for "hl.monitor layout back" '[ "$(layout_of)" = "$initial_layout" ]' 5
 check "unload restores the hl.monitor configuration" test "$(layout_of)" = "$initial_layout"

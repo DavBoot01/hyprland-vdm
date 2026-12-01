@@ -390,6 +390,15 @@ public:
     [[nodiscard]] std::vector<CHyprSignalListener>
     onWindowsChanged(std::function<void(std::vector<WorkspaceId>)> callback) const;
 
+    /**
+     * @brief Subscribes to displays being connected (monitor.newMon, before Hyprland
+     *        configures them: a monitor rule installed in the callback drives the first
+     *        modeset) and disconnected (monitor.destroyMon). The argument is the connector.
+     */
+    [[nodiscard]] std::vector<CHyprSignalListener>
+    onOutputsPlugged(std::function<void(const std::string &)> connected,
+                     std::function<void(const std::string &)> disconnected) const;
+
     /** @brief Posts "<event>>><data>" on socket2. @p data must be a single line. */
     void postSocket2(const std::string &event, const std::string &data) const;
 

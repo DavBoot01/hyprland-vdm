@@ -212,7 +212,22 @@ private:
     std::vector<SVdctlCommand> m_queue; ///< Commands received during a transition.
 
     /** @brief Whether the state is changing and commands must wait. */
-    bool inTransition() const { return m_pendingSync != 0; }
+    bool inTransition() const {
+        return m_pendingSync != 0 || m_hypr->isTimerArmed(m_debounceTimer);
+    }
+
+    // Hot-plug: provisional rule at connection, full selection after the debounce.
+    std::vector<CHyprSignalListener> m_plugListeners;
+    CHyprlandUtils::TimerHandle m_debounceTimer;
+
+    /** @brief A display was connected: provisional rule for it, then restart the debounce. */
+    void onOutputConnected(const std::string &connector);
+
+    /** @brief The connected set changed: (re)start the debounce. */
+    void restartDebounce();
+
+    /** @brief Monitor rules of a selection. */
+    static std::vector<CHyprlandUtils::MonitorRuleSpec> rulesOf(const SSelection &selection);
 
     /** @brief Runs the queued commands, in order. */
     void flushQueue();

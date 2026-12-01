@@ -25,7 +25,6 @@
 #include <hyprland/src/desktop/view/window/Window.hpp>
 #include <hyprland/src/desktop/view/window/WindowGroupMembership.hpp>
 #include <hyprland/src/event/EventBus.hpp>
-#include <aquamarine/backend/Backend.hpp>
 #include <hyprland/src/ipc/s2/S2.hpp>
 #include <hyprland/src/managers/eventLoop/EventLoopManager.hpp>
 #include <hyprland/src/managers/eventLoop/EventLoopTimer.hpp>
@@ -37,6 +36,7 @@
 #include <hyprland/src/workspace/RegularWorkspace.hpp>
 
 #include <algorithm>
+#include <aquamarine/backend/Backend.hpp>
 #include <charconv>
 #include <format>
 #include <limits>
@@ -839,6 +839,24 @@ CHyprlandUtils::onWindowsChanged(std::function<void(std::vector<WorkspaceId>)> c
     l.push_back(w.updateState.listen(
         [=](PHLWINDOW win, const Desktop::View::SWindowStateUpdate &) { callback(ids(win)); }));
     l.push_back(bus->m_events.monitor.layoutChanged.listen([=] { callback({}); }));
+    return l;
+}
+
+std::vector<CHyprSignalListener>
+CHyprlandUtils::onOutputsPlugged(std::function<void(const std::string &)> connected,
+                                 std::function<void(const std::string &)> disconnected) const {
+    auto &bus = Event::bus();
+    if (!bus)
+        return {};
+    std::vector<CHyprSignalListener> l;
+    l.push_back(bus->m_events.monitor.newMon.listen([connected](PHLMONITOR m) {
+        if (m && !m->m_isUnsafeFallback)
+            connected(m->m_name);
+    }));
+    l.push_back(bus->m_events.monitor.destroyMon.listen([disconnected](PHLMONITOR m) {
+        if (m && !m->m_isUnsafeFallback)
+            disconnected(m->m_name);
+    }));
     return l;
 }
 
