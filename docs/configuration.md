@@ -65,6 +65,8 @@ The plugin owns the workspace ids `lane × stride + 1 … lane × stride + count
 
 Profiles replace kanshi. **kanshi and other tools that change outputs through wlr-output-management must be turned off**: they override Hyprland's monitor rules.
 
+Declare `vdm.desktops` and the outputs before the profiles that use them: every declaration is checked when it is made, so that errors show up in Hyprland's configuration error overlay, and the order of the outputs is kept.
+
 ### `vdm.output(name, spec)`
 
 Declares a display and its default settings.

@@ -507,6 +507,20 @@ check "error overlay names unknown field 'colour'" grep -q "field 'colour': unkn
 check "previous settings kept on errors" jqok '.vdeskCount == 3' <<<"$(hcj vdlist)"
 check "compositor alive after the invalid declaration" alive
 
+extra_config 'vdm.output("left", { connector = "WAYLAND-1" })
+vdm.output("left", { model = "X" })
+vdm.profile("p", { outputs = { { output = "left" }, { output = "nope" } } })
+vdm.output("tv", { model = "TV", binding = "output", lane = 2 })'
+reload_config
+errors=$(config_errors)
+check "duplicate output reported" grep -q 'vdm.output("left"): an output named' <<<"$errors"
+check "undeclared output in a profile reported" grep -q "vdm.profile(\"p\"): output 'nope' is not declared" <<<"$errors"
+check "lane inside the slot lanes reported" grep -q 'reserved for slots' <<<"$errors"
+extra_config 'vdm.output("left", { connector = "WAYLAND-1" }); vdm.output("right", { connector = "WAYLAND-2" })
+vdm.profile("pair", { outputs = { { output = "left", position = "0x0" }, { output = "right" } } })'
+reload_config
+check "valid outputs and profiles give no errors" test -z "$(config_errors)"
+
 extra_config 'vdm.desktops({}); vdm.desktops({})'
 reload_config
 check "second vdm.desktops call reported" grep -q "called more than once" <<<"$(config_errors)"

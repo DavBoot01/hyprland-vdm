@@ -1,5 +1,7 @@
 #include "config/LuaReader.hpp"
 
+#include "core/MonitorConfig.hpp"
+
 extern "C" {
 #include <lauxlib.h>
 #include <lua.h>
@@ -137,7 +139,7 @@ void readSwipe(CFieldReader &reader, lua_State *L, int index, SDesktopsConfig &c
 }
 
 /** @brief An extra-output policy table (vdm.defaults{ extra = … }). */
-void readExtra(CFieldReader &reader, lua_State *L, int index, SExtraPolicy &extra) {
+void readExtra(CFieldReader &reader, lua_State *L, int index, SExtraPolicy &extra, bool inProfile) {
     if (!lua_istable(L, index)) {
         reader.error("extra", std::format("expected a table, got {}", typeName(L, index)));
         return;
@@ -157,7 +159,10 @@ void readExtra(CFieldReader &reader, lua_State *L, int index, SExtraPolicy &extr
                 extra.placement = *v;
             }
         } else if (key == "mirror_of") {
-            reader.error(field, "not allowed in vdm.defaults (a profile output is needed)");
+            if (!inProfile)
+                reader.error(field, "not allowed in vdm.defaults (a profile output is needed)");
+            else if (auto v = reader.string(field, value))
+                extra.mirrorOf = *v;
         } else if (key == "mode") {
             if (auto v = reader.string(field, value))
                 extra.mode = *v;
@@ -178,11 +183,167 @@ void readExtra(CFieldReader &reader, lua_State *L, int index, SExtraPolicy &extr
             reader.error(field, "unknown field");
         }
     });
-    if (extra.action == "mirror")
+    if (extra.action == "mirror" && !inProfile)
         reader.error("extra.action", "\"mirror\" needs mirror_of, which only profiles have");
 }
 
+/** @brief A scale: a positive number or "auto" (0). */
+std::optional<double> readScale(CFieldReader &reader, lua_State *L, std::string_view field,
+                                int value) {
+    if (lua_type(L, value) == LUA_TSTRING && std::string_view(lua_tostring(L, value)) == "auto")
+        return 0.0;
+    if (lua_type(L, value) == LUA_TNUMBER && lua_tonumber(L, value) > 0)
+        return lua_tonumber(L, value);
+    reader.error(field, "expected a positive number or \"auto\"");
+    return std::nullopt;
+}
+
 } // namespace
+
+std::expected<SOutputDecl, std::vector<std::string>> readOutput(lua_State *L, int index) {
+    CFieldReader reader(L);
+    SOutputDecl output;
+    if (!lua_istable(L, index)) {
+        reader.error("spec", std::format("expected a table, got {}", typeName(L, index)));
+        return std::unexpected(reader.takeErrors());
+    }
+    reader.forEachField("spec", index, [&](std::string_view key, int value) {
+        if (key == "make" || key == "model" || key == "serial" || key == "connector") {
+            if (auto v = reader.string(key, value)) {
+                // EDID fields are compared after trimming surrounding spaces.
+                auto trimmed = *v;
+                trimmed.erase(0, trimmed.find_first_not_of(" \t"));
+                trimmed.erase(trimmed.find_last_not_of(" \t") + 1);
+                (key == "make"     ? output.make
+                 : key == "model"  ? output.model
+                 : key == "serial" ? output.serial
+                                   : output.connector) = trimmed;
+            }
+        } else if (key == "mode") {
+            if (auto v = reader.string(key, value))
+                output.mode = *v;
+        } else if (key == "scale") {
+            if (auto v = readScale(reader, L, key, value))
+                output.scale = *v;
+        } else if (key == "transform") {
+            if (auto v = reader.integer(key, value))
+                output.transform = *v;
+        } else if (key == "vrr") {
+            if (auto v = reader.integer(key, value))
+                output.vrr = *v;
+        } else if (key == "binding") {
+            if (auto v = reader.string(key, value)) {
+                if (*v == "slot")
+                    output.binding = eBinding::Slot;
+                else if (*v == "output")
+                    output.binding = eBinding::Output;
+                else
+                    reader.error(key, "expected \"slot\" or \"output\"");
+            }
+        } else if (key == "lane") {
+            if (auto v = reader.integer(key, value)) {
+                if (*v < 0)
+                    reader.error(key, "must not be negative");
+                output.lane = *v;
+            }
+        } else {
+            reader.error(key, "unknown field");
+        }
+    });
+    auto errors = reader.takeErrors();
+    if (!errors.empty())
+        return std::unexpected(std::move(errors));
+    return output;
+}
+
+std::expected<SProfileDecl, std::vector<std::string>> readProfile(lua_State *L, int index) {
+    CFieldReader reader(L);
+    SProfileDecl profile;
+    if (!lua_istable(L, index)) {
+        reader.error("spec", std::format("expected a table, got {}", typeName(L, index)));
+        return std::unexpected(reader.takeErrors());
+    }
+    index = lua_absindex(L, index);
+    reader.forEachField("spec", index, [&](std::string_view key, int value) {
+        if (key == "extra") {
+            SExtraPolicy extra;
+            readExtra(reader, L, value, extra, /*inProfile=*/true);
+            profile.extra = extra;
+        } else if (key == "outputs") {
+            if (!lua_istable(L, value)) {
+                reader.error(key, "expected an array of entries");
+                return;
+            }
+            const auto length = static_cast<lua_Integer>(lua_rawlen(L, value));
+            for (lua_Integer i = 1; i <= length; ++i) {
+                lua_rawgeti(L, value, i);
+                const int entryIndex = lua_gettop(L);
+                const auto prefix = std::format("outputs[{}]", i);
+                SProfileEntry entry;
+                bool hasOutput = false;
+                if (!lua_istable(L, entryIndex)) {
+                    reader.error(prefix, "expected a table");
+                } else {
+                    reader.forEachField(prefix, entryIndex, [&](std::string_view k, int v) {
+                        const auto field = std::format("{}.{}", prefix, k);
+                        if (k == "output") {
+                            if (auto s = reader.string(field, v)) {
+                                entry.output = *s;
+                                hasOutput = true;
+                            }
+                        } else if (k == "position") {
+                            if (auto s = reader.string(field, v)) {
+                                if (*s != "auto") {
+                                    entry.position = parsePosition(*s);
+                                    if (!entry.position)
+                                        reader.error(field, "expected \"XxY\" or \"auto\"");
+                                }
+                            }
+                        } else if (k == "disabled") {
+                            if (auto b = reader.boolean(field, v))
+                                entry.disabled = *b;
+                        } else if (k == "mode") {
+                            if (auto s = reader.string(field, v))
+                                entry.mode = *s;
+                        } else if (k == "scale") {
+                            entry.scale = readScale(reader, L, field, v);
+                        } else if (k == "transform") {
+                            if (auto n = reader.integer(field, v))
+                                entry.transform = *n;
+                        } else if (k == "vrr") {
+                            if (auto n = reader.integer(field, v))
+                                entry.vrr = *n;
+                        } else if (k == "mirror_of") {
+                            if (auto s = reader.string(field, v))
+                                entry.mirrorOf = *s;
+                        } else if (k == "group") {
+                            if (auto s = reader.string(field, v)) {
+                                if (s->empty())
+                                    reader.error(field, "must not be empty");
+                                entry.group = *s;
+                            }
+                        } else if (k == "static") {
+                            if (auto b = reader.boolean(field, v))
+                                entry.isStatic = *b;
+                        } else {
+                            reader.error(field, "unknown field");
+                        }
+                    });
+                    if (!hasOutput)
+                        reader.error(prefix, "missing field 'output'");
+                }
+                lua_pop(L, 1);
+                profile.outputs.push_back(std::move(entry));
+            }
+        } else {
+            reader.error(key, "unknown field");
+        }
+    });
+    auto errors = reader.takeErrors();
+    if (!errors.empty())
+        return std::unexpected(std::move(errors));
+    return profile;
+}
 
 std::expected<SDefaultsConfig, std::vector<std::string>> readDefaults(lua_State *L, int index) {
     CFieldReader reader(L);
@@ -193,7 +354,7 @@ std::expected<SDefaultsConfig, std::vector<std::string>> readDefaults(lua_State 
     }
     reader.forEachField("spec", index, [&](std::string_view key, int value) {
         if (key == "extra") {
-            readExtra(reader, L, value, config.extra);
+            readExtra(reader, L, value, config.extra, /*inProfile=*/false);
         } else if (key == "debounce_ms") {
             if (auto v = reader.integer(key, value)) {
                 if (*v < 0)
