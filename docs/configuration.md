@@ -2,7 +2,7 @@
 
 hyprland-vdm is configured in Hyprland's Lua configuration (`hyprland.lua`), through the functions it registers under `hl.plugin.vdm`. The configuration is the only source of truth: everything is rebuilt on every reload. How the options work together is explained in [design.md](design.md).
 
-> **Status (v0.1).** Every field of `vdm.desktops` and `vdm.defaults` is checked. In v0.1 monitors are ordered by connector name and all of them form the group `main`; `binding` and every `vdm.defaults` field except `notify_via` take effect with monitor profiles in v0.2, `swipe` in v0.3. The sections below say when each part becomes available.
+> **Status (v0.2).** Every option on this page works except `swipe`, which arrives in v0.3. The sections below say since when each part is available.
 
 ## Loading the plugin
 

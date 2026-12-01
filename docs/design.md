@@ -2,7 +2,7 @@
 
 This document explains how hyprland-vdm works: the concepts it is built on, how it reacts to the displays connected to the machine, and why it was designed this way. The configuration options are listed in [configuration.md](configuration.md); the interface for external applications is described in [ipc.md](ipc.md).
 
-> **Status.** This is the target design. v0.1 implements desktops, lanes and workspace names, switching, window operations, native workspace changes, outputs appearing and disappearing, the lifecycle and the client interface; without monitor profiles, slots follow the natural order of connector names and every slot is in group `main`. Monitor profiles, groups and static slots arrive in v0.2; manual profile selection, swipe and window swapping in v0.3.
+> **Status.** This is the target design. v0.2 implements everything except manual profile selection, the swipe gesture and window swapping, which arrive in v0.3, and native placement rules for applications, which are planned.
 
 ## Contents
 

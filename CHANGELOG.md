@@ -1,5 +1,21 @@
 # Changelog
 
+## v0.2.0 — unreleased
+
+Monitor profiles: the plugin recognises the connected displays and applies a matching layout, replacing kanshi.
+
+### Monitor profiles
+
+- `vdm.output(name, spec)` declares a display by EDID fields (make, model, serial, compared exactly) or by connector, with mode, scale, transform, vrr and, optionally, its own workspace lane (`binding = "output"`).
+- `vdm.profile(name, spec)` lists outputs with position, mode overrides, `disabled`, `mirror_of`, `group` and `static`, plus a policy for extra displays. Every declaration is checked when it is made; errors appear in Hyprland's error overlay.
+- Selection: the first exact match, else the partial match with the most outputs, else a fallback that extends every display; deterministic. Extra displays are extended (right, left, above, below, without overlapping), mirrored or disabled; the plugin never turns every display off.
+- The selection becomes Hyprland monitor rules that win over `hl.monitor` and disappear on unload. They are installed while the configuration is parsed, so a reload with the same selection causes no modeset; keep the plugin section after your `hl.monitor` rules.
+- Hot-plug: a new display already gets its declared mode and scale on its first modeset; changes are debounced (`vdm.defaults{ debounce_ms }`, 500 ms) so a dock causes one profile change; commands sent meanwhile are queued.
+- Slots follow the profile: groups switch on their own, static outputs keep desktop 1, outputs with their own lane keep their workspaces whatever their position. `vdm.workspace` accepts their names.
+- `vdprofile` shows the displays, what they were recognised as and the plan; `vdprofile identify` prints ready-to-paste `vdm.output` lines.
+- Events `vdm.profile` and Lua `vdm.profile.applied(profile, kind)`; `vdm.defaults{ notify }` notifies profile changes, naming unknown displays.
+- A warning when an output-management client such as kanshi moves outputs away from the profile; a migration guide from kanshi in `docs/configuration.md`.
+
 ## v0.1.0 — 2026-12-01
 
 First release of the redesign: virtual desktops and the client interface, for Hyprland 0.57.x.
