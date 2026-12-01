@@ -42,6 +42,7 @@ add_library(vdm_core STATIC
     src/core/VirtualDesktop.cpp
     src/core/Layout.cpp
     src/core/DesktopsConfig.cpp
+    src/core/DesktopModel.cpp
     src/config/LuaReader.cpp
 )
 target_include_directories(vdm_core PUBLIC ${CMAKE_SOURCE_DIR}/include)
@@ -118,6 +119,7 @@ if (VDM_BUILD_TESTS)
             tests/unit/WorkspaceSchemeTest.cpp
             tests/unit/LayoutTest.cpp
             tests/unit/LuaReaderTest.cpp
+            tests/unit/DesktopModelTest.cpp
         )
         target_link_libraries(vdm_unit_tests PRIVATE vdm_core GTest::gtest_main)
         target_compile_options(vdm_unit_tests PRIVATE -Wall -Wextra)

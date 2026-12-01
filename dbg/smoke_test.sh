@@ -183,9 +183,9 @@ check_managed_workspaces() {
     [ ${#notpersistent[@]} -eq 0 ] && pass "all managed workspaces persistent" || fail "non-persistent workspaces" "${notpersistent[*]}"
 }
 
-plugin_rule_count() { # enabled persistent rules carrying the plugin's default name
+plugin_rule_count() { # enabled persistent rules carrying the plugin's default name ("<name>:<slot>")
     hcj workspacerules | jq '[.[] | select(.enabled != false and .persistent == true
-        and ((.defaultName // "") | startswith("vd")))] | length'
+        and ((.defaultName // "") | test(":[0-9]+$")))] | length'
 }
 
 check_user_rules_untouched() {

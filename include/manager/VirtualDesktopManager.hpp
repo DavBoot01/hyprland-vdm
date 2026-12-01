@@ -5,6 +5,7 @@
  * @brief Orchestrator singleton for the VDM plugin.
  */
 
+#include "core/DesktopModel.hpp"
 #include "core/DesktopsConfig.hpp"
 #include "core/Layout.hpp"
 #include "core/WorkspaceScheme.hpp"
@@ -45,26 +46,25 @@ public:
     /** @brief Resets internal state. */
     void shutdown();
 
-    /** @brief Returns the current layout model. */
+    /** @brief Legacy view of the desktops, for the deprecated commands. */
     const CLayout &getLayout() const { return m_layout; }
 
+    /** @brief Desktops, slots and groups. */
+    const CDesktopModel &getModel() const { return m_model; }
+
     /** @brief Returns the number of managed virtual desktops. */
-    int getVirtualDesktopCount() const { return m_layout.getVirtualDesktopCount(); }
+    int getVirtualDesktopCount() const { return m_model.count(); }
 
     /** @brief Settings in effect (vdm.desktops or the defaults). */
-    const SDesktopsConfig &getConfig() const { return m_config; }
+    const SDesktopsConfig &getConfig() const { return m_model.config(); }
 
     /**
-     * @brief Rebuilds bindings in the layout from the current Hyprland state.
+     * @brief Makes Hyprland match the model: outputs become slots, every workspace of every
+     *        managed slot exists, is persistent and lives on its output.
      */
     bool syncFromHyprland();
 
-    /**
-     * @brief Activates a virtual desktop (best-effort).
-     *
-     * On multi-monitor setups, maps the virtual desktop to a per-monitor workspace id
-     * using the configured stride and switches each monitor to its target workspace.
-     */
+    /** @brief Shows desktop @p desktopId on every slot of group main (best effort). */
     bool activateVirtualDesktop(int desktopId);
 
     /**
@@ -82,8 +82,8 @@ private:
     CVirtualDesktopManager &operator=(CVirtualDesktopManager &&) = delete;
 
     bool m_initialized = false;
-    int m_workspaceStride = Scheme::DEFAULT_STRIDE;
     CHyprlandUtils *m_hypr = nullptr;
+    CDesktopModel m_model;
     CLayout m_layout;
 
     // Hyprland wipes workspace rules on config reload; re-sync to re-install ours.
@@ -91,7 +91,6 @@ private:
     CHyprSignalListener m_configPreReloadListener;
     uint64_t m_pendingReload = 0;
 
-    SDesktopsConfig m_config;
     bool m_configApplied = false;
 
     /** @brief Applies the declarations of the parse that just ended, then re-syncs. */
@@ -105,8 +104,15 @@ private:
     /** @brief Coalesces resyncs requested from Hyprland handlers into one, run later. */
     void scheduleSync();
 
-    std::vector<CHyprlandUtils::MonitorInfo> getSortedMonitors() const;
-    CHyprlandUtils::WorkspaceId computeWorkspaceIdFor(int desktopId, size_t monitorIndex) const;
+    /** @brief Creates (or adopts) a managed workspace, persistent and on @p connector. */
+    void ensureWorkspace(Scheme::WorkspaceId id, const std::string &connector,
+                         const std::string &name);
+
+    /** @brief Rebuilds the legacy CLayout bindings from the model. */
+    void rebuildLayout(const std::vector<CHyprlandUtils::MonitorInfo> &monitors);
+
+    /** @brief Reads the focused output's active desktop into the model. */
+    void detectActiveDesktop();
 };
 
 } // namespace VDM
