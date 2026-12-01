@@ -13,6 +13,7 @@
 #include "hypr/HyprlandUtils.hpp"
 
 #include <cstddef>
+#include <map>
 #include <set>
 #include <string>
 #include <vector>
@@ -181,8 +182,20 @@ private:
      */
     void reportRuleConflicts();
 
-    /** @brief Reads the focused output's active desktop into the model. */
-    void detectActiveDesktop();
+    /**
+     * @brief First sync: each group starts on the desktop of the managed workspace shown on
+     *        its first slot, or 1. Later syncs keep the model's desktops.
+     */
+    void adoptActiveDesktops();
+
+    /** @brief Groups to show again after their active desktop was removed by a reload. */
+    std::vector<std::string> m_groupsToShow;
+
+    /**
+     * @brief count shrinks to @p newCount: the workspaces of the removed desktops lose their
+     *        rules and persistence (windows stay), with a warning naming them.
+     */
+    void releaseRemovedDesktops(int newCount);
 };
 
 } // namespace VDM

@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <format>
+#include <utility>
 
 namespace VDM {
 
@@ -67,12 +68,49 @@ void CVirtualDesktopManager::applyConfig() {
         if (!m_configApplied || next != m_model.config()) {
             AppLog::logInfo(std::format("desktops: count {}, stride {}, max_slots {}", next.count,
                                         next.stride, next.maxSlots));
+            if (m_configApplied && next.count < m_model.count() &&
+                next.stride == m_model.config().stride)
+                releaseRemovedDesktops(next.count);
+            std::map<std::string, int> before;
+            for (const auto &group : m_model.groups())
+                before[group] = m_model.activeDesktop(group);
             m_model.configure(next);
+            // A group on a desktop that no longer exists moved to the last one: show it.
+            for (const auto &[group, desktop] : before)
+                if (m_model.activeDesktop(group) != desktop)
+                    m_groupsToShow.push_back(group);
         }
         m_configApplied = true;
     }
 
     syncFromHyprland();
+    for (const auto &group : std::exchange(m_groupsToShow, {}))
+        (void)switchDesktop(SDesktopTarget::desktop(m_model.activeDesktop(group)), group,
+                            std::nullopt);
+}
+
+void CVirtualDesktopManager::releaseRemovedDesktops(int newCount) {
+    std::vector<Scheme::WorkspaceId> released;
+    for (const auto *slot : m_model.managedSlots()) {
+        if (slot->isStatic)
+            continue;
+        for (int desktop = newCount + 1; desktop <= m_model.count(); ++desktop) {
+            const auto id = m_model.workspaceId(desktop, *slot);
+            m_hypr->releaseManagedWorkspaceRule(id);
+            released.push_back(id);
+        }
+    }
+    if (released.empty())
+        return;
+    std::string list;
+    for (const auto id : released)
+        list += (list.empty() ? "" : ", ") + std::to_string(id);
+    const auto message =
+        std::format("Desktops {}-{} removed: workspaces {} are no longer kept; their windows "
+                    "stay where they are",
+                    newCount + 1, m_model.count(), list);
+    AppLog::logWarn(message);
+    m_hypr->notify(CHyprlandUtils::NotificationLevel::Warn, message, 5000);
 }
 
 void CVirtualDesktopManager::scheduleSync() {
@@ -185,20 +223,18 @@ void CVirtualDesktopManager::reportRuleConflicts() {
     }
 }
 
-void CVirtualDesktopManager::detectActiveDesktop() {
-    const auto activeMonitor = m_hypr->getActiveMonitorID();
-    const auto activeWorkspace = m_hypr->getActiveWorkspaceID();
-    if (!activeMonitor || activeWorkspace < 0)
-        return;
-    const auto info = m_hypr->getMonitorInfo(std::to_string(*activeMonitor));
-    if (!info)
-        return;
-    const auto *slot = m_model.slotForConnector(info->name);
-    const auto location = m_model.locate(activeWorkspace);
-    if (!slot || !slot->managed || slot->group.empty() || !location || location->lane != slot->lane)
-        return;
-    m_model.setActiveDesktop(slot->group, location->desktop);
-    AppLog::logTrace(std::format("sync: group {} on desktop {}", slot->group, location->desktop));
+void CVirtualDesktopManager::adoptActiveDesktops() {
+    for (const auto &group : m_model.groups()) {
+        const auto slots = m_model.slotsOfGroup(group);
+        int desktop = 1;
+        if (const auto info = m_hypr->getMonitorInfo(slots.front()->connector)) {
+            const auto location = m_model.locate(info->activeWorkspaceID);
+            if (location && location->lane == slots.front()->lane)
+                desktop = location->desktop;
+        }
+        m_model.setActiveDesktop(group, desktop);
+        AppLog::logInfo(std::format("adopt: group {} starts on desktop {}", group, desktop));
+    }
 }
 
 bool CVirtualDesktopManager::syncFromHyprland() {
@@ -253,7 +289,8 @@ bool CVirtualDesktopManager::syncFromHyprland() {
     }
 
     reportRuleConflicts();
-    detectActiveDesktop();
+    if (previous.empty())
+        adoptActiveDesktops();
     rebuildLayout(monitors);
     return true;
 }

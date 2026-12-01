@@ -276,6 +276,9 @@ log_mark
 if [ "$AUTOLOAD" -eq 1 ]; then
     wait_for "plugin from config" plugin_loaded
 else
+    # Adoption: the first slot (WAYLAND-1) shows workspace 4 before the plugin exists.
+    hc dispatch 'hl.dsp.focus({ monitor = "WAYLAND-1" })' >/dev/null
+    hc dispatch 'hl.dsp.focus({ workspace = "4", on_current_monitor = true })' >/dev/null
     events_start
     out=$(hc plugin load "$PLUGIN_SO")
     [ -n "$out" ] && info "plugin load: $out"
@@ -294,6 +297,10 @@ check_managed_workspaces
 check_user_rules_untouched
 check_rule_conflicts
 check_windows
+if [ "$AUTOLOAD" -eq 0 ]; then
+    active=$(hcj vdlayout | jq '[.layout.virtualDesktops[] | select(.active) | .id] | first')
+    check "adopted desktop 4 from the first slot ($active)" test "$active" = 4
+fi
 
 section "hyprctl commands"
 check_commands
@@ -304,8 +311,21 @@ extra_config() { printf 'local vdm = ...\n%s\n' "$1" >"$EXTRA_FILE"; }
 reload_config() { hc reload >/dev/null; sleep 1; }
 config_errors() { hcj configerrors | jq -r '.[]'; }
 
+vdm 'switch(5)' >/dev/null
+log_mark
 extra_config 'vdm.desktops({ count = 3, names = { "One", "Two", "Three" } })'
 reload_config
+wait_for "count warning" "log_since_mark | grep -q 'Desktops 4-5 removed'"
+check "removed desktops reported: $(log_since_mark | grep -o 'workspaces [0-9, ]* are' | head -1)" \
+    grep -q 'workspaces 4, 5, 104, 105, 204, 205 are no longer kept' <<<"$(log_since_mark)"
+expect_shown "group on a removed desktop moves to the last one" "3,103,203"
+# With -r the user rule r[1-10] keeps 4 and 5 persistent: only the plugin's own go.
+removed_left() {
+    hcj workspaces | jq --argjson rules "$TEST_RULES" '[.[] | select(.id != null)
+        | select(.id % 100 == 4 or .id % 100 == 5) | select($rules == 0 or .id > 10)] | length'
+}
+wait_for "removed workspaces destroyed" '[ "$(removed_left)" -eq 0 ]'
+check "workspaces of removed desktops destroyed ($(removed_left) left)" test "$(removed_left)" -eq 0
 check "no configuration errors" test -z "$(config_errors)"
 check "vdm.desktops count = 3 applied" jqok '.vdeskCount == 3' <<<"$(hcj vdlist)"
 check "rules follow the new count (9)" test "$(plugin_rule_count)" -eq 9
@@ -482,9 +502,14 @@ if [ "$TEST_WINDOWS" -eq 1 ]; then
 fi
 
 section "config reload"
+vdm 'switch(4)' >/dev/null
 log_mark
 hc reload >/dev/null
 sleep 1
+expect_shown "reload keeps the active desktop" "4,104,204"
+vdm 'switch("next")' >/dev/null
+expect_shown "and the model agrees (next → 5)" "5,105,205"
+vdm 'switch(1)' >/dev/null
 check "compositor alive after reload" alive
 check "plugin still loaded" plugin_loaded
 check_managed_workspaces
