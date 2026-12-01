@@ -318,7 +318,7 @@ stateDiagram-v2
 
 On load the plugin first checks that it was built for the running Hyprland: it links against Hyprland's internal C++ ABI, so a different build is undefined behaviour, and it refuses to load with a notification asking to rebuild. It then registers its Lua functions and events, its hyprctl commands and its event listeners.
 
-The plugin's configuration section can only run once the plugin exists. Hyprland parses the configuration once before a plugin loaded with `hl.plugin.load` exists and reloads it afterwards, which is why the section is guarded with `if hl.plugin.vdm then … end`. When the plugin is loaded by hand (`hyprctl plugin load`) it requests the reload itself. Setup then goes in order: declarations, profile selection, slots and groups, workspaces and rules; with no output connected it waits.
+The plugin's configuration section can only run once the plugin exists. Hyprland parses the configuration once before a plugin loaded with `hl.plugin.load` exists, which is why the section is guarded with `if hl.plugin.vdm then … end`, and reloads it after loading any plugin, from the configuration or by hand (`hyprctl plugin load`). The plugin therefore sets everything up on that reload, in order: declarations, profile selection, slots and groups, workspaces and rules; with no output connected it waits for the first one.
 
 Existing workspaces with managed ids are adopted with their windows; only those on the wrong output are moved, and nothing else is touched. Each group starts on the desktop of the managed workspace shown on its first slot, or desktop 1.
 

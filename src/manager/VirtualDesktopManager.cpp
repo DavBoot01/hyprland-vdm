@@ -20,20 +20,19 @@ void CVirtualDesktopManager::initialize() {
 
     // Hyprland clears every workspace rule on reload: declarations and rules are rebuilt
     // from the new parse.
-    m_configPreReloadListener = m_hypr->onConfigPreReload([] { Lua::resetDeclarations(); });
+    m_configPreReloadListener = m_hypr->onConfigPreReload([this] {
+        Lua::resetDeclarations();
+        m_reportedRuleConflicts.clear();
+    });
     m_configReloadListener = m_hypr->onConfigReloaded([this] { applyConfig(); });
     m_monitorListeners = m_hypr->onMonitorsChanged([this] { scheduleSync(); });
 
-    if (m_hypr->isParsingConfig()) {
-        AppLog::logInfo("initialize: loaded from the configuration, waiting for its reload");
-    } else {
-        AppLog::logInfo("initialize: loaded by hand, reloading the configuration");
-        m_pendingReload = m_hypr->requestConfigReload();
-    }
+    // Hyprland reloads the configuration after loading any plugin (and right away when the
+    // plugin comes from hl.plugin.load): the workspaces are set up on that reload.
+    AppLog::logInfo("initialize: waiting for the configuration reload");
 }
 
 void CVirtualDesktopManager::applyConfig() {
-    m_pendingReload = 0;
     const auto &declarations = Lua::declarations();
 
     if (declarations.hasErrors && m_configApplied) {
@@ -67,10 +66,8 @@ void CVirtualDesktopManager::shutdown() {
     m_monitorListeners.clear();
     if (m_hypr) {
         m_hypr->cancelDoLater(m_pendingSync);
-        m_hypr->cancelDoLater(m_pendingReload);
     }
     m_pendingSync = 0;
-    m_pendingReload = 0;
     m_configApplied = false;
     if (m_hypr)
         m_hypr->releaseManagedWorkspaceRules();
@@ -116,6 +113,20 @@ void CVirtualDesktopManager::rebuildLayout(
             vd.bindWorkspace(monitor->id, m_model.workspaceId(vd.getID(), *slot));
     }
     m_layout.setActiveVirtualDesktop(m_model.activeDesktop(MAIN_GROUP));
+}
+
+void CVirtualDesktopManager::reportRuleConflicts() {
+    for (const auto &rule : m_hypr->getUserWorkspaceRules()) {
+        const auto id = Scheme::singleWorkspaceId(rule.workspace);
+        if (!id || !m_model.locate(*id) || !m_reportedRuleConflicts.insert(rule.workspace).second)
+            continue;
+        const auto message = std::format(
+            "Workspace rule '{}' targets a workspace managed by the plugin: the plugin's rule "
+            "takes precedence",
+            rule.workspace);
+        AppLog::logWarn(message);
+        m_hypr->notify(CHyprlandUtils::NotificationLevel::Warn, message, 5000);
+    }
 }
 
 void CVirtualDesktopManager::detectActiveDesktop() {
@@ -164,6 +175,7 @@ bool CVirtualDesktopManager::syncFromHyprland() {
                             m_model.workspaceName(desktop, slot));
     }
 
+    reportRuleConflicts();
     detectActiveDesktop();
     rebuildLayout(monitors);
     return true;

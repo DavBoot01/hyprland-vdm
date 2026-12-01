@@ -64,6 +64,14 @@ add_library(${PROJECT_NAME} MODULE
 )
 target_link_libraries(${PROJECT_NAME} PRIVATE vdm_core)
 
+# A plugin is a MODULE: undefined symbols are allowed (Hyprland provides its own at load
+# time), so a missing definition of ours would only show up as a failed dlopen inside
+# Hyprland. Fail the build instead.
+add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
+    COMMAND sh -c "if nm -C --undefined-only \"$<TARGET_FILE:${PROJECT_NAME}>\" | grep -E ' (VDM|AppLog)::'; then echo 'undefined plugin symbols (see above)' >&2; exit 1; fi"
+    VERBATIM
+)
+
 # Wire up clang-tidy if enabled (set on target, not globally, to avoid
 # running it on FetchContent or other auto-generated targets).
 if (ENABLE_CLANG_TIDY)

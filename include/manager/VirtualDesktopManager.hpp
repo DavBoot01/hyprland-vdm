@@ -12,6 +12,7 @@
 #include "hypr/HyprlandUtils.hpp"
 
 #include <cstddef>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -35,8 +36,8 @@ public:
      * @brief Starts the manager.
      *
      * The settings come from the configuration (vdm.desktops), so the workspaces are set
-     * up when the configuration has been (re)loaded: loaded from hyprland.lua, Hyprland
-     * reloads it right after loading the plugin; loaded by hand, the plugin asks for it.
+     * up when the configuration has been reloaded: Hyprland reloads it after loading any
+     * plugin, by hand or from hyprland.lua.
      */
     void initialize();
 
@@ -89,7 +90,6 @@ private:
     // Hyprland wipes workspace rules on config reload; re-sync to re-install ours.
     CHyprSignalListener m_configReloadListener;
     CHyprSignalListener m_configPreReloadListener;
-    uint64_t m_pendingReload = 0;
 
     bool m_configApplied = false;
 
@@ -110,6 +110,15 @@ private:
 
     /** @brief Rebuilds the legacy CLayout bindings from the model. */
     void rebuildLayout(const std::vector<CHyprlandUtils::MonitorInfo> &monitors);
+
+    /** @brief User rules on single managed workspaces already reported since the last reload. */
+    std::set<std::string> m_reportedRuleConflicts;
+
+    /**
+     * @brief Warns about user rules on a single workspace in the reserved range: the plugin's
+     *        rule takes precedence. Selector rules are not conflicts. Once per rule and reload.
+     */
+    void reportRuleConflicts();
 
     /** @brief Reads the focused output's active desktop into the model. */
     void detectActiveDesktop();

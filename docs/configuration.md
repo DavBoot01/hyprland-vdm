@@ -15,7 +15,7 @@ if hl.plugin.vdm then
 end
 ```
 
-The `if hl.plugin.vdm then` guard is required. Hyprland parses the configuration once before the plugin exists and reloads it right after loading it, so the plugin section must be skipped on the first pass. When the plugin is loaded by hand (`hyprctl plugin load`) it asks Hyprland to reload the configuration itself.
+The `if hl.plugin.vdm then` guard is required. Hyprland parses the configuration once before the plugin exists and reloads it right after loading it, so the plugin section must be skipped on the first pass. A plugin loaded by hand (`hyprctl plugin load`) also triggers a reload, so the section runs in both cases.
 
 Invalid declarations raise a Lua error, shown in Hyprland's configuration error overlay with the function, the declaration and the field at fault. A configuration with errors leaves the previous valid state in place.
 

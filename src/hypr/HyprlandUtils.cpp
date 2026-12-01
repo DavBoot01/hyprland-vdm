@@ -520,6 +520,26 @@ void CHyprlandUtils::releaseManagedWorkspaceRules() {
     g_managedRules.clear();
 }
 
+std::vector<CHyprlandUtils::UserWorkspaceRule> CHyprlandUtils::getUserWorkspaceRules() const {
+    std::vector<UserWorkspaceRule> rules;
+    auto &ruleMgr = Config::workspaceRuleMgr();
+    if (!ruleMgr)
+        return rules;
+    for (const auto &rule : ruleMgr->getAllWorkspaceRules()) {
+        if (!rule || !rule->isEnabled())
+            continue;
+        const bool ours = std::ranges::any_of(
+            g_managedRules, [&](const auto &entry) { return entry.second == rule; });
+        if (ours)
+            continue;
+        rules.push_back({.workspace = rule->m_workspaceString,
+                         .monitor = rule->m_monitor,
+                         .defaultName = rule->m_defaultName,
+                         .persistent = rule->m_isPersistent.value_or(false)});
+    }
+    return rules;
+}
+
 CHyprSignalListener CHyprlandUtils::onConfigReloaded(std::function<void()> callback) const {
     auto &bus = Event::bus();
     if (!bus || !callback)
@@ -546,13 +566,6 @@ bool CHyprlandUtils::isParsingConfig() const {
 void CHyprlandUtils::reportConfigError(std::string message) const {
     if (auto *config = luaConfig())
         config->addError(std::move(message));
-}
-
-uint64_t CHyprlandUtils::requestConfigReload() const {
-    return doLater([] {
-        if (auto &mgr = Config::mgr(); mgr)
-            mgr->reload();
-    });
 }
 
 std::vector<CHyprSignalListener>

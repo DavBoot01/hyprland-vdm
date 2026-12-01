@@ -241,6 +241,17 @@ public:
      */
     void releaseManagedWorkspaceRules();
 
+    /** @brief A workspace rule of the user's configuration. */
+    struct UserWorkspaceRule {
+        std::string workspace; ///< Selector as written: "3", "r[1-10]", "name:mail", …
+        std::string monitor;
+        std::optional<std::string> defaultName;
+        bool persistent = false;
+    };
+
+    /** @brief Enabled workspace rules that the plugin does not own. */
+    std::vector<UserWorkspaceRule> getUserWorkspaceRules() const;
+
     /**
      * @brief Subscribes to Hyprland config reloads.
      *
@@ -281,12 +292,6 @@ public:
      *        configuration is parsed, as a notification otherwise. Never interrupts the parse.
      */
     void reportConfigError(std::string message) const;
-
-    /**
-     * @brief Asks Hyprland to reload its configuration, on a later event-loop iteration.
-     * @return Id for cancelDoLater(): cancel it on unload, the callback is plugin code.
-     */
-    uint64_t requestConfigReload() const;
 
     /**
      * @brief Runs @p fn once, on a later iteration of Hyprland's event loop.

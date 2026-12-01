@@ -39,12 +39,6 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
     hypr.setNotificationColors(CHyprColor(0.2, 0.8, 0.2, 1.0), CHyprColor(0.8, 0.5, 0.2, 1.0),
                                CHyprColor(0.8, 0.2, 0.2, 1.0));
 
-    AppLog::initLogging(false,                   // toStdout
-                        false,                   // colored
-                        "/tmp/hyprland-vdm.log", // filePath
-                        "VDM"                    // tag
-    );
-    AppLog::setMinLevel(AppLog::LogLevel::Trace);
 
     VDM::Commands::registerAll(handle);
     VDM::Lua::registerFunctions();

@@ -22,6 +22,7 @@ LOG_FILE="$SCRIPT_DIR/hyprland_nested.log"
 SCHEMA_DIR="$PROJECT_DIR/docs/schema"
 EVENTS_FILE=$(mktemp -t vdm-events.XXXXXX)
 EXTRA_FILE=$(mktemp -t vdm-extra.XXXXXX.lua)
+LOG_CAPTURE=$(mktemp -t vdm-log.XXXXXX)
 HYPR_RUNTIME="$XDG_RUNTIME_DIR/hypr"
 
 TEST_RULES=0 TEST_WINDOWS=0 AUTOLOAD=0 KEEP=0
@@ -46,6 +47,7 @@ FAILURES=0
 PASSES=0
 HYPR_PID=""
 EVENTS_PID=""
+LOG_PID=""
 
 # ── output ────────────────────────────────────────────────────────────────────
 if [ -t 1 ]; then G=$'\e[32m' R=$'\e[31m' Y=$'\e[33m' B=$'\e[1m' N=$'\e[0m'; else G="" R="" Y="" B="" N=""; fi
@@ -63,7 +65,8 @@ check() { # check <description> <command...>
 # ── nested instance ───────────────────────────────────────────────────────────
 cleanup() {
     events_stop
-    rm -f "$EVENTS_FILE" "$EXTRA_FILE"
+    log_stop
+    rm -f "$EVENTS_FILE" "$EXTRA_FILE" "$LOG_CAPTURE"
     if [ -n "$HYPR_PID" ] && [ "$KEEP" -eq 0 ]; then
         kill "$HYPR_PID" 2>/dev/null
         wait "$HYPR_PID" 2>/dev/null
@@ -159,7 +162,7 @@ ws_json() { hcj workspaces | jq -c --argjson id "$1" '.[] | select(.id == $id)';
 
 # A workspace managed by the plugin: exists, persistent, on its monitor.
 # With user rules the workspace 3 is contended (user: WAYLAND-2, plugin: WAYLAND-1):
-# the outcome is reported, not asserted.
+# the plugin's rule wins.
 check_managed_workspaces() {
     local id ws monitor expected missing=() wrong=() notpersistent=()
     local all
@@ -169,9 +172,7 @@ check_managed_workspaces() {
         if [ -z "$ws" ]; then missing+=("$id"); continue; fi
         monitor=$(jq -r .monitor <<<"$ws")
         expected=$(expected_monitor "$id")
-        if [ "$TEST_RULES" -eq 1 ] && [ "$id" -eq 3 ]; then
-            info "workspace 3 contended (user rule WAYLAND-2, plugin WAYLAND-1): on $monitor"
-        elif [ "$monitor" != "$expected" ]; then
+        if [ "$monitor" != "$expected" ]; then
             wrong+=("$id@$monitor(≠$expected)")
         fi
         [ "$(jq -r .ispersistent <<<"$ws")" = true ] || notpersistent+=("$id")
@@ -186,6 +187,39 @@ check_managed_workspaces() {
 plugin_rule_count() { # enabled persistent rules carrying the plugin's default name ("<name>:<slot>")
     hcj workspacerules | jq '[.[] | select(.enabled != false and .persistent == true
         and ((.defaultName // "") | test(":[0-9]+$")))] | length'
+}
+
+# The plugin logs through Hyprland ("[vdm] …"). hyprland.log is written with a delay, so
+# log_mark follows the in-memory rolling log from now on; log_since_mark gives the plugin
+# lines that arrived after the mark.
+LOG_MARK=0
+log_mark() {
+    log_stop
+    : >"$LOG_CAPTURE"
+    stdbuf -oL hyprctl rollinglog -f >"$LOG_CAPTURE" 2>/dev/null & # line-buffered: hyprctl holds file output
+    LOG_PID=$!
+    sleep 0.3 # skip the backlog that rollinglog prints first
+    LOG_MARK=$(wc -l <"$LOG_CAPTURE")
+}
+log_stop() {
+    [ -n "$LOG_PID" ] || return 0
+    kill "$LOG_PID" 2>/dev/null
+    wait "$LOG_PID" 2>/dev/null
+    LOG_PID=""
+}
+log_since_mark() { tail -n "+$((LOG_MARK + 1))" "$LOG_CAPTURE" | grep -F '[vdm] '; }
+rule_conflict_warnings() { log_since_mark | grep -c "Workspace rule '$1' targets a workspace managed"; }
+
+check_rule_conflicts() { # one warning per conflicting rule since the mark, none for selectors
+    [ "$TEST_RULES" -eq 1 ] || return 0
+    local n
+    for rule in 3 102; do
+        wait_for "warning on rule $rule" "[ \$(rule_conflict_warnings $rule) -ge 1 ]" 3
+        n=$(rule_conflict_warnings "$rule")
+        check "conflict on user rule '$rule' reported once ($n)" test "$n" -eq 1
+    done
+    n=$(log_since_mark | grep -cE "Workspace rule '(r\[1-10\]|name:mail)'")
+    check "selector rules not reported as conflicts" test "$n" -eq 0
 }
 
 check_user_rules_untouched() {
@@ -238,6 +272,7 @@ info "nested instance $HYPRLAND_INSTANCE_SIGNATURE (pid $(compositor_pid))"
 [ "$TEST_WINDOWS" -eq 1 ] && wait_for "kitty windows" '[ "$(hcj clients | jq length)" -ge 4 ]' 10
 
 section "load"
+log_mark
 if [ "$AUTOLOAD" -eq 1 ]; then
     wait_for "plugin from config" plugin_loaded
 else
@@ -246,7 +281,7 @@ else
     [ -n "$out" ] && info "plugin load: $out"
 fi
 check "plugin loaded" plugin_loaded
-# Loaded by hand, the plugin sets up its workspaces after the configuration reload it requests.
+# The plugin sets up its workspaces on the configuration reload Hyprland runs after a load.
 wait_for "plugin rules" '[ "$(plugin_rule_count)" -eq $((DESKTOPS * ${#MONITOR_NAMES[@]})) ]'
 if [ "$AUTOLOAD" -eq 0 ]; then
     # Workspace 205 (desktop 5 on the third monitor) is created by the plugin in every scenario.
@@ -257,6 +292,7 @@ check "plugin rules installed ($((DESKTOPS * ${#MONITOR_NAMES[@]})))" \
     test "$(plugin_rule_count)" -eq $((DESKTOPS * ${#MONITOR_NAMES[@]}))
 check_managed_workspaces
 check_user_rules_untouched
+check_rule_conflicts
 check_windows
 
 section "hyprctl commands"
@@ -295,12 +331,14 @@ check "back to the defaults" jqok --argjson n "$DESKTOPS" '.vdeskCount == $n' <<
 check "no configuration errors after the fix" test -z "$(config_errors)"
 
 section "config reload"
+log_mark
 hc reload >/dev/null
 sleep 1
 check "compositor alive after reload" alive
 check "plugin still loaded" plugin_loaded
 check_managed_workspaces
 check_user_rules_untouched
+check_rule_conflicts
 check_windows
 
 section "monitor hot-plug"
