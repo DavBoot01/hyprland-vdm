@@ -51,6 +51,7 @@ bool naturalLess(std::string_view a, std::string_view b) {
 
 void CDesktopModel::configure(const SDesktopsConfig &config) {
     m_config = config;
+    m_runtimeNames.clear();
     // A group whose desktop no longer exists moves to the last one.
     for (auto &[group, desktop] : m_active)
         desktop = std::clamp(desktop, 1, m_config.count);
@@ -78,9 +79,25 @@ void CDesktopModel::setOutputs(std::vector<std::string> connectors) {
 }
 
 std::string CDesktopModel::desktopName(int desktop) const {
+    if (const auto it = m_runtimeNames.find(desktop); it != m_runtimeNames.end())
+        return it->second;
     if (desktop >= 1 && static_cast<size_t>(desktop) <= m_config.names.size())
         return m_config.names[static_cast<size_t>(desktop - 1)];
     return std::to_string(desktop);
+}
+
+Result<void> CDesktopModel::rename(int desktop, std::string name) {
+    if (desktop < 1 || desktop > m_config.count)
+        return fail(eErrorCode::NotFound,
+                    std::format("no desktop {} (there are {})", desktop, m_config.count));
+    if (name.empty())
+        return fail(eErrorCode::BadArgument, "the name must not be empty");
+    for (int other = 1; other <= m_config.count; ++other)
+        if (other != desktop && desktopName(other) == name)
+            return fail(eErrorCode::BadArgument,
+                        std::format("desktop {} is already called '{}'", other, name));
+    m_runtimeNames[desktop] = std::move(name);
+    return {};
 }
 
 std::vector<const SSlot *> CDesktopModel::managedSlots() const {

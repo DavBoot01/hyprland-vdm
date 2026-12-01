@@ -1,0 +1,355 @@
+#include "core/Commands.hpp"
+
+#include <charconv>
+#include <format>
+#include <map>
+#include <nlohmann/json.hpp>
+#include <set>
+#include <vector>
+
+namespace VDM {
+
+namespace {
+
+using json = nlohmann::json;
+
+std::unexpected<SError> bad(std::string message) {
+    return fail(eErrorCode::BadArgument, std::move(message));
+}
+
+std::string_view trim(std::string_view s) {
+    while (!s.empty() && (s.front() == ' ' || s.front() == '\t'))
+        s.remove_prefix(1);
+    while (!s.empty() && (s.back() == ' ' || s.back() == '\t' || s.back() == '\n'))
+        s.remove_suffix(1);
+    return s;
+}
+
+std::vector<std::string_view> words(std::string_view s) {
+    std::vector<std::string_view> out;
+    while (true) {
+        s = trim(s);
+        if (s.empty())
+            return out;
+        const auto end = s.find_first_of(" \t");
+        out.push_back(s.substr(0, end));
+        if (end == std::string_view::npos)
+            return out;
+        s.remove_prefix(end);
+    }
+}
+
+template <typename T>
+std::optional<T> number(std::string_view text) {
+    T value{};
+    const auto [end, ec] = std::from_chars(text.data(), text.data() + text.size(), value);
+    if (ec != std::errc() || end != text.data() + text.size())
+        return std::nullopt;
+    return value;
+}
+
+Result<SDesktopTarget> target(std::string_view text) {
+    if (text == "next")
+        return SDesktopTarget::next();
+    if (text == "prev")
+        return SDesktopTarget::prev();
+    if (const auto n = number<int>(text))
+        return SDesktopTarget::desktop(*n);
+    return bad(std::format("'{}' is not a desktop number, next or prev", text));
+}
+
+Result<int> desktopNumber(std::string_view text) {
+    if (const auto n = number<int>(text))
+        return *n;
+    return bad(std::format("'{}' is not a desktop number", text));
+}
+
+/** @brief key=value options and bare flags after the positional arguments. */
+struct SOptions {
+    std::map<std::string, std::string, std::less<>> values;
+    std::set<std::string, std::less<>> flags;
+};
+
+Result<SOptions> options(const std::vector<std::string_view> &args, size_t from,
+                         std::initializer_list<std::string_view> keys,
+                         std::initializer_list<std::string_view> flags) {
+    SOptions out;
+    for (size_t i = from; i < args.size(); ++i) {
+        const auto arg = args[i];
+        const auto eq = arg.find('=');
+        const auto key = arg.substr(0, eq);
+        if (eq == std::string_view::npos) {
+            if (std::ranges::find(flags, key) == flags.end())
+                return bad(std::format("unexpected '{}'", arg));
+            out.flags.emplace(key);
+            continue;
+        }
+        if (std::ranges::find(keys, key) == keys.end())
+            return bad(std::format("unknown option '{}'", key));
+        if (eq + 1 >= arg.size())
+            return bad(std::format("option '{}' needs a value", key));
+        if (!out.values.emplace(key, arg.substr(eq + 1)).second)
+            return bad(std::format("option '{}' given twice", key));
+    }
+    return out;
+}
+
+std::optional<std::string> value(const SOptions &o, std::string_view key) {
+    const auto it = o.values.find(key);
+    return it == o.values.end() ? std::nullopt : std::optional<std::string>(it->second);
+}
+
+/** @brief Checks shared by both forms: exclusive options, x/y together. */
+Result<SVdctlCommand> finish(SVdctlCommand command) {
+    if (auto *s = std::get_if<SSwitchCommand>(&command); s && s->group && s->output)
+        return bad("give either group or output, not both");
+    if (auto *m = std::get_if<SMoveCommand>(&command)) {
+        if (m->request.slot && m->request.output)
+            return bad("give either slot or output, not both");
+        if (m->request.x.has_value() != m->request.y.has_value())
+            return bad("give x and y together");
+    }
+    if (auto *r = std::get_if<SRenameCommand>(&command); r && r->name.empty())
+        return bad("the name must not be empty");
+    return command;
+}
+
+Result<SVdctlCommand> parseWords(std::string_view text) {
+    const auto args = words(text);
+    if (args.empty())
+        return bad("missing operation: switch, move, rename, profile, focus or swap");
+    const auto op = args[0];
+
+    if (op == "switch") {
+        if (args.size() < 2)
+            return bad("switch: missing desktop");
+        auto t = target(args[1]);
+        if (!t)
+            return std::unexpected(t.error());
+        auto o = options(args, 2, {"group", "output"}, {});
+        if (!o)
+            return std::unexpected(o.error());
+        return finish(SSwitchCommand{*t, value(*o, "group"), value(*o, "output")});
+    }
+    if (op == "move") {
+        if (args.size() < 2)
+            return bad("move: missing desktop");
+        auto d = desktopNumber(args[1]);
+        if (!d)
+            return std::unexpected(d.error());
+        auto o = options(args, 2, {"window", "slot", "output", "x", "y"}, {"follow"});
+        if (!o)
+            return std::unexpected(o.error());
+        SMoveRequest request;
+        request.desktop = *d;
+        request.window = value(*o, "window");
+        request.output = value(*o, "output");
+        request.follow = o->flags.contains("follow");
+        if (const auto slot = value(*o, "slot")) {
+            request.slot = number<int>(*slot);
+            if (!request.slot)
+                return bad(std::format("slot '{}' is not a number", *slot));
+        }
+        for (const auto &[key, field] : {std::pair{"x", &request.x}, std::pair{"y", &request.y}}) {
+            if (const auto v = value(*o, key)) {
+                *field = number<double>(*v);
+                if (!*field)
+                    return bad(std::format("{} '{}' is not a number", key, *v));
+            }
+        }
+        return finish(SMoveCommand{request});
+    }
+    if (op == "rename") {
+        if (args.size() < 3)
+            return bad("rename: usage rename <desktop> <name>");
+        auto d = desktopNumber(args[1]);
+        if (!d)
+            return std::unexpected(d.error());
+        // The name is the rest of the line, spaces included.
+        auto rest = trim(text);
+        rest.remove_prefix(rest.find(args[1]) + args[1].size());
+        return finish(SRenameCommand{*d, std::string(trim(rest))});
+    }
+    if (op == "profile") {
+        if (args.size() != 2)
+            return bad("profile: usage profile <name|auto>");
+        return finish(SProfileCommand{std::string(args[1])});
+    }
+    if (op == "focus") {
+        auto o = options(args, 1, {"window"}, {});
+        if (!o)
+            return std::unexpected(o.error());
+        const auto window = value(*o, "window");
+        if (!window)
+            return bad("focus: missing window=<address>");
+        return finish(SFocusCommand{*window});
+    }
+    if (op == "swap") {
+        auto o = options(args, 1, {"window", "with"}, {});
+        if (!o)
+            return std::unexpected(o.error());
+        const auto window = value(*o, "window"), with = value(*o, "with");
+        if (!window || !with)
+            return bad("swap: usage swap window=<address> with=<address>");
+        return finish(SSwapCommand{*window, *with});
+    }
+    return bad(std::format("unknown operation '{}'", op));
+}
+
+// ── JSON form ───────────────────────────────────────────────────────────────
+
+Result<void> onlyFields(const json &j, std::initializer_list<std::string_view> allowed) {
+    for (const auto &[key, _] : j.items())
+        if (std::ranges::find(allowed, key) == allowed.end())
+            return bad(std::format("unknown field '{}'", key));
+    return {};
+}
+
+template <typename T>
+Result<std::optional<T>> field(const json &j, const char *key) {
+    if (!j.contains(key))
+        return std::optional<T>{};
+    const auto &v = j.at(key);
+    if constexpr (std::is_same_v<T, std::string>) {
+        if (v.is_string())
+            return std::optional<T>{v.get<std::string>()};
+        return bad(std::format("field '{}' must be a string", key));
+    } else if constexpr (std::is_same_v<T, bool>) {
+        if (v.is_boolean())
+            return std::optional<T>{v.get<bool>()};
+        return bad(std::format("field '{}' must be a boolean", key));
+    } else if constexpr (std::is_same_v<T, int>) {
+        if (v.is_number_integer())
+            return std::optional<T>{v.get<int>()};
+        return bad(std::format("field '{}' must be an integer", key));
+    } else {
+        if (v.is_number())
+            return std::optional<T>{v.get<double>()};
+        return bad(std::format("field '{}' must be a number", key));
+    }
+}
+
+#define VDM_FIELD(var, type, j, key)                                                               \
+    auto var##_ = field<type>(j, key);                                                             \
+    if (!var##_)                                                                                   \
+        return std::unexpected(var##_.error());                                                    \
+    const auto var = *var##_;
+
+template <typename T>
+Result<T> required(const std::optional<T> &v, const char *key) {
+    if (!v)
+        return bad(std::format("missing field '{}'", key));
+    return *v;
+}
+
+Result<SVdctlCommand> parseJson(std::string_view text) {
+    const json j = json::parse(text, nullptr, /*allow_exceptions=*/false);
+    if (j.is_discarded() || !j.is_object())
+        return bad("not a JSON object");
+    VDM_FIELD(op, std::string, j, "op");
+    if (!op)
+        return bad("missing field 'op'");
+
+    if (*op == "switch") {
+        if (auto ok = onlyFields(j, {"op", "desktop", "group", "output"}); !ok)
+            return std::unexpected(ok.error());
+        if (!j.contains("desktop"))
+            return bad("missing field 'desktop'");
+        const auto &d = j.at("desktop");
+        Result<SDesktopTarget> t =
+            d.is_number_integer() ? Result<SDesktopTarget>(SDesktopTarget::desktop(d.get<int>()))
+            : d.is_string()       ? target(d.get<std::string>())
+                                  : bad("field 'desktop' must be a number, \"next\" or \"prev\"");
+        if (!t || (d.is_string() && t->kind == SDesktopTarget::eKind::Number))
+            return bad("field 'desktop' must be a number, \"next\" or \"prev\"");
+        VDM_FIELD(group, std::string, j, "group");
+        VDM_FIELD(output, std::string, j, "output");
+        return finish(SSwitchCommand{*t, group, output});
+    }
+    if (*op == "move") {
+        if (auto ok =
+                onlyFields(j, {"op", "desktop", "window", "slot", "output", "x", "y", "follow"});
+            !ok)
+            return std::unexpected(ok.error());
+        VDM_FIELD(desktop, int, j, "desktop");
+        VDM_FIELD(window, std::string, j, "window");
+        VDM_FIELD(slot, int, j, "slot");
+        VDM_FIELD(output, std::string, j, "output");
+        VDM_FIELD(x, double, j, "x");
+        VDM_FIELD(y, double, j, "y");
+        VDM_FIELD(follow, bool, j, "follow");
+        auto d = required(desktop, "desktop");
+        if (!d)
+            return std::unexpected(d.error());
+        return finish(SMoveCommand{{*d, window, slot, output, x, y, follow.value_or(false)}});
+    }
+    if (*op == "rename") {
+        if (auto ok = onlyFields(j, {"op", "desktop", "name"}); !ok)
+            return std::unexpected(ok.error());
+        VDM_FIELD(desktop, int, j, "desktop");
+        VDM_FIELD(name, std::string, j, "name");
+        auto d = required(desktop, "desktop");
+        auto n = required(name, "name");
+        if (!d || !n)
+            return std::unexpected(!d ? d.error() : n.error());
+        return finish(SRenameCommand{*d, *n});
+    }
+    if (*op == "profile") {
+        if (auto ok = onlyFields(j, {"op", "name"}); !ok)
+            return std::unexpected(ok.error());
+        VDM_FIELD(name, std::string, j, "name");
+        auto n = required(name, "name");
+        if (!n)
+            return std::unexpected(n.error());
+        return finish(SProfileCommand{*n});
+    }
+    if (*op == "focus") {
+        if (auto ok = onlyFields(j, {"op", "window"}); !ok)
+            return std::unexpected(ok.error());
+        VDM_FIELD(window, std::string, j, "window");
+        auto w = required(window, "window");
+        if (!w)
+            return std::unexpected(w.error());
+        return finish(SFocusCommand{*w});
+    }
+    if (*op == "swap") {
+        if (auto ok = onlyFields(j, {"op", "window", "with"}); !ok)
+            return std::unexpected(ok.error());
+        VDM_FIELD(window, std::string, j, "window");
+        VDM_FIELD(with, std::string, j, "with");
+        auto w = required(window, "window");
+        auto o = required(with, "with");
+        if (!w || !o)
+            return std::unexpected(!w ? w.error() : o.error());
+        return finish(SSwapCommand{*w, *o});
+    }
+    return bad(std::format("unknown operation '{}'", *op));
+}
+
+#undef VDM_FIELD
+
+} // namespace
+
+std::string formatOk(bool asJson, uint64_t seq, bool queued) {
+    if (!asJson)
+        return queued ? "ok (queued)\n" : "ok\n";
+    json j{{"ok", true}, {"seq", seq}};
+    if (queued)
+        j["queued"] = true;
+    return j.dump();
+}
+
+std::string formatError(bool asJson, const SError &error) {
+    if (!asJson)
+        return std::format("error: {}\n", error.message);
+    return json{{"error", error.message}, {"code", errorCodeName(error.code)}}.dump();
+}
+
+Result<SVdctlCommand> parseVdctl(std::string_view args) {
+    args = trim(args);
+    if (args.starts_with('{'))
+        return parseJson(args);
+    return parseWords(args);
+}
+
+} // namespace VDM

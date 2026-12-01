@@ -5,6 +5,7 @@
  * @brief Orchestrator singleton for the VDM plugin.
  */
 
+#include "core/Commands.hpp"
 #include "core/DesktopModel.hpp"
 #include "core/DesktopsConfig.hpp"
 #include "core/Geometry.hpp"
@@ -29,16 +30,6 @@ namespace VDM {
  *   via the CHyprlandUtils façade.
  * - Keeps the model in sync with Hyprland state when requested.
  */
-/** @brief Arguments of move_window / vdctl move. */
-struct SMoveRequest {
-    int desktop = 0;
-    std::optional<std::string> window; ///< Address; nullopt: the focused window.
-    std::optional<int> slot;           ///< Destination slot index…
-    std::optional<std::string> output; ///< …or output; neither: the window's slot.
-    std::optional<double> x, y;        ///< Floating only, relative to the destination output.
-    bool follow = false;               ///< Switch the destination group to the desktop.
-};
-
 class CVirtualDesktopManager {
 public:
     /** @brief Singleton access. */
@@ -107,6 +98,12 @@ public:
      *        desktop is not shown. The only operation that moves focus to another output.
      */
     Result<void> focusWindow(const std::string &address);
+
+    /** @brief Renames a desktop and its workspaces on every lane, until the next reload. */
+    Result<void> renameDesktop(int desktop, const std::string &name);
+
+    /** @brief Runs any runtime operation (vdctl, Lua functions). */
+    Result<void> execute(const SVdctlCommand &command);
 
 private:
     CVirtualDesktopManager() = default;

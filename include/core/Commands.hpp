@@ -1,0 +1,71 @@
+#pragma once
+
+/**
+ * @file Commands.hpp
+ * @brief Runtime operations as data, and the parser of `vdctl` (words or JSON). Pure.
+ */
+
+#include "core/DesktopModel.hpp"
+#include "core/Result.hpp"
+
+#include <optional>
+#include <string>
+#include <string_view>
+#include <variant>
+
+namespace VDM {
+
+/** @brief Arguments of move_window / vdctl move. */
+struct SMoveRequest {
+    int desktop = 0;
+    std::optional<std::string> window; ///< Address; nullopt: the focused window.
+    std::optional<int> slot;           ///< Destination slot index…
+    std::optional<std::string> output; ///< …or output; neither: the window's slot.
+    std::optional<double> x, y;        ///< Floating only, relative to the destination output.
+    bool follow = false;               ///< Switch the destination group to the desktop.
+};
+
+struct SSwitchCommand {
+    SDesktopTarget target;
+    std::optional<std::string> group, output;
+};
+struct SMoveCommand {
+    SMoveRequest request;
+};
+struct SRenameCommand {
+    int desktop = 0;
+    std::string name;
+};
+struct SProfileCommand {
+    std::string name; ///< "auto" goes back to automatic selection.
+};
+struct SFocusCommand {
+    std::string window;
+};
+struct SSwapCommand {
+    std::string window, with;
+};
+
+using SVdctlCommand = std::variant<SSwitchCommand, SMoveCommand, SRenameCommand, SProfileCommand,
+                                   SFocusCommand, SSwapCommand>;
+
+/**
+ * @brief Parses the arguments of `vdctl` (what follows the command name).
+ *
+ * Word form: `switch <n|next|prev> [group=<g>|output=<o>]`,
+ * `move <n> [window=<a>] [slot=<i>|output=<o>] [x=<px> y=<px>] [follow]`,
+ * `rename <n> <name…>`, `profile <name|auto>`, `focus window=<a>`,
+ * `swap window=<a> with=<a>`. JSON form: one object with an "op" field and the same
+ * parameters (see docs/schema/vdctl.schema.json).
+ *
+ * Errors are bad_argument; whether desktops, windows and outputs exist is checked later.
+ */
+Result<SVdctlCommand> parseVdctl(std::string_view args);
+
+/** @brief Success answer: "ok" in text, {"ok":true,"seq":N[,"queued":true]} in JSON. */
+std::string formatOk(bool json, uint64_t seq, bool queued = false);
+
+/** @brief Error answer: "error: <message>" in text, {"error":…,"code":…} in JSON. */
+std::string formatError(bool json, const SError &error);
+
+} // namespace VDM

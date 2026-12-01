@@ -9,6 +9,7 @@ namespace VDM::Commands {
 
 using OutputFormat = IPC::Socket1::eOutputFormat;
 
+inline constexpr const char *CMD_VDCTL = "vdctl";
 inline constexpr const char *CMD_VDINFO = "vdinfo";
 inline constexpr const char *CMD_VDMINFO = "vdminfo";
 inline constexpr const char *CMD_VDLIST = "vdlist";
@@ -20,6 +21,7 @@ std::string handleVirtualDesktopList(OutputFormat format, const std::string &arg
 std::string handleVirtualDesktopLayout(OutputFormat format, const std::string &args);
 std::string handleVirtualDesktopInfo(OutputFormat format, const std::string &args);
 std::string handleMonitorInfo(OutputFormat format, const std::string &args);
+std::string handleVdctl(OutputFormat format, const std::string &args);
 
 /**
  * Register all hyprctl commands for the VDM plugin

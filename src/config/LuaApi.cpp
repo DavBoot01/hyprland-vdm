@@ -259,6 +259,51 @@ int focusWindowImpl(lua_State *L) {
     return 0;
 }
 
+constexpr char RENAME[] = "rename";
+
+/** @brief hl.plugin.vdm.rename(desktop, name). */
+int renameImpl(lua_State *L) {
+    int results = 0;
+    if (!inRuntimePhase(L, RENAME, results))
+        return results;
+    if (!lua_isinteger(L, 1) || lua_type(L, 2) != LUA_TSTRING)
+        return raise(L, RENAME, "usage: rename(desktop, name)");
+    const SRenameCommand command{static_cast<int>(lua_tointeger(L, 1)), lua_tostring(L, 2)};
+    if (const auto result = CVirtualDesktopManager::getInstance().execute(command); !result)
+        return raise(L, RENAME, result.error().message);
+    return 0;
+}
+
+constexpr char USE_PROFILE[] = "use_profile";
+
+/** @brief hl.plugin.vdm.use_profile(name | "auto"). */
+int useProfileImpl(lua_State *L) {
+    int results = 0;
+    if (!inRuntimePhase(L, USE_PROFILE, results))
+        return results;
+    if (lua_type(L, 1) != LUA_TSTRING)
+        return raise(L, USE_PROFILE, "usage: use_profile(name) or use_profile(\"auto\")");
+    const SProfileCommand command{lua_tostring(L, 1)};
+    if (const auto result = CVirtualDesktopManager::getInstance().execute(command); !result)
+        return raise(L, USE_PROFILE, result.error().message);
+    return 0;
+}
+
+constexpr char SWAP_WINDOWS[] = "swap_windows";
+
+/** @brief hl.plugin.vdm.swap_windows(a, b). */
+int swapWindowsImpl(lua_State *L) {
+    int results = 0;
+    if (!inRuntimePhase(L, SWAP_WINDOWS, results))
+        return results;
+    if (lua_type(L, 1) != LUA_TSTRING || lua_type(L, 2) != LUA_TSTRING)
+        return raise(L, SWAP_WINDOWS, "usage: swap_windows(address, address)");
+    const SSwapCommand command{lua_tostring(L, 1), lua_tostring(L, 2)};
+    if (const auto result = CVirtualDesktopManager::getInstance().execute(command); !result)
+        return raise(L, SWAP_WINDOWS, result.error().message);
+    return 0;
+}
+
 } // namespace
 
 void registerFunctions() {
@@ -271,6 +316,12 @@ void registerFunctions() {
         AppLog::logError("failed to register hl.plugin.vdm.move_window");
     if (!hypr.addLuaFunction(FOCUS_WINDOW, &entry<focusWindowImpl, FOCUS_WINDOW>))
         AppLog::logError("failed to register hl.plugin.vdm.focus_window");
+    if (!hypr.addLuaFunction(RENAME, &entry<renameImpl, RENAME>))
+        AppLog::logError("failed to register hl.plugin.vdm.rename");
+    if (!hypr.addLuaFunction(USE_PROFILE, &entry<useProfileImpl, USE_PROFILE>))
+        AppLog::logError("failed to register hl.plugin.vdm.use_profile");
+    if (!hypr.addLuaFunction(SWAP_WINDOWS, &entry<swapWindowsImpl, SWAP_WINDOWS>))
+        AppLog::logError("failed to register hl.plugin.vdm.swap_windows");
 }
 
 void resetDeclarations() {

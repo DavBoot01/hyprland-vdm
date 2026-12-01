@@ -83,8 +83,16 @@ public:
     const SDesktopsConfig &config() const { return m_config; }
     int count() const { return m_config.count; }
 
-    /** @brief Display name of desktop @p desktop (1-based): its configured name or number. */
+    /** @brief Display name of desktop @p desktop (1-based): runtime, configured or number. */
     std::string desktopName(int desktop) const;
+
+    /**
+     * @brief Renames a desktop until the next configure() (configuration reload).
+     *
+     * Errors: unknown desktop (not_found); empty name or a name another desktop uses
+     * (bad_argument).
+     */
+    Result<void> rename(int desktop, std::string name);
 
     const std::vector<SSlot> &slots() const { return m_slots; }
 
@@ -148,6 +156,7 @@ private:
     std::vector<SSlot> m_slots;
     // Kept for groups without slots too: a group keeps its desktop while it has no output.
     std::map<std::string, int, std::less<>> m_active;
+    std::map<int, std::string> m_runtimeNames; ///< vdm.rename; cleared by configure().
 };
 
 } // namespace VDM

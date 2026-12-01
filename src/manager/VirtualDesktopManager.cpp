@@ -161,8 +161,10 @@ void CVirtualDesktopManager::ensureWorkspace(Scheme::WorkspaceId id, const std::
         return;
     }
 
-    // Existing workspace: adopt it and place it where it belongs.
+    // Existing workspace: adopt it, name it and place it where it belongs.
     (void)m_hypr->setWorkspacePersistent(id, true);
+    if (const auto info = m_hypr->getWorkspaceInfo(id); info && info->name != name)
+        (void)m_hypr->renameWorkspace(id, name);
     if (!m_hypr->moveWorkspaceToMonitor(id, connector, /*silent=*/true))
         AppLog::logWarn(std::format("sync: failed to place workspace {} on {}", id, connector));
 }
@@ -482,6 +484,49 @@ Result<void> CVirtualDesktopManager::focusWindow(const std::string &address) {
     if (!m_hypr->focusWindow(window->address))
         return fail(eErrorCode::Internal, std::format("cannot focus {}", window->address));
     return {};
+}
+
+Result<void> CVirtualDesktopManager::renameDesktop(int desktop, const std::string &name) {
+    if (!m_hypr || !m_configApplied)
+        return fail(eErrorCode::NotReady, "the plugin has not set up its desktops yet");
+    if (auto renamed = m_model.rename(desktop, name); !renamed)
+        return renamed;
+    for (const auto *slot : m_model.managedSlots()) {
+        if (slot->isStatic && desktop != 1)
+            continue;
+        ensureWorkspace(m_model.workspaceId(desktop, *slot), slot->connector,
+                        m_model.workspaceName(desktop, *slot));
+    }
+    if (desktop >= 1 && desktop <= m_layout.getVirtualDesktopCount())
+        m_layout.getVirtualDesktops()[static_cast<size_t>(desktop - 1)].setName(name);
+    AppLog::logInfo(std::format("rename: desktop {} is now '{}'", desktop, name));
+    return {};
+}
+
+Result<void> CVirtualDesktopManager::execute(const SVdctlCommand &command) {
+    return std::visit(
+        [this](const auto &c) -> Result<void> {
+            using T = std::decay_t<decltype(c)>;
+            if constexpr (std::is_same_v<T, SSwitchCommand>) {
+                auto result = switchDesktop(c.target, c.group, c.output);
+                if (!result)
+                    return std::unexpected(result.error());
+                return {};
+            } else if constexpr (std::is_same_v<T, SMoveCommand>) {
+                return moveWindow(c.request);
+            } else if constexpr (std::is_same_v<T, SRenameCommand>) {
+                return renameDesktop(c.desktop, c.name);
+            } else if constexpr (std::is_same_v<T, SProfileCommand>) {
+                return fail(eErrorCode::NotApplicable,
+                            "monitor profiles are not available yet (planned for v0.2)");
+            } else if constexpr (std::is_same_v<T, SFocusCommand>) {
+                return focusWindow(c.window);
+            } else {
+                return fail(eErrorCode::NotApplicable,
+                            "swapping windows is not available yet (planned for v0.3)");
+            }
+        },
+        command);
 }
 
 std::string CVirtualDesktopManager::toString(bool detailed) const {

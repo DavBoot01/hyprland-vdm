@@ -149,6 +149,26 @@ schema_ok() { python3 "$SCRIPT_DIR/schema_check.py" "$SCHEMA_DIR/$1.schema.json"
 # vdctl_json <json>: send a vdctl command in its JSON form, print the JSON answer.
 vdctl_json() { hyprctl -j vdctl "$1" 2>/dev/null; }
 
+# ── plugin helpers ─────────────────────────────────────────────────────────────
+vdm() { hc eval "hl.plugin.vdm.$1" | tr -s '\n' ' '; } # vdm '<call>': run a plugin Lua function
+shown() { hcj monitors | jq -r '[sort_by(.name)[] | .activeWorkspace.id] | join(",")'; }
+focused_monitor() { hcj monitors | jq -r '.[] | select(.focused) | .name'; }
+mon_json() { hcj monitors | jq -c --arg m "$1" '.[] | select(.name == $m)'; }
+win_json() { hcj clients | jq -c --arg a "$1" '.[] | select(.address == $a)'; }
+win_ws() { win_json "$1" | jq -r .workspace.id; }
+expect_win_ws() { # expect_win_ws <description> <address> <workspace>
+    wait_for "$1" "[ \"\$(win_ws $2)\" = '$3' ]" 2
+    check "$1 → workspace $3 ($(win_ws "$2"))" test "$(win_ws "$2")" = "$3"
+}
+cursor() { hc cursorpos; }
+expect_shown() { # expect_shown <description> <ids in monitor-name order>
+    local now
+    wait_for "$1" "[ \"\$(shown)\" = '$2' ]" 2
+    now=$(shown)
+    check "$1 → $2 ($now)" test "$now" = "$2"
+}
+
+
 # ── expectations ──────────────────────────────────────────────────────────────
 managed_ids() { # all workspace ids the plugin manages
     local m d
@@ -305,6 +325,56 @@ fi
 section "hyprctl commands"
 check_commands
 
+section "vdctl"
+# vdctl_answer <args…>: JSON answer, checked against docs/schema/response.schema.json
+answer_ok() { schema_ok response <<<"$1"; }
+code_of() { jq -r '.code // "ok"' <<<"$1"; }
+ws_name() { hcj workspaces | jq -r --argjson id "$1" '.[] | select(.id == $id) | .name'; }
+
+out=$(hc vdctl switch 2)
+check "word form answers ok ($out)" test "$out" = ok
+expect_shown "vdctl switch 2" "2,102,202"
+out=$(hcj vdctl switch 3 output=WAYLAND-2)
+check "JSON answer validates: $out" answer_ok "$out"
+check "JSON answer is ok with seq" jqok '.ok == true and (.seq | type == "number")' <<<"$out"
+expect_shown "vdctl switch 3 output=WAYLAND-2" "3,103,203"
+out=$(vdctl_json '{"op":"switch","desktop":"next","group":"main"}')
+check "JSON form: $out" jqok '.ok == true' <<<"$out"
+expect_shown "vdctl JSON switch next" "4,104,204"
+
+for case in 'switch 9|not_found' 'switch 1 output=NOPE-1|not_found' 'move 2 window=0x1|not_found' \
+    'move 2 window=zz|bad_argument' 'jump 2|bad_argument' 'switch 1 group=a output=b|bad_argument' \
+    'profile auto|not_applicable' 'swap window=0x1 with=0x2|not_applicable' \
+    '{"op":"move","desktop":"2"}|bad_argument' '{"op":"focus","window":"0x1"}|not_found'; do
+    # shellcheck disable=SC2086
+    out=$(hcj vdctl ${case%%|*})
+    check "vdctl ${case%%|*} → ${case#*|} ($(code_of "$out"))" test "$(code_of "$out")" = "${case#*|}"
+    check "  error answer validates" answer_ok "$out"
+done
+out=$(hc vdctl switch 9)
+check "text error ($out)" grep -q '^error: no desktop 9' <<<"$out"
+expect_shown "failed commands change nothing" "4,104,204"
+
+# every operation of vdctl.schema.json is accepted (it may still fail on missing targets)
+for request in '{"op":"switch","desktop":1,"output":"WAYLAND-1"}' '{"op":"move","desktop":1,"window":"0x1","slot":0,"x":1,"y":2,"follow":true}' \
+    '{"op":"rename","desktop":3,"name":"Three"}' '{"op":"profile","name":"auto"}' '{"op":"focus","window":"0x1"}' \
+    '{"op":"swap","window":"0x1","with":"0x2"}'; do
+    schema_ok vdctl <<<"$request" || fail "request not valid for the schema: $request"
+    out=$(vdctl_json "$request")
+    check "accepted: $request ($(code_of "$out"))" test "$(code_of "$out")" != bad_argument
+done
+
+out=$(hc vdctl rename 2 Web and mail)
+check "rename answers ok" test "$out" = ok
+check "workspaces renamed on every lane ($(ws_name 2), $(ws_name 102))" \
+    test "$(ws_name 2)|$(ws_name 102)|$(ws_name 202)" = "Web and mail:0|Web and mail:1|Web and mail:2"
+out=$(hcj vdctl rename 4 Web and mail)
+check "duplicate name refused ($(code_of "$out"))" test "$(code_of "$out")" = bad_argument
+out=$(vdm 'rename(5, "Five")')
+check "vdm.rename from Lua ($(ws_name 5))" test "$(ws_name 5)" = "Five:0"
+check "old commands print a deprecation notice" grep -q deprecated <<<"$(hc vdlist)"
+vdctl_json '{"op":"switch","desktop":1}' >/dev/null
+
 section "lua configuration"
 # extra_config <lua code using `vdm`>: becomes part of the plugin section on the next reload.
 extra_config() { printf 'local vdm = ...\n%s\n' "$1" >"$EXTRA_FILE"; }
@@ -351,24 +421,6 @@ check "back to the defaults" jqok --argjson n "$DESKTOPS" '.vdeskCount == $n' <<
 check "no configuration errors after the fix" test -z "$(config_errors)"
 
 section "switching"
-vdm() { hc eval "hl.plugin.vdm.$1" | tr -s '\n' ' '; } # vdm '<call>': run a plugin Lua function
-shown() { hcj monitors | jq -r '[sort_by(.name)[] | .activeWorkspace.id] | join(",")'; }
-focused_monitor() { hcj monitors | jq -r '.[] | select(.focused) | .name'; }
-mon_json() { hcj monitors | jq -c --arg m "$1" '.[] | select(.name == $m)'; }
-win_json() { hcj clients | jq -c --arg a "$1" '.[] | select(.address == $a)'; }
-win_ws() { win_json "$1" | jq -r .workspace.id; }
-expect_win_ws() { # expect_win_ws <description> <address> <workspace>
-    wait_for "$1" "[ \"\$(win_ws $2)\" = '$3' ]" 2
-    check "$1 → workspace $3 ($(win_ws "$2"))" test "$(win_ws "$2")" = "$3"
-}
-cursor() { hc cursorpos; }
-expect_shown() { # expect_shown <description> <ids in monitor-name order>
-    local now
-    wait_for "$1" "[ \"\$(shown)\" = '$2' ]" 2
-    now=$(shown)
-    check "$1 → $2 ($now)" test "$now" = "$2"
-}
-
 vdm 'switch(1)' >/dev/null
 focus_before=$(focused_monitor)
 cursor_before=$(cursor)
@@ -469,11 +521,15 @@ if [ "$TEST_WINDOWS" -eq 1 ]; then
     wait_for "400x300 floating window" "win_json $W | jq -e '.floating and .size == [400,300]' >/dev/null"
     vdm "move_window(1, { window = \"$W\", slot = 0, x = 192, y = 108 })" >/dev/null
     expect_win_ws "floating move with x/y" "$W" 1
+    wait_for "floating window at 192,108" "[ \"\$(win_json $W | jq -c .at)\" = '[192,108]' ]" 2
     at=$(win_json "$W" | jq -c .at)
     check "floating window at x/y relative to WAYLAND-1 ($at)" test "$at" = "[192,108]"
     m1=$(mon_json WAYLAND-1) m2=$(mon_json WAYLAND-2)
     vdm "move_window(1, { window = \"$W\", slot = 1 })" >/dev/null
     expect_win_ws "floating move to another output" "$W" 101
+    relpos() { jq -n --argjson w "$(win_json "$W")" --argjson m "$m2" \
+        '[(($w.at[0] - $m.x) / $m.width * 100 | round), (($w.at[1] - $m.y) / $m.height * 100 | round)]' | tr -d ' \n'; }
+    wait_for "relative position" '[ "$(relpos)" = "[10,10]" ]' 2
     rel=$(jq -n --argjson w "$(win_json "$W")" --argjson m "$m2" \
         '[(($w.at[0] - $m.x) / $m.width * 100 | round), (($w.at[1] - $m.y) / $m.height * 100 | round)]' | tr -d ' \n')
     check "floating window keeps its relative position, 10%/10% ($rel)" test "$rel" = "[10,10]"
@@ -507,6 +563,7 @@ log_mark
 hc reload >/dev/null
 sleep 1
 expect_shown "reload keeps the active desktop" "4,104,204"
+check "runtime names dropped on reload ($(ws_name 2))" test "$(ws_name 2)" = "2:0"
 vdm 'switch("next")' >/dev/null
 expect_shown "and the model agrees (next → 5)" "5,105,205"
 vdm 'switch(1)' >/dev/null

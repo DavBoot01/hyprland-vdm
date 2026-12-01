@@ -520,8 +520,6 @@ bool CHyprlandUtils::renameWorkspace(WorkspaceId id, std::string_view newName) {
     }
 
     workspace->rename(std::string(newName));
-
-    notify(NotificationLevel::Info, std::format("Renamed workspace {} to '{}'", id, newName));
     return true;
 }
 

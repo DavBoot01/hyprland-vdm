@@ -1,7 +1,9 @@
 #include "ipc/Commands.hpp"
 
+#include "core/Commands.hpp"
 #include "globals.hpp"
 #include "hypr/HyprlandUtils.hpp"
+#include "ipc/Events.hpp"
 #include "manager/VirtualDesktopManager.hpp"
 
 #include <nlohmann/json.hpp>
@@ -197,7 +199,45 @@ std::string handleMonitorInfo(OutputFormat format, const std::string &args) {
     }
 }
 
+std::string handleVdctl(OutputFormat format, const std::string &args) {
+    const bool json = format == OutputFormat::FORMAT_JSON;
+    std::string_view rest = args;
+    if (rest.starts_with(CMD_VDCTL))
+        rest.remove_prefix(std::string_view(CMD_VDCTL).size());
+
+    const auto command = parseVdctl(rest);
+    if (!command)
+        return formatError(json, command.error());
+    if (const auto result = CVirtualDesktopManager::getInstance().execute(*command); !result)
+        return formatError(json, result.error());
+    return formatOk(json, Events::currentSeq());
+}
+
 namespace {
+
+/** @brief Text answers of the old commands end with a pointer to their replacement. */
+std::string deprecated(OutputFormat format, std::string answer, std::string_view replacement) {
+    if (format != OutputFormat::FORMAT_JSON)
+        answer += std::format("(deprecated: this command will be removed after v0.1, use {})\n",
+                              replacement);
+    return answer;
+}
+
+std::string deprecatedPluginInfo(OutputFormat f, const std::string &a) {
+    return deprecated(f, handleDbgPluginInfo(f, a), "hyprctl plugin list");
+}
+std::string deprecatedList(OutputFormat f, const std::string &a) {
+    return deprecated(f, handleVirtualDesktopList(f, a), "vdstatus");
+}
+std::string deprecatedLayout(OutputFormat f, const std::string &a) {
+    return deprecated(f, handleVirtualDesktopLayout(f, a), "vdstatus");
+}
+std::string deprecatedInfo(OutputFormat f, const std::string &a) {
+    return deprecated(f, handleVirtualDesktopInfo(f, a), "vdwindows");
+}
+std::string deprecatedMonitorInfo(OutputFormat f, const std::string &a) {
+    return deprecated(f, handleMonitorInfo(f, a), "vdstatus or hyprctl monitors");
+}
 
 using Handler = std::string (*)(OutputFormat, const std::string &);
 
@@ -207,12 +247,13 @@ struct SCommandDef {
     Handler handler;
 };
 
-constexpr std::array<SCommandDef, 5> COMMAND_DEFS = {{
-    {CMD_VDMINFO, IPC::Socket1::COMMAND_MATCH_EXACT, &handleDbgPluginInfo},
-    {CMD_VDLIST, IPC::Socket1::COMMAND_MATCH_EXACT, &handleVirtualDesktopList},
-    {CMD_VDLAYOUT, IPC::Socket1::COMMAND_MATCH_PREFIX, &handleVirtualDesktopLayout},
-    {CMD_VDINFO, IPC::Socket1::COMMAND_MATCH_PREFIX, &handleVirtualDesktopInfo},
-    {CMD_PRINTMONITORINFO, IPC::Socket1::COMMAND_MATCH_PREFIX, &handleMonitorInfo},
+constexpr std::array<SCommandDef, 6> COMMAND_DEFS = {{
+    {CMD_VDCTL, IPC::Socket1::COMMAND_MATCH_PREFIX, &handleVdctl},
+    {CMD_VDMINFO, IPC::Socket1::COMMAND_MATCH_EXACT, &deprecatedPluginInfo},
+    {CMD_VDLIST, IPC::Socket1::COMMAND_MATCH_EXACT, &deprecatedList},
+    {CMD_VDLAYOUT, IPC::Socket1::COMMAND_MATCH_PREFIX, &deprecatedLayout},
+    {CMD_VDINFO, IPC::Socket1::COMMAND_MATCH_PREFIX, &deprecatedInfo},
+    {CMD_PRINTMONITORINFO, IPC::Socket1::COMMAND_MATCH_PREFIX, &deprecatedMonitorInfo},
 }};
 
 // Handles returned by Hyprland, required to unregister the commands on unload.
@@ -225,16 +266,13 @@ IPC::Socket1::SResponse safeInvoke(Handler handler, const IPC::Socket1::SRequest
         return IPC::Socket1::SResponse{handler(request.format, request.command)};
     } catch (const std::exception &e) {
         AppLog::logError(std::format("hyprctl handler threw: {}", e.what()));
-        if (request.format == OutputFormat::FORMAT_JSON) {
-            nlohmann::json j;
-            j["status"] = "error";
-            j["message"] = e.what();
-            return IPC::Socket1::SResponse{j.dump(4)};
-        }
-        return IPC::Socket1::SResponse{std::format("Error: {}\n", e.what())};
+        return IPC::Socket1::SResponse{
+            formatError(request.format == OutputFormat::FORMAT_JSON,
+                        {eErrorCode::Internal, std::format("internal error: {}", e.what())})};
     } catch (...) {
         AppLog::logError("hyprctl handler threw an unknown exception");
-        return IPC::Socket1::SResponse{"Error: internal error\n"};
+        return IPC::Socket1::SResponse{formatError(request.format == OutputFormat::FORMAT_JSON,
+                                                   {eErrorCode::Internal, "internal error"})};
     }
 }
 
