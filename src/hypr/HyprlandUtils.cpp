@@ -860,6 +860,13 @@ CHyprlandUtils::onOutputsPlugged(std::function<void(const std::string &)> connec
     return l;
 }
 
+CHyprSignalListener CHyprlandUtils::onOutputLayoutChanged(std::function<void()> callback) const {
+    auto &bus = Event::bus();
+    if (!bus || !callback)
+        return nullptr;
+    return bus->m_events.monitor.layoutChanged.listen(std::move(callback));
+}
+
 void CHyprlandUtils::postSocket2(const std::string &event, const std::string &data) const {
     if (auto &sock = IPC::Socket2::sock(); sock)
         sock->postEvent({event, data});

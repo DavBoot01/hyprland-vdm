@@ -57,7 +57,14 @@ void CVirtualDesktopManager::initialize() {
         AppLog::logInfo("outputs settled: selecting a profile");
         applySelection();
         syncFromHyprland();
+        checkOutputOverrides();
         flushQueue();
+    });
+    // Outputs moved by someone else (kanshi re-applying its configuration): check later.
+    m_overrideTimer = m_hypr->makeTimer([this] { checkOutputOverrides(); });
+    m_layoutListener = m_hypr->onOutputLayoutChanged([this] {
+        if (m_selection && !m_hypr->isTimerArmed(m_overrideTimer))
+            m_hypr->armTimer(m_overrideTimer, 300);
     });
     m_plugListeners = m_hypr->onOutputsPlugged(
         [this](const std::string &connector) { onOutputConnected(connector); },
@@ -117,6 +124,7 @@ void CVirtualDesktopManager::applyConfig() {
 
     applySelection();
     syncFromHyprland();
+    checkOutputOverrides();
     for (const auto &group : std::exchange(m_groupsToShow, {}))
         (void)switchDesktop(SDesktopTarget::desktop(m_model.activeDesktop(group)), group,
                             std::nullopt);
@@ -162,6 +170,25 @@ void CVirtualDesktopManager::applySelection() {
             "profile: {} ({}), slots {}", selection->profile.value_or("none"),
             matchKindName(selection->kind), nlohmann::json(selection->slotConnectors()).dump()));
         m_selection = std::move(selection);
+    }
+}
+
+void CVirtualDesktopManager::checkOutputOverrides() {
+    if (!m_selection)
+        return;
+    // The plugin cannot read the output-management state (Hyprland does not export it), so it
+    // compares where the outputs are with where its rules put them, once they are applied.
+    for (const auto &plan : m_selection->outputs) {
+        if (!plan.enabled || plan.mirrorOf)
+            continue;
+        const auto info = m_hypr->getMonitorInfo(plan.connector);
+        if (info && (info->x != plan.position.x || info->y != plan.position.y))
+            Notices::notify(Notices::eLevel::Warn, "output_management_override",
+                            std::format("{} is at {},{} instead of {},{}: an output-management "
+                                        "client (kanshi?) overrides the plugin's profile; stop "
+                                        "that client",
+                                        plan.connector, info->x, info->y, plan.position.x,
+                                        plan.position.y));
     }
 }
 
@@ -306,6 +333,8 @@ void CVirtualDesktopManager::shutdown() {
     m_windowsTimer.reset();
     m_plugListeners.clear();
     m_debounceTimer.reset();
+    m_layoutListener.reset();
+    m_overrideTimer.reset();
     m_touchedWorkspaces.clear();
     m_lastLayout = nullptr;
     if (m_hypr)

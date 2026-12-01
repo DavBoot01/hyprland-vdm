@@ -200,6 +200,29 @@ end
 - kanshi's `exec` hooks become handlers of the `vdm.profile.applied` event; the script that arranged workspaces is no longer needed.
 - The meeting-room and portable displays are declared by model only, because their vendor string changed in Hyprland 0.57. Check EDID values with `hyprctl vdprofile identify` while the display is connected.
 
+### Migrating from kanshi
+
+kanshi and the plugin cannot run together: kanshi sets outputs through wlr-output-management, which Hyprland applies over every monitor rule, the plugin's too. The plugin warns when an output is not where its profile put it.
+
+1. Stop kanshi and keep it from starting: remove it from `hl.exec_once` (or `exec-once`), and if it runs as a service, `systemctl --user disable --now kanshi`.
+2. With every display of a setup connected, run `hyprctl vdprofile identify` and paste the `vdm.output(...)` lines into the plugin section, renaming them as you like. Displays that report no EDID data (some laptop panels) get a connector selector.
+3. Translate each kanshi `profile` into a `vdm.profile`:
+
+| kanshi | hyprland-vdm |
+|---|---|
+| `output "Make Model Serial"` or `output DP-1` | a `vdm.output` with `make`/`model`/`serial`, or `connector` |
+| `mode 2560x1440@59.95Hz` | `mode = "2560x1440@59.95"` (in `vdm.output`, or per profile entry) |
+| `position 2560,0` | `position = "2560x0"` |
+| `scale 1.5`, `transform 90` | `scale = 1.5`, `transform = 1` (Hyprland's numbering) |
+| `output … disable` | `disabled = true` in the profile entry |
+| `exec …` | an `hl.on("vdm.profile.applied", function(profile, kind) … end)` handler |
+| profile order (first match wins) | exact matches in declaration order, then the best partial match |
+
+4. Decide what happens with displays no profile mentions (`extra` in a profile, or `vdm.defaults{ extra = … }`): extend, mirror or disable. kanshi has no equivalent: it applies no profile at all.
+5. Reload and check with `hyprctl vdprofile`.
+
+The example above is the translation of a real kanshi configuration. The scripts that arranged workspaces after a profile change are not needed any more: the plugin keeps every desktop's workspaces on the right output.
+
 ### Groups and static outputs
 
 Two monitors forming one desktop, a third one switching on its own and the laptop panel never changing:

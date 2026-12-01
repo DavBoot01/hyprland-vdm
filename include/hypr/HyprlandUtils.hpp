@@ -399,6 +399,9 @@ public:
     onOutputsPlugged(std::function<void(const std::string &)> connected,
                      std::function<void(const std::string &)> disconnected) const;
 
+    /** @brief Subscribes to output layout changes (monitor.layoutChanged). */
+    [[nodiscard]] CHyprSignalListener onOutputLayoutChanged(std::function<void()> callback) const;
+
     /** @brief Posts "<event>>><data>" on socket2. @p data must be a single line. */
     void postSocket2(const std::string &event, const std::string &data) const;
 

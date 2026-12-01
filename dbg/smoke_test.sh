@@ -867,6 +867,29 @@ check "vdprofile nope → bad_argument" jqok '.code == "bad_argument"' <<<"$(hcj
 extra_config ''
 reload_config
 
+# kanshi (a wlr-output-management client) overrides monitor rules: the plugin warns.
+# Last in the section: the override stays for the rest of the nested session.
+if command -v kanshi >/dev/null; then
+    kanshi_conf=$(mktemp -t vdm-kanshi.XXXXXX)
+    printf 'profile {\n  output WAYLAND-1 position 0,100\n  output WAYLAND-2 position 1920,100\n  output WAYLAND-3 position 3200,100\n}\n' >"$kanshi_conf"
+    wl=$(hcj instances | jq -r --arg s "$HYPRLAND_INSTANCE_SIGNATURE" '.[] | select(.instance == $s) | .wl_socket')
+    log_mark
+    # kanshi keeps running, as in a real session, and re-applies its layout after the plugin.
+    WAYLAND_DISPLAY=$wl timeout 5 kanshi -c "$kanshi_conf" >/dev/null 2>&1 &
+    kanshi_pid=$!
+    sleep 1
+    extra_config 'vdm.output("one", { connector = "WAYLAND-1" })'
+    reload_config
+    wait_for "override warning" "log_since_mark | grep -q 'output-management client (kanshi?) overrides'" 4
+    check "kanshi's override is reported" grep -q 'output-management client (kanshi?) overrides' <<<"$(log_since_mark)"
+    wait "$kanshi_pid" 2>/dev/null
+    rm -f "$kanshi_conf"
+    extra_config ''
+    reload_config
+else
+    info "kanshi not installed: override detection not tested"
+fi
+
 section "unload"
 events_start
 hc plugin unload "$PLUGIN_SO" >/dev/null

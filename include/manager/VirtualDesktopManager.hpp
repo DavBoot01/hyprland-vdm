@@ -229,6 +229,12 @@ private:
     /** @brief The connected set changed: (re)start the debounce. */
     void restartDebounce();
 
+    CHyprSignalListener m_layoutListener;
+    CHyprlandUtils::TimerHandle m_overrideTimer;
+
+    /** @brief Warns when outputs are not where the plugin's rules put them (kanshi…). */
+    void checkOutputOverrides();
+
     /** @brief Monitor rules of a selection. */
     static std::vector<CHyprlandUtils::MonitorRuleSpec> rulesOf(const SSelection &selection);
 
