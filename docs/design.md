@@ -218,6 +218,17 @@ The selection gives every enabled output its slot: first the enabled profile out
 
 A client or a keybind can force a profile, for instance to present with the laptop panel only while an external monitor stays connected (`vdm.use_profile(name)`, `vdctl profile <name>`). It works only when all the profile's outputs are connected; the others are handled as extras. The forcing survives reloads while the profile exists and is still applicable, is dropped when the connected set changes, and `auto` drops it and selects again. Queries and events report it with `forced: true`.
 
+### How Hyprland 0.57 applies monitor rules
+
+What the implementation relies on, checked in Hyprland's sources (v0.57.2):
+
+- **Identity is known at `monitor.newMon`.** The event is emitted when the output is added, before it is configured, and the EDID fields are already in the output object (`m_output->make`, `model`, `serial`). The description strings (`m_description`, `m_shortDescription`) are filled only later, so the plugin reads the three fields, not the descriptions.
+- **A rule installed in the `newMon` handler drives the first modeset.** Right after `newMon`, Hyprland looks up the rule for the output (`monitorRuleMgr()->get()`) and applies it; the lookup sees whatever the handler added.
+- **The last matching rule wins.** The lookup walks the rules from the last one, so a rule the plugin adds after the configuration's `hl.monitor` rules takes precedence. Rules are matched by connector name (or `desc:` prefix).
+- **The plugin appends its rules instead of using `add()`.** `add()` first deletes every rule with the same selector, which would destroy the user's `hl.monitor` rule for that connector, with no way to restore it on unload. The plugin appends to the rule list and removes exactly its own rules, so the user's come back by themselves.
+- **One apply per iteration.** Changing rules only schedules a reload; Hyprland applies every rule when it next checks outputs, before rendering. All rules of a selection installed in the same event-loop iteration therefore cause one modeset per output, and installing them on `config.reloaded` is early enough to avoid a second modeset after a configuration reload.
+- **wlr-output-management wins over every rule.** When a client such as kanshi has set an output, the lookup overrides the rule with that client's state; the plugin can see that an override exists and warns about it.
+
 ### Observability and conflicts
 
 After a selection is applied the plugin emits the Lua event `vdm.profile.applied(profile, kind)` and the socket2 event `vdm.profile`; `vdprofile` shows the connected outputs with their identity, the matched declarations, the selected profile and the slots, and `vdprofile identify` prints a ready-to-paste `vdm.output(...)` line for every connected display. When `defaults.notify` is on, a profile change shows a notification, mentioning unknown displays with a hint to run `vdprofile identify`.
