@@ -63,6 +63,7 @@ add_library(${PROJECT_NAME} MODULE
     src/manager/VirtualDesktopManager.cpp
     src/ipc/Commands.cpp
     src/ipc/Events.cpp
+    src/ipc/Queries.cpp
     src/config/LuaApi.cpp
 )
 target_link_libraries(${PROJECT_NAME} PRIVATE vdm_core)

@@ -4,6 +4,7 @@
 #include "globals.hpp"
 #include "hypr/HyprlandUtils.hpp"
 #include "ipc/Events.hpp"
+#include "ipc/Queries.hpp"
 #include "manager/VirtualDesktopManager.hpp"
 
 #include <nlohmann/json.hpp>
@@ -14,6 +15,7 @@ using json = nlohmann::json;
 #include "log/LoggerFacade.hpp"
 
 #include <array>
+#include <charconv>
 #include <format>
 #include <hyprutils/string/VarList.hpp>
 #include <string>
@@ -199,6 +201,41 @@ std::string handleMonitorInfo(OutputFormat format, const std::string &args) {
     }
 }
 
+namespace {
+
+/** @brief Argument after the command name, if any ("vdwindows 2" → "2"). */
+std::optional<std::string> firstArgument(const std::string &args) {
+    CVarList vars(args, 0, 's');
+    if (vars.size() < 2 || vars[1].empty())
+        return std::nullopt;
+    return std::string(vars[1]);
+}
+
+} // namespace
+
+std::string handleVdstatus(OutputFormat format, const std::string &args) {
+    (void)args;
+    const auto status = Queries::status();
+    return format == OutputFormat::FORMAT_JSON ? status.dump() : Queries::statusText(status);
+}
+
+std::string handleVdwindows(OutputFormat format, const std::string &args) {
+    const bool json = format == OutputFormat::FORMAT_JSON;
+    std::optional<int> desktop;
+    if (const auto arg = firstArgument(args)) {
+        int value = 0;
+        const auto [end, ec] = std::from_chars(arg->data(), arg->data() + arg->size(), value);
+        if (ec != std::errc() || end != arg->data() + arg->size())
+            return formatError(
+                json, {eErrorCode::BadArgument, std::format("'{}' is not a desktop number", *arg)});
+        desktop = value;
+    }
+    const auto result = Queries::windows(desktop);
+    if (!result)
+        return formatError(json, result.error());
+    return json ? result->dump() : Queries::windowsText(*result);
+}
+
 std::string handleVdctl(OutputFormat format, const std::string &args) {
     const bool json = format == OutputFormat::FORMAT_JSON;
     std::string_view rest = args;
@@ -247,8 +284,10 @@ struct SCommandDef {
     Handler handler;
 };
 
-constexpr std::array<SCommandDef, 6> COMMAND_DEFS = {{
+constexpr std::array<SCommandDef, 8> COMMAND_DEFS = {{
     {CMD_VDCTL, IPC::Socket1::COMMAND_MATCH_PREFIX, &handleVdctl},
+    {CMD_VDSTATUS, IPC::Socket1::COMMAND_MATCH_EXACT, &handleVdstatus},
+    {CMD_VDWINDOWS, IPC::Socket1::COMMAND_MATCH_PREFIX, &handleVdwindows},
     {CMD_VDMINFO, IPC::Socket1::COMMAND_MATCH_EXACT, &deprecatedPluginInfo},
     {CMD_VDLIST, IPC::Socket1::COMMAND_MATCH_EXACT, &deprecatedList},
     {CMD_VDLAYOUT, IPC::Socket1::COMMAND_MATCH_PREFIX, &deprecatedLayout},

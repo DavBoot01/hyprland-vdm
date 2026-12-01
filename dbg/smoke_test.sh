@@ -375,6 +375,43 @@ check "vdm.rename from Lua ($(ws_name 5))" test "$(ws_name 5)" = "Five:0"
 check "old commands print a deprecation notice" grep -q deprecated <<<"$(hc vdlist)"
 vdctl_json '{"op":"switch","desktop":1}' >/dev/null
 
+section "queries"
+status=$(hcj vdstatus)
+check "vdstatus validates against the schema" schema_ok vdstatus <<<"$status"
+check "vdstatus: count 5, stride 100, max_slots 4, api 1" \
+    jqok '.api == 1 and .count == 5 and .stride == 100 and .max_slots == 4' <<<"$status"
+check "vdstatus: slots in connector order with lanes 0-2" \
+    jqok '[.slots[] | "\(.slot):\(.connector):\(.lane)"] == ["0:WAYLAND-1:0","1:WAYLAND-2:1","2:WAYLAND-3:2"]' <<<"$status"
+check "vdstatus: group main on the shown desktop" jqok '.groups == [{"name":"main","active":1,"slots":[0,1,2]}]' <<<"$status"
+check "vdstatus: logical geometry (WAYLAND-3 at scale 1.5 → 1280x720)" \
+    jqok '.slots[2].geometry | .w == 1280 and .h == 720 and .scale == 1.5 and .x == 3200' <<<"$status"
+check "vdstatus: reserved range of every slot lane" \
+    jqok '.reserved == [{"lane":0,"from":1,"to":5},{"lane":1,"from":101,"to":105},{"lane":2,"from":201,"to":205},{"lane":3,"from":301,"to":305}]' <<<"$status"
+check "vdstatus text" grep -q '^desktops: 5 (stride 100' <<<"$(hc vdstatus)"
+
+wins=$(hcj vdwindows)
+check "vdwindows validates against the schema" schema_ok vdwindows <<<"$wins"
+check "vdwindows lists every desktop on every slot" jqok '[.desktops[] | .slots | length] == [3,3,3,3,3]' <<<"$wins"
+check "vdwindows 2 lists desktop 2 only" jqok '[.desktops[].index] == [2]' <<<"$(hcj vdwindows 2)"
+check "vdwindows 9 → not_found" jqok '.code == "not_found"' <<<"$(hcj vdwindows 9)"
+check "vdwindows abc → bad_argument" jqok '.code == "bad_argument"' <<<"$(hcj vdwindows abc)"
+if [ "$TEST_WINDOWS" -eq 1 ]; then
+    # Every listed window matches hyprctl clients, converted to output coordinates.
+    mismatches=$(jq -n --argjson w "$wins" --argjson c "$(hcj clients)" --argjson m "$(hcj monitors)" '
+        [$w.desktops[].slots[] as $s | $s.windows[] as $win
+         | ($c[] | select(.address == $win.address)) as $cl
+         | ($m[] | select(.name == $s.connector)) as $mon
+         | select($cl.at != [$win.x + $mon.x, $win.y + $mon.y] or $cl.size != [$win.w, $win.h]
+                  or $cl.workspace.id != $s.workspace)
+         | $win.address] | length')
+    count=$(jq '[.desktops[].slots[].windows[]] | length' <<<"$wins")
+    check "vdwindows geometry matches hyprctl clients ($count windows, $mismatches mismatches)" \
+        test "$mismatches" -eq 0 -a "$count" -eq 3
+fi
+check "vdm.status() from Lua" test "$(vdm 'status()')" = "ok "
+check "vdm.windows(2) from Lua" test "$(vdm 'windows(2)')" = "ok "
+check "vdm.windows(9) fails" grep -q "no desktop 9" <<<"$(vdm 'windows(9)')"
+
 section "lua configuration"
 # extra_config <lua code using `vdm`>: becomes part of the plugin section on the next reload.
 extra_config() { printf 'local vdm = ...\n%s\n' "$1" >"$EXTRA_FILE"; }

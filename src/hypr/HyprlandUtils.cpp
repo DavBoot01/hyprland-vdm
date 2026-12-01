@@ -206,6 +206,12 @@ CHyprlandUtils::MonitorInfo makeMonitorInfo(const PHLMONITOR &monitor) {
     info.refreshRate = monitor->m_refreshRate;
     info.x = static_cast<int32_t>(monitor->m_position.x);
     info.y = static_cast<int32_t>(monitor->m_position.y);
+    info.scale = monitor->m_scale;
+    info.transform = static_cast<int>(monitor->m_transform);
+    info.reservedTop = monitor->m_reservedArea.top();
+    info.reservedRight = monitor->m_reservedArea.right();
+    info.reservedBottom = monitor->m_reservedArea.bottom();
+    info.reservedLeft = monitor->m_reservedArea.left();
 
     if (const auto &active = monitor->m_activeWorkspace; active) {
         info.activeWorkspaceID = toPluginID(active);

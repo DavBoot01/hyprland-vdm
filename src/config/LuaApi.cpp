@@ -2,6 +2,7 @@
 
 #include "config/LuaReader.hpp"
 #include "hypr/HyprlandUtils.hpp"
+#include "ipc/Queries.hpp"
 #include "log/LoggerFacade.hpp"
 #include "manager/VirtualDesktopManager.hpp"
 
@@ -304,6 +305,75 @@ int swapWindowsImpl(lua_State *L) {
     return 0;
 }
 
+/** @brief Pushes @p value as a Lua value: objects and arrays become tables, null nil. */
+void pushJson(lua_State *L, const nlohmann::json &value) {
+    switch (value.type()) {
+    case nlohmann::json::value_t::object:
+        lua_createtable(L, 0, static_cast<int>(value.size()));
+        for (const auto &[key, item] : value.items()) {
+            pushJson(L, item);
+            lua_setfield(L, -2, key.c_str());
+        }
+        break;
+    case nlohmann::json::value_t::array: {
+        lua_createtable(L, static_cast<int>(value.size()), 0);
+        lua_Integer i = 1;
+        for (const auto &item : value) {
+            pushJson(L, item);
+            lua_rawseti(L, -2, i++);
+        }
+        break;
+    }
+    case nlohmann::json::value_t::string:
+        lua_pushstring(L, value.get_ref<const std::string &>().c_str());
+        break;
+    case nlohmann::json::value_t::boolean:
+        lua_pushboolean(L, value.get<bool>());
+        break;
+    case nlohmann::json::value_t::number_integer:
+    case nlohmann::json::value_t::number_unsigned:
+        lua_pushinteger(L, value.get<lua_Integer>());
+        break;
+    case nlohmann::json::value_t::number_float:
+        lua_pushnumber(L, value.get<double>());
+        break;
+    default:
+        lua_pushnil(L);
+        break;
+    }
+}
+
+constexpr char STATUS[] = "status";
+
+/** @brief hl.plugin.vdm.status(): same content as vdstatus. */
+int statusImpl(lua_State *L) {
+    int results = 0;
+    if (!inRuntimePhase(L, STATUS, results))
+        return results;
+    pushJson(L, Queries::status());
+    return 1;
+}
+
+constexpr char WINDOWS[] = "windows";
+
+/** @brief hl.plugin.vdm.windows(desktop?): same content as vdwindows. */
+int windowsImpl(lua_State *L) {
+    int results = 0;
+    if (!inRuntimePhase(L, WINDOWS, results))
+        return results;
+    std::optional<int> desktop;
+    if (!lua_isnoneornil(L, 1)) {
+        if (!lua_isinteger(L, 1))
+            return raise(L, WINDOWS, "desktop must be a desktop number");
+        desktop = static_cast<int>(lua_tointeger(L, 1));
+    }
+    const auto result = Queries::windows(desktop);
+    if (!result)
+        return raise(L, WINDOWS, result.error().message);
+    pushJson(L, *result);
+    return 1;
+}
+
 } // namespace
 
 void registerFunctions() {
@@ -322,6 +392,10 @@ void registerFunctions() {
         AppLog::logError("failed to register hl.plugin.vdm.use_profile");
     if (!hypr.addLuaFunction(SWAP_WINDOWS, &entry<swapWindowsImpl, SWAP_WINDOWS>))
         AppLog::logError("failed to register hl.plugin.vdm.swap_windows");
+    if (!hypr.addLuaFunction(STATUS, &entry<statusImpl, STATUS>))
+        AppLog::logError("failed to register hl.plugin.vdm.status");
+    if (!hypr.addLuaFunction(WINDOWS, &entry<windowsImpl, WINDOWS>))
+        AppLog::logError("failed to register hl.plugin.vdm.windows");
 }
 
 void resetDeclarations() {

@@ -1,0 +1,36 @@
+#pragma once
+
+/**
+ * @file Queries.hpp
+ * @brief vdstatus and vdwindows: snapshots of the plugin state for clients.
+ */
+
+#include "core/Result.hpp"
+
+#include <nlohmann/json.hpp>
+#include <optional>
+#include <string>
+
+namespace VDM::Queries {
+
+/** @brief Version of the client interface: "api" in queries, "v" in events. */
+inline constexpr int API_VERSION = 1;
+
+/** @brief vdstatus: desktops, groups, slots with geometry, reserved range, profile. */
+nlohmann::json status();
+
+/**
+ * @brief vdwindows: for desktop @p desktop (all if nullopt), every slot's workspace with its
+ *        windows, positions relative to the output.
+ *
+ * Errors: unknown desktop (not_found).
+ */
+Result<nlohmann::json> windows(std::optional<int> desktop);
+
+/** @brief Human-readable form of status(). */
+std::string statusText(const nlohmann::json &status);
+
+/** @brief Human-readable form of windows(). */
+std::string windowsText(const nlohmann::json &windows);
+
+} // namespace VDM::Queries

@@ -44,6 +44,9 @@ public:
      */
     void initialize();
 
+    /** @brief Whether the desktops are set up (configuration applied, outputs present). */
+    bool isReady() const { return m_configApplied && !m_model.slots().empty(); }
+
     /** @brief Whether initialize() has been called. */
     bool isInitialized() const { return m_initialized; }
 

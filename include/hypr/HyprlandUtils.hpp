@@ -63,6 +63,9 @@ public:
         float refreshRate;
         int32_t x;
         int32_t y;
+        double scale = 1;
+        int transform = 0; ///< wl_output_transform, 0..7.
+        double reservedTop = 0, reservedRight = 0, reservedBottom = 0, reservedLeft = 0;
         WorkspaceId activeWorkspaceID;
         std::string activeWorkspaceName;
         std::vector<WorkspaceId> workspaces;
