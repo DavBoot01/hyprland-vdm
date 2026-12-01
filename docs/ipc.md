@@ -176,6 +176,12 @@ For one desktop, or all, the workspace of every slot with its windows (also `vdm
 - Static slots appear under desktop 1 only. Windows on unmanaged workspaces are not listed.
 - Addresses are the values `hyprctl clients` prints, so clients can match them with Hyprland's own objects. In Quickshell the same window is a `HyprlandToplevel`, which `ScreencopyView` can draw for live previews: images never go through the plugin.
 
+### vdprofile
+
+The connected displays and the selected profile, for checking a monitor configuration. For every display: connector, `make`, `model`, `serial`, `enabled`, the `declaration` it was recognised as (`null` for unknown displays), whether it is an `extra` output, and the planned `mode`, `scale`, `position` and `mirror_of`; managed displays also report their `slot`, `group` (`null` when static) and `static`. `profile` is `null` when no output or profile is declared; `warnings` lists identity ties and twins.
+
+`vdprofile identify` prints one `vdm.output(...)` line per connected display, ready to paste into `hyprland.lua`: EDID fields when the display reports them, its connector otherwise, named after its declaration or its connector. In JSON: `{"lines": [...]}`.
+
 ## Events
 
 Each event is one line on socket2: `vdm.<topic>>>` followed by a compact JSON object of at most 4 KiB. Every object carries `v` (the API version) and `seq`.

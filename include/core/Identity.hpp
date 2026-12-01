@@ -15,7 +15,7 @@ namespace VDM {
 
 /** @brief A connected display as Hyprland reports it. */
 struct SConnectedOutput {
-    std::string connector; ///< e.g. "DP-3"
+    std::string connector;                       ///< e.g. "DP-3"
     std::string make, model, serial;
     int preferredWidth = 0, preferredHeight = 0; ///< Pixels of the preferred mode, 0 if unknown.
 };
@@ -41,6 +41,13 @@ bool selects(const SOutputDecl &declaration, const SConnectedOutput &output);
 
 /** @brief Rank of a declaration: connector 4, then the number of EDID fields given. */
 int specificity(const SOutputDecl &declaration);
+
+/**
+ * @brief A ready-to-paste `vdm.output(...)` line for @p output: EDID selector with the
+ *        non-empty fields, or connector selector when make, model and serial are all empty.
+ *        Named @p name, else after the connector ("dp_3").
+ */
+std::string identifyLine(const SConnectedOutput &output, const std::optional<std::string> &name);
 
 /**
  * @brief Matches connected outputs to declarations.

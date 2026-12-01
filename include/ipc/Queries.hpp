@@ -27,6 +27,15 @@ nlohmann::json status();
  */
 Result<nlohmann::json> windows(std::optional<int> desktop);
 
+/** @brief vdprofile: connected displays with identity, plan and slot, and the profile. */
+nlohmann::json profile();
+
+/** @brief vdprofile identify: one ready-to-paste vdm.output line per connected display. */
+std::string identify();
+
+/** @brief Human-readable form of profile(). */
+std::string profileText(const nlohmann::json &profile);
+
 /** @brief Human-readable form of status(). */
 std::string statusText(const nlohmann::json &status);
 

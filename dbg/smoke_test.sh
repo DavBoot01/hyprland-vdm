@@ -850,6 +850,23 @@ wait_for "no declarations" '[ "$(layout_of)" = "$initial_layout" ]' 5
 check "without declarations the plugin installs no monitor rule" test "$(layout_of)" = "$initial_layout"
 wait_for "rules of three slots" '[ "$(plugin_rule_count)" -eq $((DESKTOPS * 3)) ]'
 
+# vdprofile identify → pasted into the configuration → the profile is selected.
+lines=$(hc vdprofile identify)
+info "identify: $(tr '\n' ' ' <<<"$lines")"
+check "identify prints one vdm.output line per display" test "$(grep -c '^vdm.output(' <<<"$lines")" -eq 3
+names=$(grep -o '^vdm.output("[^"]*"' <<<"$lines" | cut -d'"' -f2 | sort | tr '\n' ' ')
+entries=$(for n in $names; do printf '{ output = "%s" }, ' "$n"; done)
+extra_config "$lines
+vdm.profile(\"identified\", { outputs = { $entries } })"
+reload_config
+check "no configuration errors with the identify lines" test -z "$(config_errors)"
+check "the identified profile is selected exactly" jqok '.profile.name == "identified" and .profile.kind == "exact"' <<<"$(hcj vdprofile)"
+check "vdprofile text names the profile" grep -q '^profile: identified (exact' <<<"$(hc vdprofile)"
+check "vdprofile JSON lists 3 recognised displays" jqok '[.outputs[] | select(.declaration != null)] | length == 3' <<<"$(hcj vdprofile)"
+check "vdprofile nope → bad_argument" jqok '.code == "bad_argument"' <<<"$(hcj vdprofile nope)"
+extra_config ''
+reload_config
+
 section "unload"
 events_start
 hc plugin unload "$PLUGIN_SO" >/dev/null

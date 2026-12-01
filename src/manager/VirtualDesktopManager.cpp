@@ -144,10 +144,19 @@ void CVirtualDesktopManager::applySelection() {
             Events::post("profile",
                          {{"name", name}, {"kind", kind}, {"forced", selection->forced}});
             m_hypr->emitLuaEvent("vdm.profile.applied", {name, kind});
-            if (m_defaults.notify)
-                Notices::notify(Notices::eLevel::Info, "profile_applied",
-                                selection->profile ? std::format("Profile {} ({})", name, kind)
-                                                   : "No profile matches: displays extended");
+            if (m_defaults.notify) {
+                std::string unknown;
+                for (const auto &plan : selection->outputs)
+                    if (!plan.declaration)
+                        unknown += (unknown.empty() ? "" : ", ") + plan.connector;
+                auto message = selection->profile
+                                   ? std::format("Profile {} ({})", name, kind)
+                                   : std::string("No profile matches: displays extended");
+                if (!unknown.empty())
+                    message += std::format(". Unknown display {}: run 'hyprctl vdprofile identify'",
+                                           unknown);
+                Notices::notify(Notices::eLevel::Info, "profile_applied", message);
+            }
         }
         AppLog::logInfo(std::format(
             "profile: {} ({}), slots {}", selection->profile.value_or("none"),

@@ -132,3 +132,24 @@ TEST(Identity, NaturalOrderForTwins) {
                                        {decl("m", std::nullopt, "M", std::nullopt)});
     EXPECT_EQ(ids.declarationOf("DP-9"), "m");
 }
+
+TEST(Identify, EdidLinesRoundTrip) {
+    for (const auto &output : fixture("home")) {
+        const auto line = identifyLine(output, std::nullopt);
+        EXPECT_NE(line.find("vdm.output(\""), std::string::npos) << line;
+    }
+    const SConnectedOutput msi{"DP-4", "Microstep", "MSI MD271QP", "PA4H351900031", 0, 0};
+    EXPECT_EQ(
+        identifyLine(msi, std::nullopt),
+        R"(vdm.output("dp_4", { make = "Microstep", model = "MSI MD271QP", serial = "PA4H351900031" }))");
+    EXPECT_EQ(
+        identifyLine(msi, std::string("home_1")),
+        R"(vdm.output("home_1", { make = "Microstep", model = "MSI MD271QP", serial = "PA4H351900031" }))");
+}
+
+TEST(Identify, EmptyEdidUsesTheConnectorAndQuotesAreEscaped) {
+    EXPECT_EQ(identifyLine({"eDP-1", "", " ", "", 0, 0}, std::nullopt),
+              R"(vdm.output("edp_1", { connector = "eDP-1" }))");
+    EXPECT_EQ(identifyLine({"DP-1", "A\"B", "", "", 0, 0}, std::nullopt),
+              R"(vdm.output("dp_1", { make = "A\"B" }))");
+}

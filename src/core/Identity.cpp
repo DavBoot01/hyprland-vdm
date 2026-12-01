@@ -3,6 +3,7 @@
 #include "core/DesktopModel.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <format>
 #include <map>
 
@@ -35,6 +36,47 @@ std::optional<std::string> SIdentities::connectorOf(std::string_view declaration
         if (d == declaration)
             return c;
     return std::nullopt;
+}
+
+namespace {
+
+/** @brief A Lua string literal. */
+std::string luaQuote(std::string_view text) {
+    std::string out = "\"";
+    for (const char c : text) {
+        if (c == '"' || c == '\\')
+            out.push_back('\\');
+        if (c == '\n') {
+            out += "\\n";
+            continue;
+        }
+        out.push_back(c);
+    }
+    return out + "\"";
+}
+
+} // namespace
+
+std::string identifyLine(const SConnectedOutput &output, const std::optional<std::string> &name) {
+    std::string id = name.value_or("");
+    if (id.empty()) {
+        for (const char c : output.connector)
+            id.push_back(std::isalnum(static_cast<unsigned char>(c))
+                             ? static_cast<char>(std::tolower(static_cast<unsigned char>(c)))
+                             : '_');
+    }
+    std::vector<std::string> fields;
+    for (const auto &[key, value] :
+         {std::pair{"make", trim(output.make)}, std::pair{"model", trim(output.model)},
+          std::pair{"serial", trim(output.serial)}})
+        if (!value.empty())
+            fields.push_back(std::format("{} = {}", key, luaQuote(value)));
+    if (fields.empty())
+        fields.push_back(std::format("connector = {}", luaQuote(output.connector)));
+    std::string spec;
+    for (const auto &f : fields)
+        spec += (spec.empty() ? "" : ", ") + f;
+    return std::format("vdm.output({}, {{ {} }})", luaQuote(id), spec);
 }
 
 bool selects(const SOutputDecl &declaration, const SConnectedOutput &output) {
