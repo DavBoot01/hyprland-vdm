@@ -1,0 +1,93 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "socket2 events",
+  "description": "Payload of the socket2 line `vdm.<topic>>><json>` (§4.5). The event name selects the definition: `vdm.desktop` is validated against `#/$defs/desktop`, and so on. API version 1.",
+  "anyOf": [
+    { "$ref": "#/$defs/ready" },
+    { "$ref": "#/$defs/unloading" },
+    { "$ref": "#/$defs/desktop" },
+    { "$ref": "#/$defs/desktops" },
+    { "$ref": "#/$defs/layout" },
+    { "$ref": "#/$defs/profile" },
+    { "$ref": "#/$defs/windows" },
+    { "$ref": "#/$defs/notice" }
+  ],
+  "$defs": {
+    "v": { "const": 1 },
+    "seq": { "type": "integer", "minimum": 1 },
+    "ready": {
+      "type": "object",
+      "properties": { "v": { "$ref": "#/$defs/v" }, "seq": { "$ref": "#/$defs/seq" }, "version": { "type": "string" } },
+      "required": ["v", "seq", "version"]
+    },
+    "unloading": {
+      "type": "object",
+      "properties": { "v": { "$ref": "#/$defs/v" }, "seq": { "$ref": "#/$defs/seq" } },
+      "required": ["v", "seq"]
+    },
+    "desktop": {
+      "type": "object",
+      "properties": {
+        "v": { "$ref": "#/$defs/v" },
+        "seq": { "$ref": "#/$defs/seq" },
+        "group": { "type": "string" },
+        "desktop": { "type": "integer", "minimum": 1 },
+        "previous": { "type": "integer", "minimum": 1 },
+        "cause": { "enum": ["plugin", "external"] }
+      },
+      "required": ["v", "seq", "group", "desktop", "previous", "cause"]
+    },
+    "desktops": {
+      "type": "object",
+      "properties": {
+        "v": { "$ref": "#/$defs/v" },
+        "seq": { "$ref": "#/$defs/seq" },
+        "desktops": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": { "index": { "type": "integer", "minimum": 1 }, "name": { "type": "string" } },
+            "required": ["index", "name"]
+          }
+        }
+      },
+      "required": ["v", "seq", "desktops"]
+    },
+    "layout": {
+      "type": "object",
+      "properties": { "v": { "$ref": "#/$defs/v" }, "seq": { "$ref": "#/$defs/seq" } },
+      "required": ["v", "seq"]
+    },
+    "profile": {
+      "type": "object",
+      "properties": {
+        "v": { "$ref": "#/$defs/v" },
+        "seq": { "$ref": "#/$defs/seq" },
+        "name": { "type": "string" },
+        "kind": { "enum": ["exact", "partial", "fallback"] },
+        "forced": { "type": "boolean" }
+      },
+      "required": ["v", "seq", "name", "kind", "forced"]
+    },
+    "windows": {
+      "type": "object",
+      "properties": {
+        "v": { "$ref": "#/$defs/v" },
+        "seq": { "$ref": "#/$defs/seq" },
+        "workspaces": { "type": "array", "items": { "type": "integer", "minimum": 1 } }
+      },
+      "required": ["v", "seq", "workspaces"]
+    },
+    "notice": {
+      "type": "object",
+      "properties": {
+        "v": { "$ref": "#/$defs/v" },
+        "seq": { "$ref": "#/$defs/seq" },
+        "level": { "enum": ["info", "warn", "error"] },
+        "code": { "type": "string", "minLength": 1 },
+        "message": { "type": "string" }
+      },
+      "required": ["v", "seq", "level", "code", "message"]
+    }
+  }
+}

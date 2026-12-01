@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "vdctl response and errors",
+  "description": "JSON answer of `vdctl` (UI-CMD-03, UI-CMD-09) and error answer of every command (UI-CMD-02). API version 1.",
+  "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "ok": { "const": true },
+        "seq": { "type": "integer", "minimum": 0 },
+        "queued": { "type": "boolean" }
+      },
+      "required": ["ok", "seq"],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "error": { "type": "string" },
+        "code": { "enum": ["bad_argument", "not_found", "not_applicable", "not_ready", "internal"] }
+      },
+      "required": ["error", "code"],
+      "additionalProperties": false
+    }
+  ]
+}

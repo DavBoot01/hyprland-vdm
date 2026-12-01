@@ -1,0 +1,96 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "vdstatus",
+  "description": "Answer of `hyprctl -j vdstatus` and value of `vdm.status()` (§4.4). API version 1. Before the first selection `profile` is null and the arrays are empty (UI-CMD-08).",
+  "type": "object",
+  "properties": {
+    "api": { "const": 1 },
+    "seq": { "type": "integer", "minimum": 0 },
+    "count": { "type": "integer", "minimum": 1 },
+    "stride": { "type": "integer", "minimum": 2 },
+    "max_slots": { "type": "integer", "minimum": 1 },
+    "profile": {
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "properties": {
+            "name": { "type": "string", "description": "Empty string in fallback." },
+            "kind": { "enum": ["exact", "partial", "fallback"] },
+            "forced": { "type": "boolean" }
+          },
+          "required": ["name", "kind", "forced"]
+        }
+      ]
+    },
+    "desktops": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "index": { "type": "integer", "minimum": 1 },
+          "name": { "type": "string" }
+        },
+        "required": ["index", "name"]
+      }
+    },
+    "groups": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "name": { "type": "string" },
+          "active": { "type": "integer", "minimum": 1 },
+          "slots": { "type": "array", "items": { "type": "integer", "minimum": 0 } }
+        },
+        "required": ["name", "active", "slots"]
+      }
+    },
+    "slots": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "slot": { "type": "integer", "minimum": 0 },
+          "connector": { "type": "string" },
+          "output": { "type": ["string", "null"], "description": "Output declaration name, null for unknown outputs." },
+          "group": { "type": ["string", "null"], "description": "null for static slots." },
+          "static": { "type": "boolean" },
+          "binding": { "enum": ["slot", "output"] },
+          "lane": { "type": "integer", "minimum": 0 },
+          "workspace": { "type": "integer", "minimum": 1 },
+          "geometry": { "$ref": "#/$defs/geometry" }
+        },
+        "required": ["slot", "connector", "output", "group", "static", "binding", "lane", "workspace", "geometry"]
+      }
+    },
+    "reserved": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "lane": { "type": "integer", "minimum": 0 },
+          "from": { "type": "integer", "minimum": 1 },
+          "to": { "type": "integer", "minimum": 1 }
+        },
+        "required": ["lane", "from", "to"]
+      }
+    }
+  },
+  "required": ["api", "seq", "count", "stride", "max_slots", "profile", "desktops", "groups", "slots", "reserved"],
+  "$defs": {
+    "geometry": {
+      "type": "object",
+      "description": "Output position and size in logical pixels (UI-QRY-02).",
+      "properties": {
+        "x": { "type": "number" },
+        "y": { "type": "number" },
+        "w": { "type": "number", "minimum": 0 },
+        "h": { "type": "number", "minimum": 0 },
+        "scale": { "type": "number", "minimum": 0 },
+        "transform": { "type": "integer", "minimum": 0, "maximum": 7 }
+      },
+      "required": ["x", "y", "w", "h", "scale", "transform"]
+    }
+  }
+}

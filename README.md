@@ -1,137 +1,66 @@
 # hyprland-vdm
 
-Virtual Desktop Manager (VDM) plugin skeleton for Hyprland - a minimal C++ plugin template for rapid development.
+Virtual desktops for Hyprland. A desktop is a set of workspaces, one per monitor, that are shown together: switching to desktop 2 changes every monitor at once. The plugin also recognises the connected displays and applies a matching layout, so the monitor order, and with it the workspaces each monitor shows, stays stable when cables move. External applications such as shells and bars control it and follow its state through Hyprland's sockets.
 
-## Overview
+> **Status: early development.** The plugin currently creates and keeps 5 desktops on every monitor (workspaces 1–5 on the first, 101–105 on the second, …, monitors ordered by connector name) and offers debug commands. Switching, configuration, the client interface and monitor profiles are being implemented; see [docs/design.md](docs/design.md) for the target design.
 
-This is a minimal, ready-to-compile Hyprland plugin skeleton using C++23 and CMake. It demonstrates the basic plugin structure with proper API integration and serves as a starting point for custom Hyprland extensions.
+## Documentation
 
-## Features
+- [docs/design.md](docs/design.md): concepts, behaviour and design decisions.
+- [docs/configuration.md](docs/configuration.md): Lua configuration reference.
+- [docs/ipc.md](docs/ipc.md): commands, queries and events for external applications.
+- [docs/schema/](docs/schema/): JSON schemas of the client interface.
 
-- ✅ Minimal working plugin structure
-- ✅ C++23 with CMake build system
-- ✅ Makefile wrapper for convenient commands
-- ✅ Plugin lifecycle management (init/exit)
-- ✅ Notification system integration
-- ✅ **CWorkspaceManager singleton** for workspace/monitor management
-- ✅ Ready for extension with custom dispatchers and event handlers
+## Requirements
 
-## Building
+- Hyprland **0.57.x**, with its development headers. The plugin uses Hyprland's internal C++ API: rebuild it after every Hyprland update, otherwise it refuses to load.
+- A C++23 compiler (GCC 13+ or Clang 16+), CMake 3.19+, pkg-config, nlohmann/json.
+- Optional: [just](https://github.com/casey/just) for the shortcuts below, GoogleTest for unit tests, `jq`, `socat` and `python3` for the smoke tests.
 
-### Prerequisites
+## Build and install
 
-- **Hyprland development headers** (`hyprland` package or built from source)
-- **C++23 compatible compiler** (GCC 13+, Clang 16+)
-- **CMake** 3.19 or newer
-- **pkg-config** for dependency resolution
-
-### Quick Start
-
-```bash
-# Build the plugin
-make
-
-# Install to Hyprland plugins directory
-make install
-
-# Reload Hyprland to load the plugin
-hyprctl reload
+```sh
+just build      # cmake -B build && cmake --build build
+just install    # installs to ~/.config/hypr/plugins/libhyprland-vdm.so
 ```
 
-### Build Targets
+Then load it from `hyprland.lua`, guarding the plugin section (see [configuration](docs/configuration.md#loading-the-plugin)):
 
-```bash
-make                # Configure and build
-make install        # Build and install to ~/.config/hypr/plugins/
-make clean          # Remove build directory
-make rebuild        # Clean and build from scratch
-make uninstall      # Remove installed plugin
+```lua
+hl.plugin.load(os.getenv("HOME") .. "/.config/hypr/plugins/libhyprland-vdm.so")
+
+if hl.plugin.vdm then
+    -- plugin configuration
+end
 ```
 
-### Manual CMake Build
-
-If you prefer direct CMake usage:
-
-```bash
-cmake -B build           # Configure
-cmake --build build      # Compile
-cmake --install build    # Install
-```
-
-## Installation
-
-The plugin is installed to `~/.config/hypr/plugins/libhyprland-vdm.so`.
-
-Add to your `hyprland.conf`:
-
-```conf
-# Load the VDM plugin
-plugin = ~/.config/hypr/plugins/libhyprland-vdm.so
-```
-
-Then reload Hyprland:
-
-```bash
-hyprctl reload
-```
-
-## Verification
-
-Check that the plugin loaded successfully:
-
-```bash
-# Watch Hyprland logs for the "[VDM] Plugin loaded" message
-journalctl -f --user-unit hyprland
-
-# Or check the notification that appears when Hyprland starts
-```
-
-## Project Structure
-
-```
-hyprland-vdm/
-├── src/
-│   └── main.cpp              # Plugin entry point
-├── include/
-│   └── globals.hpp           # Global constants (name, version, author)
-├── CMakeLists.txt            # CMake configuration
-├── Makefile                  # Convenience wrapper
-├── hyprland.toml             # Plugin metadata
-└── .github/
-    └── copilot-instructions.md   # Development guidelines
-```
+or by hand with `just load` / `just reload` / `just unload`.
 
 ## Development
 
-This skeleton provides the foundation for building custom Hyprland functionality:
+| Command | Does |
+|---|---|
+| `just unit` | Unit tests of the pure logic (`src/core`), through CTest. |
+| `just smoke [-r] [-w] [-p] [-k]` | End-to-end checks in a nested Hyprland with three outputs; never touches the running session. |
+| `just smoke-all` | Unit tests and every smoke scenario. |
+| `just tidy` | clang-tidy on all sources. |
 
-- **Add custom dispatchers**: Register new commands via `HyprlandAPI::addDispatcher()`
-- **Hook into events**: Subscribe to workspace/window events with `HyprlandAPI::registerCallbackDynamic()`
-- **Add config options**: Define plugin settings via `HyprlandAPI::addConfigValue()`
-- **Access compositor state**: Use `g_pCompositor` API for workspace/window manipulation
+Source layout:
 
-See [.github/copilot-instructions.md](.github/copilot-instructions.md) for detailed development guidelines, API patterns, and best practices.
-
-## Compatibility
-
-- **Hyprland version**: 0.57.x (uses the `State::*` workspace/monitor API introduced in 0.57; older releases are not supported)
-- **ABI compatibility**: Rebuild after Hyprland updates due to C++ ABI sensitivity
-- **API version**: Automatically matches `HYPRLAND_API_VERSION` at compile time
-
-## Contributing
-
-This is a minimal skeleton - fork and extend it for your needs! Common additions:
-
-- Virtual desktop switching logic
-- Workspace management features
-- Custom keybind handlers
-- Window manipulation utilities
-- Integration with external tools
+| Folder | Contents |
+|---|---|
+| `src/core` | Pure logic: desktop model, workspace id scheme. Built without Hyprland headers, unit-tested. |
+| `src/hypr` | `CHyprlandUtils`, the only code that touches Hyprland internals. |
+| `src/manager` | Applies the model to Hyprland: workspaces, rules, switching. |
+| `src/ipc` | hyprctl commands. |
+| `src/log` | Logging. |
+| `tests/unit` | GoogleTest unit tests. |
+| `dbg` | Nested test configuration, smoke test and helpers. |
 
 ## License
 
-BSD 3-Clause License - see [LICENSE](LICENSE) for details. This license is fully compatible with Hyprland (BSD 3-Clause).
+BSD 3-Clause, see [LICENSE](LICENSE); compatible with Hyprland's license.
 
 ## Acknowledgments
 
-This work was inspired by [virtual-desktops](https://github.com/levnikmyskin/hyprland-virtual-desktops), which provided valuable insights into Hyprland plugin development.
+Inspired by [hyprland-virtual-desktops](https://github.com/levnikmyskin/hyprland-virtual-desktops), which provided valuable insights into Hyprland plugin development.

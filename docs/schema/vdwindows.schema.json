@@ -1,0 +1,77 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "vdwindows",
+  "description": "Answer of `hyprctl -j vdwindows [n]` and value of `vdm.windows()` (§4.4, UI-QRY-03/04/06). API version 1.",
+  "type": "object",
+  "properties": {
+    "api": { "const": 1 },
+    "seq": { "type": "integer", "minimum": 0 },
+    "desktops": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "index": { "type": "integer", "minimum": 1 },
+          "name": { "type": "string" },
+          "slots": { "type": "array", "items": { "$ref": "#/$defs/slot" } }
+        },
+        "required": ["index", "name", "slots"]
+      }
+    }
+  },
+  "required": ["api", "seq", "desktops"],
+  "$defs": {
+    "address": { "type": "string", "pattern": "^0x[0-9a-f]+$" },
+    "slot": {
+      "type": "object",
+      "properties": {
+        "slot": { "type": "integer", "minimum": 0 },
+        "connector": { "type": "string" },
+        "group": { "type": ["string", "null"] },
+        "static": { "type": "boolean" },
+        "workspace": { "type": "integer", "minimum": 1 },
+        "active": { "type": "boolean" },
+        "output": {
+          "type": "object",
+          "properties": {
+            "w": { "type": "number", "minimum": 0 },
+            "h": { "type": "number", "minimum": 0 },
+            "scale": { "type": "number", "minimum": 0 },
+            "reserved": {
+              "type": "object",
+              "properties": {
+                "top": { "type": "number", "minimum": 0 },
+                "right": { "type": "number", "minimum": 0 },
+                "bottom": { "type": "number", "minimum": 0 },
+                "left": { "type": "number", "minimum": 0 }
+              },
+              "required": ["top", "right", "bottom", "left"]
+            }
+          },
+          "required": ["w", "h", "scale", "reserved"]
+        },
+        "windows": { "type": "array", "items": { "$ref": "#/$defs/window" } }
+      },
+      "required": ["slot", "connector", "group", "static", "workspace", "active", "output", "windows"]
+    },
+    "window": {
+      "type": "object",
+      "description": "Position and size relative to the output's top-left corner, logical pixels.",
+      "properties": {
+        "address": { "$ref": "#/$defs/address" },
+        "class": { "type": "string" },
+        "title": { "type": "string" },
+        "x": { "type": "number" },
+        "y": { "type": "number" },
+        "w": { "type": "number", "minimum": 0 },
+        "h": { "type": "number", "minimum": 0 },
+        "floating": { "type": "boolean" },
+        "fullscreen": { "enum": ["none", "maximized", "fullscreen"] },
+        "pinned": { "type": "boolean" },
+        "group": { "oneOf": [ { "type": "null" }, { "type": "array", "items": { "$ref": "#/$defs/address" } } ] },
+        "focus": { "type": "integer", "minimum": 0 }
+      },
+      "required": ["address", "class", "title", "x", "y", "w", "h", "floating", "fullscreen", "pinned", "group", "focus"]
+    }
+  }
+}
