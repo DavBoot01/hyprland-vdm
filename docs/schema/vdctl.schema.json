@@ -1,0 +1,85 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "vdctl request (JSON form)",
+  "description": "Argument of `vdctl <json>` (UI-CMD-05). API version 1.",
+  "oneOf": [
+    { "$ref": "#/$defs/switch" },
+    { "$ref": "#/$defs/move" },
+    { "$ref": "#/$defs/rename" },
+    { "$ref": "#/$defs/profile" },
+    { "$ref": "#/$defs/focus" },
+    { "$ref": "#/$defs/swap" }
+  ],
+  "$defs": {
+    "desktop": { "type": "integer", "minimum": 1 },
+    "address": { "type": "string", "pattern": "^(0x)?[0-9a-fA-F]+$" },
+    "output": { "type": "string", "minLength": 1, "description": "Connector name or output declaration name." },
+    "switch": {
+      "type": "object",
+      "properties": {
+        "op": { "const": "switch" },
+        "desktop": { "oneOf": [ { "$ref": "#/$defs/desktop" }, { "enum": ["next", "prev"] } ] },
+        "group": { "type": "string", "minLength": 1 },
+        "output": { "$ref": "#/$defs/output" }
+      },
+      "required": ["op", "desktop"],
+      "not": { "required": ["group", "output"] },
+      "additionalProperties": false
+    },
+    "move": {
+      "type": "object",
+      "properties": {
+        "op": { "const": "move" },
+        "desktop": { "$ref": "#/$defs/desktop" },
+        "window": { "$ref": "#/$defs/address" },
+        "slot": { "type": "integer", "minimum": 0 },
+        "output": { "$ref": "#/$defs/output" },
+        "x": { "type": "number" },
+        "y": { "type": "number" },
+        "follow": { "type": "boolean" }
+      },
+      "required": ["op", "desktop"],
+      "not": { "required": ["slot", "output"] },
+      "dependentRequired": { "x": ["y"], "y": ["x"] },
+      "additionalProperties": false
+    },
+    "rename": {
+      "type": "object",
+      "properties": {
+        "op": { "const": "rename" },
+        "desktop": { "$ref": "#/$defs/desktop" },
+        "name": { "type": "string", "minLength": 1 }
+      },
+      "required": ["op", "desktop", "name"],
+      "additionalProperties": false
+    },
+    "profile": {
+      "type": "object",
+      "properties": {
+        "op": { "const": "profile" },
+        "name": { "type": "string", "minLength": 1, "description": "Profile name, or \"auto\"." }
+      },
+      "required": ["op", "name"],
+      "additionalProperties": false
+    },
+    "focus": {
+      "type": "object",
+      "properties": {
+        "op": { "const": "focus" },
+        "window": { "$ref": "#/$defs/address" }
+      },
+      "required": ["op", "window"],
+      "additionalProperties": false
+    },
+    "swap": {
+      "type": "object",
+      "properties": {
+        "op": { "const": "swap" },
+        "window": { "$ref": "#/$defs/address" },
+        "with": { "$ref": "#/$defs/address" }
+      },
+      "required": ["op", "window", "with"],
+      "additionalProperties": false
+    }
+  }
+}

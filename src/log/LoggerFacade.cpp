@@ -1,5 +1,5 @@
 
-#include "LoggerFacade.hpp"
+#include "log/LoggerFacade.hpp"
 
 #include <hyprland/src/debug/log/Logger.hpp>
 

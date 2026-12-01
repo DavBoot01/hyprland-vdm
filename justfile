@@ -31,6 +31,10 @@ test: reload
     hyprctl printmonitorinfo 1
     hyprctl printmonitorinfo 2
 
+# Unit tests of the pure logic (GoogleTest, through CTest)
+unit: build
+    ctest --test-dir build --output-on-failure
+
 # Flags: -r user rules, -w windows, -p plugin from config, -k keep instance.
 # Never touches the running session.
 # End-to-end checks in a nested Hyprland (3 monitors, dbg/hyprland_test.lua)
@@ -41,6 +45,8 @@ smoke *ARGS: build
 smoke-all: build
     #!/usr/bin/env bash
     rc=0
+    echo "### unit"
+    ctest --test-dir build --output-on-failure || rc=1
     for opts in "" "-r" "-w" "-r -w" "-p"; do
         echo "### smoke $opts"
         dbg/smoke_test.sh $opts || rc=1

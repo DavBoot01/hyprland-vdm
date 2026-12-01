@@ -1,15 +1,15 @@
-#include "commands.hpp"
+#include "ipc/Commands.hpp"
 
-#include "HyprlandUtils.hpp"
-#include "VirtualDesktopManager.hpp"
 #include "globals.hpp"
+#include "hypr/HyprlandUtils.hpp"
+#include "manager/VirtualDesktopManager.hpp"
 
 #include <nlohmann/json.hpp>
 #include <sstream>
 using json = nlohmann::json;
 
-// #include "JsonUtils.hpp"
-#include "LoggerFacade.hpp"
+// #include "core/JsonUtils.hpp"
+#include "log/LoggerFacade.hpp"
 
 #include <array>
 #include <format>

@@ -1,6 +1,7 @@
-#include "VirtualDesktopManager.hpp"
+#include "manager/VirtualDesktopManager.hpp"
 
-#include "LoggerFacade.hpp"
+#include "core/WorkspaceScheme.hpp"
+#include "log/LoggerFacade.hpp"
 
 #include <algorithm>
 #include <format>
@@ -15,19 +16,15 @@ CVirtualDesktopManager &CVirtualDesktopManager::getInstance() {
 void CVirtualDesktopManager::initialize(int vdeskCount, int workspaceStride) {
     m_hypr = &CHyprlandUtils::get();
 
-    const int defaultCount = 5;
-    const int finalCount = vdeskCount > 0 ? vdeskCount : defaultCount;
+    const int finalCount = Scheme::effectiveDesktopCount(vdeskCount);
     m_layout.setVirtualDesktopCount(finalCount);
 
-    // Stride must exceed the desktop count or workspaces on adjacent monitors collide.
-    // e.g. stride=1, 2 monitors: Mon[0]/VD2 and Mon[1]/VD1 both map to WS2.
-    const int minStride = finalCount + 1;
-    if (workspaceStride > 0 && workspaceStride < minStride) {
+    m_workspaceStride = Scheme::effectiveStride(finalCount, workspaceStride);
+    if (workspaceStride > 0 && workspaceStride != m_workspaceStride) {
         AppLog::logWarn(std::format(
             "initialize: workspaceStride {} is too small for {} desktops (min {}); clamping",
-            workspaceStride, finalCount, minStride));
+            workspaceStride, finalCount, Scheme::minStride(finalCount)));
     }
-    m_workspaceStride = std::max(minStride, std::max(1, workspaceStride));
 
     m_initialized = m_hypr->isInitialized();
     m_configReloadListener = m_hypr->onConfigReloaded([this] {
@@ -63,20 +60,13 @@ std::vector<CHyprlandUtils::MonitorInfo> CVirtualDesktopManager::getSortedMonito
         return {};
 
     auto monitors = m_hypr->getAllMonitors();
-    std::sort(monitors.begin(), monitors.end(),
-              [](const auto &a, const auto &b) { return a.name < b.name; });
+    Scheme::sortIntoSlots(monitors);
     return monitors;
 }
 
 CHyprlandUtils::WorkspaceId
 CVirtualDesktopManager::computeWorkspaceIdFor(int desktopId, size_t monitorIndex) const {
-    // Simple deterministic mapping: desktopId + monitorIndex*stride.
-    // Example with stride=100:
-    // - Monitor#0: VD 1.. => WS 1..
-    // - Monitor#1: VD 1.. => WS 101..
-    return static_cast<CHyprlandUtils::WorkspaceId>(desktopId) +
-           static_cast<CHyprlandUtils::WorkspaceId>(monitorIndex) *
-               static_cast<CHyprlandUtils::WorkspaceId>(m_workspaceStride);
+    return Scheme::workspaceIdFor(desktopId, monitorIndex, m_workspaceStride);
 }
 
 bool CVirtualDesktopManager::syncFromHyprland() {
@@ -149,15 +139,11 @@ bool CVirtualDesktopManager::syncFromHyprland() {
     if (it == monitors.end())
         return true;
 
-    const auto activeIndex =
-        static_cast<CHyprlandUtils::WorkspaceId>(std::distance(monitors.begin(), it));
-    const CHyprlandUtils::WorkspaceId base = activeIndex * m_workspaceStride;
-    const CHyprlandUtils::WorkspaceId desktopId = activeWsId - base;
-
-    if (desktopId >= 1 &&
-        desktopId <= static_cast<CHyprlandUtils::WorkspaceId>(m_layout.getVirtualDesktopCount())) {
-        m_layout.setActiveVirtualDesktop(static_cast<int>(desktopId));
-        AppLog::logTrace(std::format("syncFromHyprland: active desktop detected as {}", desktopId));
+    const auto activeSlot = static_cast<size_t>(std::distance(monitors.begin(), it));
+    if (const auto desktop = Scheme::desktopForWorkspace(activeWsId, activeSlot, m_workspaceStride,
+                                                         m_layout.getVirtualDesktopCount())) {
+        m_layout.setActiveVirtualDesktop(*desktop);
+        AppLog::logTrace(std::format("syncFromHyprland: active desktop detected as {}", *desktop));
     }
 
     return true;

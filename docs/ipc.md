@@ -1,0 +1,322 @@
+# Client interface
+
+This is the reference for applications that talk to hyprland-vdm: shells such as yk-qshell, bars and scripts. It covers commands, queries, events and how to keep a client in sync. The concepts (desktops, slots, groups, lanes) are explained in [design.md](design.md).
+
+> **Status.** The interface described here (API version 1) arrives with v0.1. Until then only the [deprecated commands](#deprecated-commands) exist.
+
+## Contents
+
+- [Channels](#channels)
+- [Keeping a client in sync](#keeping-a-client-in-sync)
+- [Commands](#commands)
+- [Queries](#queries)
+- [Events](#events)
+- [Notifications](#notifications)
+- [Lua functions](#lua-functions)
+- [Versioning and schemas](#versioning-and-schemas)
+- [Examples](#examples)
+- [Deprecated commands](#deprecated-commands)
+
+## Channels
+
+The plugin uses only Hyprland's own channels: no sockets of its own, no D-Bus, no files.
+
+| Channel | Direction | Used for |
+|---|---|---|
+| Lua (`hl.plugin.vdm`) | configuration → plugin | Declarations and keybinds |
+| socket1 (`.socket.sock`, hyprctl) | client → plugin → client | Commands and queries, request and response |
+| socket2 (`.socket2.sock`) | plugin → clients | Events, one line each |
+| Notifications | plugin → user | Hyprland notifications and/or `vdm.notice` events |
+
+Both sockets live in `$XDG_RUNTIME_DIR/hypr/$HYPRLAND_INSTANCE_SIGNATURE/`. Every runtime operation is available both as a Lua function and as a command, with the same behaviour.
+
+## Keeping a client in sync
+
+Every event and every query carries a sequence number, `seq`, which starts at 1 when the plugin loads and grows by one for every event. A query reflects exactly the state after the event with its `seq`. A client therefore:
+
+1. connects to socket2 first;
+2. queries `vdstatus` (the snapshot) and remembers its `seq`;
+3. ignores events with `seq` not greater than the snapshot's, applies the event with `seq` one higher than the last, and takes a new snapshot when it sees a gap or a `vdm.ready` event.
+
+yk-qshell already uses this snapshot-plus-stream pattern for its other services.
+
+```mermaid
+sequenceDiagram
+    participant C as Client (yk-qshell)
+    participant S1 as socket1
+    participant P as hyprland-vdm
+    participant S2 as socket2
+    C->>S2: connect and listen (Hyprland.rawEvent)
+    C->>S1: j/vdstatus
+    S1->>P: vdstatus
+    P-->>C: snapshot, seq = 41
+    P-)S2: vdm.desktop, seq 41
+    S2-)C: discarded (seq ≤ 41)
+    C->>S1: j/vdctl switch 3 output=DP-2
+    P-->>C: ok
+    P-)S2: vdm.desktop, seq 42
+    S2-)C: applied (seq = last + 1)
+    alt seq > last + 1, or vdm.ready
+        C->>S1: j/vdstatus (new snapshot)
+    end
+```
+
+*Subscribe first, then take the snapshot, then apply events.*
+
+## Commands
+
+A request is one line written to socket1; Hyprland answers and closes the connection. The prefix `j/` (or `hyprctl -j`) selects JSON output, and `hyprctl --batch` sends several requests at once: they run in order, but a batch is not atomic.
+
+| Command | Does |
+|---|---|
+| `vdctl switch <n\|next\|prev> [group=<g>\|output=<o>]` | Switch a group to a desktop. |
+| `vdctl move <n> [window=<address>] [slot=<i>\|output=<o>] [x=<px> y=<px>] [follow]` | Move a window to a desktop. |
+| `vdctl rename <n> <name…>` | Rename a desktop; the name is the rest of the line. |
+| `vdctl profile <name\|auto>` | Force a monitor profile, or go back to automatic selection. |
+| `vdctl focus window=<address>` | Focus a window, switching its group to its desktop if needed. |
+| `vdctl swap window=<address> with=<address>` | Exchange two tiled windows. |
+| `vdctl <json>` | Any of the above as a JSON object. |
+| `vdstatus` | Snapshot of the plugin state. |
+| `vdwindows [n]` | Desktops with their outputs and window geometry. |
+| `vdprofile [identify]` | Connected outputs, selected profile and slots; `identify` prints a `vdm.output(...)` line for each display. |
+
+`<o>` is a connector name (`DP-2`) or an output declaration name (`work_1`). `<address>` is a window address as Hyprland prints it (`0x55d1c2a0b3f0`), with or without `0x` (Hyprland's own socket2 events print it without). Without `window=` the focused window is used. The behaviour of each operation is described in [design.md](design.md#switching).
+
+Programs should use the JSON form, which has no quoting issues. The object has an `op` field (`switch`, `move`, `rename`, `profile`, `focus`, `swap`) and the same parameters as the word form:
+
+```sh
+hyprctl -j vdctl '{"op":"move","desktop":3,"window":"0x55d1c2a0b3f0","output":"DP-2","follow":false}'
+```
+
+`group` and `output` exclude each other, as do `slot` and `output`; `x` and `y` go together.
+
+### Answers and errors
+
+On success `vdctl` answers `ok`, or in JSON `{"ok": true, "seq": N}`, where `N` is the `seq` of the last event the command produced (or the current one if it produced none).
+
+Errors are `error: <message>` in text and `{"error": "<message>", "code": "<code>"}` in JSON. A failed command changes nothing.
+
+| Code | When |
+|---|---|
+| `bad_argument` | Malformed or missing argument. |
+| `not_found` | Unknown window, output, desktop or profile. |
+| `not_applicable` | The target exists but the operation does not apply: an output that is disabled, mirroring, static or unmanaged; a floating window in `swap`; a profile whose outputs are not all connected. |
+| `not_ready` | The plugin has not completed its first setup yet (no output connected), or the command queue is full. |
+| `internal` | Unexpected failure inside the plugin. |
+
+### Commands during transitions
+
+While the plugin's state is changing (hot-plug debounce, a profile being applied, a configuration reload), commands that change state are queued and run in arrival order as soon as the transition ends, against the new state. The answer is sent at once, after the arguments are checked: `{"ok": true, "queued": true, "seq": N}`. If a queued command then fails, the failure is logged and reported as a `vdm.notice` at error level with the error `code`. The queue holds up to 32 commands; beyond that commands fail with `not_ready`. Lua runtime functions follow the same rule. Queries are never queued: they answer with the last consistent state.
+
+Before the first setup (no output connected yet), commands that change state fail with `not_ready` and queries answer with an empty state.
+
+## Queries
+
+Every JSON query answer contains `api` (the [API version](#versioning-and-schemas)) and `seq`.
+
+### vdstatus
+
+State of desktops, groups, slots and profile (also `vdm.status()` in Lua):
+
+```json
+{
+  "api": 1,
+  "seq": 41,
+  "count": 5,
+  "stride": 100,
+  "max_slots": 4,
+  "profile": { "name": "work", "kind": "exact", "forced": false },
+  "desktops": [ { "index": 1, "name": "Main" }, { "index": 2, "name": "Web" } ],
+  "groups": [ { "name": "main", "active": 2, "slots": [0, 1] } ],
+  "slots": [
+    { "slot": 0, "connector": "DP-2", "output": "work_1", "group": "main", "static": false, "binding": "slot", "lane": 0, "workspace": 2, "geometry": { "x": 0, "y": 0, "w": 2560, "h": 1440, "scale": 1.0, "transform": 0 } },
+    { "slot": 2, "connector": "eDP-1", "output": "embedded", "group": null, "static": true, "binding": "slot", "lane": 2, "workspace": 201, "geometry": { "x": 5120, "y": 0, "w": 1536, "h": 960, "scale": 1.25, "transform": 0 } }
+  ],
+  "reserved": [ { "lane": 0, "from": 1, "to": 5 }, { "lane": 1, "from": 101, "to": 105 } ]
+}
+```
+
+- `geometry` is the output's position and size in logical pixels (after scale and transform), in Hyprland's layout coordinates.
+- `count`, `stride` and `max_slots` let a client map any workspace id seen in Hyprland's own events to a desktop (`id mod stride`) and a lane (`id div stride`) without further queries.
+- Until monitor profiles exist (v0.2), every slot is in group `main`, `profile.kind` is `fallback` and `output` is `null`.
+
+### vdwindows
+
+For one desktop, or all, the workspace of every slot with its windows (also `vdm.windows()` in Lua). It carries what a window-management view needs to draw desktops as rectangles with their windows inside:
+
+```json
+{
+  "api": 1,
+  "seq": 57,
+  "desktops": [
+    {
+      "index": 2,
+      "name": "Web",
+      "slots": [
+        {
+          "slot": 0,
+          "connector": "DP-2",
+          "group": "main",
+          "static": false,
+          "workspace": 2,
+          "active": true,
+          "output": { "w": 2560, "h": 1440, "scale": 1.0, "reserved": { "top": 32, "right": 0, "bottom": 0, "left": 0 } },
+          "windows": [
+            { "address": "0x55d1c2a0b3f0", "class": "firefox", "title": "Mozilla Firefox", "x": 8, "y": 40, "w": 1268, "h": 1392, "floating": false, "fullscreen": "none", "pinned": false, "group": null, "focus": 0 }
+          ]
+        }
+      ]
+    }
+  ]
+}
+```
+
+- Window positions are relative to the output's top-left corner, in logical pixels. Hidden workspaces report the geometry their windows will have when shown.
+- `fullscreen` is `none`, `maximized` or `fullscreen`; `group` lists the addresses of the window's group (Hyprland window groups, not desktop groups) or is `null`; `focus` is the position in Hyprland's focus history (0 = most recent).
+- Static slots appear under desktop 1 only. Windows on unmanaged workspaces are not listed.
+- Addresses are the values `hyprctl clients` prints, so clients can match them with Hyprland's own objects. In Quickshell the same window is a `HyprlandToplevel`, which `ScreencopyView` can draw for live previews: images never go through the plugin.
+
+## Events
+
+Each event is one line on socket2: `vdm.<topic>>>` followed by a compact JSON object of at most 4 KiB. Every object carries `v` (the API version) and `seq`.
+
+| Event | Emitted when | Payload besides `v` and `seq` |
+|---|---|---|
+| `vdm.ready` | Setup or configuration reload completed | `version` (plugin version) |
+| `vdm.unloading` | The plugin is about to unload | — |
+| `vdm.desktop` | A group changed desktop | `group`, `desktop`, `previous`, `cause` (`plugin`, or `external` for a [native change](design.md#native-workspace-changes)) |
+| `vdm.desktops` | Desktop names or count changed | `desktops` (`[{index, name}]`) |
+| `vdm.layout` | Slots, groups or output geometry changed | — (query `vdstatus`) |
+| `vdm.profile` | A profile selection was applied | `name`, `kind`, `forced` |
+| `vdm.windows` | Windows on managed workspaces changed | `workspaces` (ids touched) |
+| `vdm.notice` | A notification is issued and `notify_via` includes `events` | `level`, `code`, `message` |
+
+Example:
+
+```text
+vdm.desktop>>{"v":1,"seq":42,"group":"main","desktop":3,"previous":2,"cause":"plugin"}
+```
+
+- One action produces one event per topic it affects (e.g. one `vdm.desktop` per group switched). Actions that change nothing produce no event.
+- `vdm.windows` is debounced by 50 ms. It is emitted when a window opens, closes, moves between workspaces, or changes floating, fullscreen or group state on a managed workspace, and when a layout change moves windows. It only means "query again" and carries no window data.
+- Interactive move and resize do not reliably produce `vdm.windows`, because Hyprland 0.57 has no event for them. A client showing live geometry should query `vdwindows` again while it is visible and after the user releases the pointer.
+- Lua configurations receive two events with scalar arguments, emitted together with the socket2 ones: `vdm.desktop.changed(group, desktop)` and `vdm.profile.applied(profile, kind)`, where `profile` is empty in fallback.
+
+## Notifications
+
+`vdm.defaults{ notify_via = … }` decides who shows the plugin's notifications:
+
+| `notify_via` | Effect |
+|---|---|
+| `hyprland` (default) | Hyprland notifications only. |
+| `events` | `vdm.notice` events only: the client (e.g. yk-qshell) shows them in its own style. |
+| `both` | Both. |
+
+Notifications have three levels (info, warn, error). Desktop changes are notified only when `desktops.notify` is on, profile changes follow `defaults.notify`, and warnings and errors are always issued, but the same one at most once every 10 seconds. Every notification has a stable `code` (e.g. `profile_applied`, `rule_conflict`, `unknown_output`) that clients can use to filter or translate it.
+
+## Lua functions
+
+Configuration functions (`vdm.output`, `vdm.profile`, `vdm.defaults`, `vdm.desktops`, see [configuration.md](configuration.md)) work only while the configuration is being parsed; runtime functions only outside it. Calling a function in the wrong phase or with invalid arguments raises a Lua error naming the function.
+
+| Function | When | Does |
+|---|---|---|
+| `vdm.workspace(desktop, target)` | always | Workspace id of a desktop on a slot index or an output with its own lane. |
+| `vdm.switch(target, opts)` | runtime | `target`: desktop number, `"next"` or `"prev"`; `opts.group` or `opts.output`. |
+| `vdm.move_window(desktop, opts)` | runtime | `opts.window`, `opts.slot` or `opts.output`, `opts.x` and `opts.y`, `opts.follow`. |
+| `vdm.rename(desktop, name)` | runtime | Rename a desktop until the next reload. |
+| `vdm.use_profile(name)` | runtime | Force a profile; `"auto"` goes back to automatic selection. |
+| `vdm.focus_window(address)` | runtime | As `vdctl focus`. |
+| `vdm.swap_windows(a, b)` | runtime | As `vdctl swap`. |
+| `vdm.status()` | runtime | Same content as `vdstatus`. |
+| `vdm.windows(desktop)` | runtime | Same content as `vdwindows`; `desktop` is optional. |
+
+Runtime functions can be used directly in `hl.bind` callbacks:
+
+```lua
+if hl.plugin.vdm then
+    local vdm = hl.plugin.vdm
+    for i = 1, 5 do
+        hl.bind("SUPER + " .. i,         function() vdm.switch(i) end)
+        hl.bind("SUPER + SHIFT + " .. i, function() vdm.move_window(i, { follow = true }) end)
+    end
+    hl.bind("SUPER + CTRL + right", function() vdm.switch("next") end)
+    hl.bind("SUPER + CTRL + left",  function() vdm.switch("prev") end)
+    hl.bind("SUPER + ALT + right",  function() vdm.switch("next", { group = "side" }) end)
+end
+```
+
+Since `hyprctl dispatch` evaluates Lua in Hyprland 0.57, a client could also call these functions through it (e.g. Quickshell's `Hyprland.dispatch("hl.plugin.vdm.switch(2)")`). That path is not part of the interface and may break: clients should use `vdctl`.
+
+## Versioning and schemas
+
+The interface (commands, query answers, event names and payloads) has an API version: `api` in queries, `v` in events, currently 1.
+
+- Within one API version only additions happen: new fields, events, operations and error codes. Removing something or changing its meaning means a new version.
+- Clients ignore fields and `vdm.*` events they do not know.
+- The JSON schemas in [`schema/`](schema/) are part of the interface: `vdctl` (the JSON command form), `response` (command answers), `vdstatus`, `vdwindows` and `events`. The smoke test validates the plugin's answers and events against them, and every change to the interface updates them together with this document.
+
+## Examples
+
+### Quickshell
+
+A singleton for yk-qshell: events from `Hyprland.rawEvent`, commands and queries through `hyprctl`.
+
+```qml
+pragma Singleton
+import QtQuick
+import Quickshell
+import Quickshell.Io
+import Quickshell.Hyprland
+
+Singleton {
+    id: root
+    property var state: null          // last vdstatus
+    property int seq: 0
+
+    function refresh() { status.running = true }
+    function run(cmd) { ctl.command = ["hyprctl", "-j", "vdctl", JSON.stringify(cmd)]; ctl.running = true }
+    function switchTo(desktop, output) { run({ op: "switch", desktop: desktop, output: output }) }
+    function moveWindow(address, desktop, output) { run({ op: "move", window: address, desktop: desktop, output: output }) }
+
+    Process {
+        id: status
+        command: ["hyprctl", "-j", "vdstatus"]
+        stdout: StdioCollector { onStreamFinished: { root.state = JSON.parse(text); root.seq = root.state.seq } }
+    }
+    Process { id: ctl }
+
+    Connections {
+        target: Hyprland
+        function onRawEvent(event) {
+            if (!event.name.startsWith("vdm.")) return
+            const e = JSON.parse(event.data)
+            if (e.seq <= root.seq) return                        // already in the snapshot
+            if (e.seq !== root.seq + 1 || event.name === "vdm.ready") return root.refresh()
+            root.seq = e.seq
+            if (event.name === "vdm.desktop") { /* update root.state.groups */ }
+            else root.refresh()
+        }
+    }
+    Component.onCompleted: refresh()
+}
+```
+
+### Shell
+
+```sh
+# Follow the plugin's events
+socat -U - "UNIX-CONNECT:$XDG_RUNTIME_DIR/hypr/$HYPRLAND_INSTANCE_SIGNATURE/.socket2.sock" | grep '^vdm\.'
+
+# Switch the group of DP-2 to desktop 2
+hyprctl -j vdctl '{"op":"switch","desktop":2,"output":"DP-2"}'
+```
+
+## Deprecated commands
+
+The current debug commands stay for one release after v0.1, print a deprecation notice in text output, and are then removed:
+
+| Command | Replaced by |
+|---|---|
+| `vdlist`, `vdlayout`, `vdinfo <n>` | `vdstatus`, `vdwindows` |
+| `vdminfo` | `vdm.ready` event, `hyprctl plugin list` |
+| `printmonitorinfo <n>` | `vdstatus` (slot geometry), `hyprctl monitors` |

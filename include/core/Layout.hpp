@@ -5,7 +5,7 @@
  * @brief Virtual desktop layout policy/model.
  */
 
-#include "VirtualDesktop.hpp"
+#include "core/VirtualDesktop.hpp"
 
 #include <vector>
 
