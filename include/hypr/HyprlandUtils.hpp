@@ -56,7 +56,7 @@ public:
      */
     struct MonitorInfo {
         MonitorId id;
-        std::string name;
+        std::string name; ///< width/height/x/y below are logical (after scale and transform).
         std::string description;
         int32_t width;
         int32_t height;
@@ -240,6 +240,37 @@ public:
      * windows or shown on a monitor stay until they are no longer referenced.
      */
     void releaseManagedWorkspaceRules();
+
+    /** @brief Window snapshot; geometry in logical pixels, layout coordinates. */
+    struct WindowInfo {
+        std::string address; ///< "0x…", as hyprctl clients prints it.
+        std::string appClass;
+        std::string title;
+        WorkspaceId workspace = -1; ///< -1 for named or special workspaces.
+        bool special = false;
+        std::string monitor;
+        double x = 0, y = 0, w = 0, h = 0;
+        bool floating = false;
+        bool pinned = false;
+        int fullscreen = 0;             ///< 0 none, 1 maximized, 2 fullscreen.
+        std::vector<std::string> group; ///< Addresses of its window group; empty if none.
+        int focus = -1;                 ///< Position in the focus history, 0 = most recent.
+    };
+
+    /** @brief Mapped window with this canonical address ("0x…"). */
+    std::optional<WindowInfo> getWindow(std::string_view address) const;
+
+    /** @brief Window with keyboard focus. */
+    std::optional<WindowInfo> getFocusedWindow() const;
+
+    /** @brief Moves a window to a numbered workspace without following it. */
+    bool moveWindowToWorkspace(std::string_view address, WorkspaceId workspace) const;
+
+    /** @brief Sets a floating window's position and size (layout coordinates). */
+    bool setWindowGeometry(std::string_view address, double x, double y, double w, double h) const;
+
+    /** @brief Gives a window keyboard focus, as Hyprland's focuswindow does. */
+    bool focusWindow(std::string_view address) const;
 
     /** @brief A workspace rule of the user's configuration. */
     struct UserWorkspaceRule {

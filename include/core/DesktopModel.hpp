@@ -91,6 +91,9 @@ public:
     /** @brief Managed slots only, in slot order. */
     std::vector<const SSlot *> managedSlots() const;
 
+    /** @brief Managed slot using @p lane, or nullptr. */
+    const SSlot *slotForLane(int lane) const;
+
     /** @brief Slot shown on @p connector, or nullptr. */
     const SSlot *slotForConnector(std::string_view connector) const;
 

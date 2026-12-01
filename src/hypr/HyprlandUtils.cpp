@@ -11,8 +11,15 @@
 
 #include <hyprland/src/config/ConfigManager.hpp>
 #include <hyprland/src/config/lua/ConfigManager.hpp>
+#include <hyprland/src/config/shared/actions/ConfigActions.hpp>
 #include <hyprland/src/config/shared/workspace/WorkspaceRuleManager.hpp>
+#include <hyprland/src/desktop/history/WindowHistoryTracker.hpp>
 #include <hyprland/src/desktop/state/FocusState.hpp>
+#include <hyprland/src/desktop/state/ViewQuery.hpp>
+#include <hyprland/src/desktop/state/ViewState.hpp>
+#include <hyprland/src/desktop/view/Group.hpp>
+#include <hyprland/src/desktop/view/window/Window.hpp>
+#include <hyprland/src/desktop/view/window/WindowGroupMembership.hpp>
 #include <hyprland/src/event/EventBus.hpp>
 #include <hyprland/src/managers/eventLoop/EventLoopManager.hpp>
 #include <hyprland/src/managers/fullscreen/FullscreenController.hpp>
@@ -230,6 +237,53 @@ CHyprlandUtils::WorkspaceInfo makeWorkspaceInfo(const PHLWORKSPACE &workspace) {
     info.isActive = isActiveOnAnyMonitor(workspace);
     info.hasFullscreen =
         Fullscreen::controller() && Fullscreen::controller()->hasFullscreen(workspace);
+    return info;
+}
+
+std::string windowAddress(const PHLWINDOW &window) {
+    return std::format("0x{:x}", reinterpret_cast<uintptr_t>(window.get()));
+}
+
+PHLWINDOW findWindow(std::string_view address) {
+    auto &views = Desktop::viewState();
+    if (!views || address.empty())
+        return nullptr;
+    return views->query().selector(std::format("address:{}", address)).runWindow();
+}
+
+CHyprlandUtils::WindowInfo makeWindowInfo(const PHLWINDOW &w) {
+    CHyprlandUtils::WindowInfo info;
+    info.address = windowAddress(w);
+    info.appClass = w->metadata().appID();
+    info.title = w->metadata().title();
+    if (w->m_workspace) {
+        info.workspace = toPluginID(w->m_workspace);
+        info.special = w->m_workspace->type() == Workspace::eWorkspaceType::SPECIAL;
+    }
+    if (const auto monitor = w->m_monitor.lock())
+        info.monitor = monitor->m_name;
+    const auto pos = w->position(Desktop::View::IGeometric::GEOMETRIC_GOAL);
+    const auto size = w->size(Desktop::View::IGeometric::GEOMETRIC_GOAL);
+    info.x = pos.x;
+    info.y = pos.y;
+    info.w = size.x;
+    info.h = size.y;
+    info.floating = w->isFloating();
+    info.pinned = (static_cast<uint32_t>(w->m_state) &
+                   static_cast<uint32_t>(Desktop::View::WINDOW_STATE_PINNED)) != 0;
+    if (Fullscreen::controller())
+        info.fullscreen =
+            static_cast<int>(Fullscreen::controller()->getFullscreenModes(w).internal);
+    if (w->grouping().group()) {
+        for (const auto &member : w->grouping().group()->windows())
+            info.group.push_back(windowAddress(member.lock()));
+    }
+    if (const auto &history = Desktop::History::windowTracker(); history) {
+        const auto &all = history->fullHistory();
+        for (size_t i = 0; i < all.size(); ++i)
+            if (all[i].lock() == w)
+                info.focus = static_cast<int>(all.size() - i - 1);
+    }
     return info;
 }
 
@@ -518,6 +572,49 @@ void CHyprlandUtils::releaseManagedWorkspaceRules() {
         (void)setWorkspacePersistent(id, false);
     }
     g_managedRules.clear();
+}
+
+std::optional<CHyprlandUtils::WindowInfo>
+CHyprlandUtils::getWindow(std::string_view address) const {
+    const auto window = findWindow(address);
+    if (!window)
+        return std::nullopt;
+    return makeWindowInfo(window);
+}
+
+std::optional<CHyprlandUtils::WindowInfo> CHyprlandUtils::getFocusedWindow() const {
+    const auto focus = Desktop::focusState();
+    if (!focus)
+        return std::nullopt;
+    const auto window = focus->window();
+    if (!window || !window->mapped())
+        return std::nullopt;
+    return makeWindowInfo(window);
+}
+
+bool CHyprlandUtils::moveWindowToWorkspace(std::string_view address, WorkspaceId workspace) const {
+    const auto window = findWindow(address);
+    const auto target = findWorkspace(workspace);
+    if (!window || !target)
+        return false;
+    return Config::Actions::moveToWorkspace(target, /*silent=*/true, window).has_value();
+}
+
+bool CHyprlandUtils::setWindowGeometry(std::string_view address, double x, double y, double w,
+                                       double h) const {
+    const auto window = findWindow(address);
+    if (!window)
+        return false;
+    const bool resized = Config::Actions::resize({w, h}, /*relative=*/false, window).has_value();
+    const bool moved = Config::Actions::move({x, y}, /*relative=*/false, window).has_value();
+    return resized && moved;
+}
+
+bool CHyprlandUtils::focusWindow(std::string_view address) const {
+    const auto window = findWindow(address);
+    if (!window)
+        return false;
+    return Config::Actions::focus(window).has_value();
 }
 
 std::vector<CHyprlandUtils::UserWorkspaceRule> CHyprlandUtils::getUserWorkspaceRules() const {

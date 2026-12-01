@@ -91,6 +91,12 @@ std::vector<const SSlot *> CDesktopModel::managedSlots() const {
     return out;
 }
 
+const SSlot *CDesktopModel::slotForLane(int lane) const {
+    const auto it = std::ranges::find_if(
+        m_slots, [&](const SSlot &slot) { return slot.managed && slot.lane == lane; });
+    return it == m_slots.end() ? nullptr : &*it;
+}
+
 const SSlot *CDesktopModel::slotForConnector(std::string_view connector) const {
     const auto it = std::ranges::find(m_slots, connector, &SSlot::connector);
     return it == m_slots.end() ? nullptr : &*it;

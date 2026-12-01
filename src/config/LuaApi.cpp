@@ -179,6 +179,86 @@ int switchImpl(lua_State *L) {
     return 0;
 }
 
+constexpr char MOVE_WINDOW[] = "move_window";
+
+/** @brief Optional number field @p key of the table at @p index. */
+Result<std::optional<double>> optionalNumber(lua_State *L, int index, const char *key) {
+    lua_getfield(L, index, key);
+    std::optional<double> value;
+    if (lua_type(L, -1) == LUA_TNUMBER)
+        value = lua_tonumber(L, -1);
+    const bool ok = lua_isnil(L, -1) || value;
+    lua_pop(L, 1);
+    if (!ok)
+        return fail(eErrorCode::BadArgument, std::format("option '{}' must be a number", key));
+    return value;
+}
+
+/** @brief hl.plugin.vdm.move_window(desktop, opts). */
+int moveWindowImpl(lua_State *L) {
+    int results = 0;
+    if (!inRuntimePhase(L, MOVE_WINDOW, results))
+        return results;
+    if (!lua_isinteger(L, 1))
+        return raise(L, MOVE_WINDOW, "desktop must be a desktop number");
+
+    SMoveRequest request;
+    request.desktop = static_cast<int>(lua_tointeger(L, 1));
+    if (!lua_isnoneornil(L, 2)) {
+        if (!lua_istable(L, 2))
+            return raise(L, MOVE_WINDOW, "opts must be a table");
+        if (auto ok = onlyKeys(L, 2, {"window", "slot", "output", "x", "y", "follow"}); !ok)
+            return raise(L, MOVE_WINDOW, ok.error().message);
+        auto window = optionalString(L, 2, "window");
+        auto output = optionalString(L, 2, "output");
+        auto slot = optionalNumber(L, 2, "slot");
+        auto x = optionalNumber(L, 2, "x");
+        auto y = optionalNumber(L, 2, "y");
+        for (const auto *error :
+             {window ? nullptr : &window.error(), output ? nullptr : &output.error(),
+              slot ? nullptr : &slot.error(), x ? nullptr : &x.error(), y ? nullptr : &y.error()})
+            if (error)
+                return raise(L, MOVE_WINDOW, error->message);
+        lua_getfield(L, 2, "follow");
+        const bool followOk = lua_isnil(L, -1) || lua_isboolean(L, -1);
+        request.follow = lua_toboolean(L, -1) != 0;
+        lua_pop(L, 1);
+        if (!followOk)
+            return raise(L, MOVE_WINDOW, "option 'follow' must be a boolean");
+        if (*slot && (**slot != static_cast<int>(**slot)))
+            return raise(L, MOVE_WINDOW, "option 'slot' must be an integer");
+        if (*slot && *output)
+            return raise(L, MOVE_WINDOW, "give either 'slot' or 'output', not both");
+        if (x->has_value() != y->has_value())
+            return raise(L, MOVE_WINDOW, "give 'x' and 'y' together");
+        request.window = *window;
+        request.output = *output;
+        if (*slot)
+            request.slot = static_cast<int>(**slot);
+        request.x = *x;
+        request.y = *y;
+    }
+
+    if (const auto result = CVirtualDesktopManager::getInstance().moveWindow(request); !result)
+        return raise(L, MOVE_WINDOW, result.error().message);
+    return 0;
+}
+
+constexpr char FOCUS_WINDOW[] = "focus_window";
+
+/** @brief hl.plugin.vdm.focus_window(address). */
+int focusWindowImpl(lua_State *L) {
+    int results = 0;
+    if (!inRuntimePhase(L, FOCUS_WINDOW, results))
+        return results;
+    if (lua_type(L, 1) != LUA_TSTRING)
+        return raise(L, FOCUS_WINDOW, "address must be a string");
+    if (const auto result = CVirtualDesktopManager::getInstance().focusWindow(lua_tostring(L, 1));
+        !result)
+        return raise(L, FOCUS_WINDOW, result.error().message);
+    return 0;
+}
+
 } // namespace
 
 void registerFunctions() {
@@ -187,6 +267,10 @@ void registerFunctions() {
         AppLog::logError("failed to register hl.plugin.vdm.desktops");
     if (!hypr.addLuaFunction(SWITCH, &entry<switchImpl, SWITCH>))
         AppLog::logError("failed to register hl.plugin.vdm.switch");
+    if (!hypr.addLuaFunction(MOVE_WINDOW, &entry<moveWindowImpl, MOVE_WINDOW>))
+        AppLog::logError("failed to register hl.plugin.vdm.move_window");
+    if (!hypr.addLuaFunction(FOCUS_WINDOW, &entry<focusWindowImpl, FOCUS_WINDOW>))
+        AppLog::logError("failed to register hl.plugin.vdm.focus_window");
 }
 
 void resetDeclarations() {

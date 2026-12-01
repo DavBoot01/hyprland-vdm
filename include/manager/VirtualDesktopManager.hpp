@@ -7,6 +7,7 @@
 
 #include "core/DesktopModel.hpp"
 #include "core/DesktopsConfig.hpp"
+#include "core/Geometry.hpp"
 #include "core/Layout.hpp"
 #include "core/WorkspaceScheme.hpp"
 #include "hypr/HyprlandUtils.hpp"
@@ -27,6 +28,16 @@ namespace VDM {
  *   via the CHyprlandUtils façade.
  * - Keeps the model in sync with Hyprland state when requested.
  */
+/** @brief Arguments of move_window / vdctl move. */
+struct SMoveRequest {
+    int desktop = 0;
+    std::optional<std::string> window; ///< Address; nullopt: the focused window.
+    std::optional<int> slot;           ///< Destination slot index…
+    std::optional<std::string> output; ///< …or output; neither: the window's slot.
+    std::optional<double> x, y;        ///< Floating only, relative to the destination output.
+    bool follow = false;               ///< Switch the destination group to the desktop.
+};
+
 class CVirtualDesktopManager {
 public:
     /** @brief Singleton access. */
@@ -83,6 +94,19 @@ public:
      */
     std::string toString(bool detailed = false) const;
 
+    /**
+     * @brief Moves a window to a desktop, on its own slot or the given one.
+     *
+     * Floating windows keep their position relative to the output (scaled), or go to x/y.
+     */
+    Result<void> moveWindow(const SMoveRequest &request);
+
+    /**
+     * @brief Focuses a window, first switching its group to the window's desktop when that
+     *        desktop is not shown. The only operation that moves focus to another output.
+     */
+    Result<void> focusWindow(const std::string &address);
+
 private:
     CVirtualDesktopManager() = default;
     ~CVirtualDesktopManager() = default;
@@ -117,6 +141,13 @@ private:
     /** @brief Creates (or adopts) a managed workspace, persistent and on @p connector. */
     void ensureWorkspace(Scheme::WorkspaceId id, const std::string &connector,
                          const std::string &name);
+
+    /** @brief The window @p address names (canonical form), or the focused one. */
+    Result<CHyprlandUtils::WindowInfo>
+    resolveWindow(const std::optional<std::string> &address) const;
+
+    /** @brief Output rectangle of @p connector, logical pixels. */
+    std::optional<SRect> outputRect(const std::string &connector) const;
 
     /** @brief Rebuilds the legacy CLayout bindings from the model. */
     void rebuildLayout(const std::vector<CHyprlandUtils::MonitorInfo> &monitors);

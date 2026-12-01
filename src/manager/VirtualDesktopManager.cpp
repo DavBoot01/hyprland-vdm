@@ -214,6 +214,120 @@ Result<bool> CVirtualDesktopManager::switchDesktop(const SDesktopTarget &target,
     return true;
 }
 
+Result<CHyprlandUtils::WindowInfo>
+CVirtualDesktopManager::resolveWindow(const std::optional<std::string> &address) const {
+    if (!address) {
+        if (auto focused = m_hypr->getFocusedWindow())
+            return *focused;
+        return fail(eErrorCode::NotFound, "no window has focus");
+    }
+    const auto canonical = normalizeAddress(*address);
+    if (!canonical)
+        return fail(eErrorCode::BadArgument, std::format("'{}' is not a window address", *address));
+    if (auto window = m_hypr->getWindow(*canonical))
+        return *window;
+    return fail(eErrorCode::NotFound, std::format("no window {}", *canonical));
+}
+
+std::optional<SRect> CVirtualDesktopManager::outputRect(const std::string &connector) const {
+    const auto info = m_hypr->getMonitorInfo(connector);
+    if (!info)
+        return std::nullopt;
+    return SRect{static_cast<double>(info->x), static_cast<double>(info->y),
+                 static_cast<double>(info->width), static_cast<double>(info->height)};
+}
+
+Result<void> CVirtualDesktopManager::moveWindow(const SMoveRequest &request) {
+    if (!m_hypr || !m_configApplied || m_model.slots().empty())
+        return fail(eErrorCode::NotReady, "the plugin has not set up its desktops yet");
+    if (request.desktop < 1 || request.desktop > m_model.count())
+        return fail(eErrorCode::NotFound,
+                    std::format("no desktop {} (there are {})", request.desktop, m_model.count()));
+
+    const auto window = resolveWindow(request.window);
+    if (!window)
+        return std::unexpected(window.error());
+
+    // Destination slot: the given one, else the window's own, else the focused output's.
+    const SSlot *destination = nullptr;
+    if (request.slot) {
+        if (*request.slot < 0 || static_cast<size_t>(*request.slot) >= m_model.slots().size())
+            return fail(eErrorCode::NotFound, std::format("no slot {}", *request.slot));
+        destination = &m_model.slots()[static_cast<size_t>(*request.slot)];
+    } else if (request.output) {
+        destination = m_model.slotForConnector(*request.output);
+        if (!destination)
+            return fail(eErrorCode::NotFound, std::format("no output named '{}'", *request.output));
+    } else {
+        if (const auto location = m_model.locate(window->workspace); location && !window->special)
+            destination = m_model.slotForLane(location->lane);
+        if (!destination)
+            if (const auto focused = m_hypr->getFocusedMonitorName())
+                destination = m_model.slotForConnector(*focused);
+        if (!destination)
+            destination = &m_model.slots().front();
+    }
+    if (!destination->managed)
+        return fail(eErrorCode::NotApplicable,
+                    std::format("output '{}' is not managed", destination->connector));
+
+    const auto id = m_model.workspaceId(request.desktop, *destination);
+    ensureWorkspace(id, destination->connector,
+                    m_model.workspaceName(request.desktop, *destination));
+    if (window->workspace != id && !m_hypr->moveWindowToWorkspace(window->address, id))
+        return fail(eErrorCode::Internal,
+                    std::format("cannot move {} to workspace {}", window->address, id));
+
+    if (window->floating) {
+        const SRect rect{window->x, window->y, window->w, window->h};
+        const auto to = outputRect(destination->connector);
+        const auto from = outputRect(window->monitor);
+        std::optional<SRect> placed;
+        if (to && request.x && request.y)
+            placed = placeOnOutput(rect, *to, *request.x, *request.y);
+        else if (to && from && window->monitor != destination->connector)
+            placed = carryToOutput(rect, *from, *to);
+        if (placed &&
+            !m_hypr->setWindowGeometry(window->address, placed->x, placed->y, placed->w, placed->h))
+            AppLog::logWarn(std::format("move: cannot place floating window {}", window->address));
+    }
+
+    AppLog::logInfo(std::format("move: window {} to desktop {} on {}", window->address,
+                                request.desktop, destination->connector));
+
+    if (request.follow && !destination->group.empty()) {
+        if (auto switched = switchDesktop(SDesktopTarget::desktop(request.desktop),
+                                          destination->group, std::nullopt);
+            !switched)
+            return std::unexpected(switched.error());
+    }
+    return {};
+}
+
+Result<void> CVirtualDesktopManager::focusWindow(const std::string &address) {
+    if (!m_hypr || !m_configApplied)
+        return fail(eErrorCode::NotReady, "the plugin has not set up its desktops yet");
+    const auto window = resolveWindow(address);
+    if (!window)
+        return std::unexpected(window.error());
+
+    // On a hidden desktop of a group: show the whole desktop first, then focus.
+    if (const auto location = m_model.locate(window->workspace); location && !window->special) {
+        const auto *slot = m_model.slotForLane(location->lane);
+        if (slot && !slot->group.empty() &&
+            location->desktop != m_model.activeDesktop(slot->group)) {
+            if (auto switched = switchDesktop(SDesktopTarget::desktop(location->desktop),
+                                              slot->group, std::nullopt);
+                !switched)
+                return std::unexpected(switched.error());
+        }
+    }
+
+    if (!m_hypr->focusWindow(window->address))
+        return fail(eErrorCode::Internal, std::format("cannot focus {}", window->address));
+    return {};
+}
+
 std::string CVirtualDesktopManager::toString(bool detailed) const {
     return detailed ? m_layout.toStringDetailed(false) : m_layout.toString(false);
 }

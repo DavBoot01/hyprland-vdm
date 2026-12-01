@@ -393,6 +393,75 @@ if [ "$TEST_WINDOWS" -eq 1 ]; then
     vdm 'switch(1)' >/dev/null
 fi
 
+section "window operations"
+if [ "$TEST_WINDOWS" -eq 1 ]; then
+    win_json() { hcj clients | jq -c --arg a "$1" '.[] | select(.address == $a)'; }
+    win_ws() { win_json "$1" | jq -r .workspace.id; }
+    expect_win_ws() { # expect_win_ws <description> <address> <workspace>
+        wait_for "$1" "[ \"\$(win_ws $2)\" = '$3' ]" 2
+        check "$1 → workspace $3 ($(win_ws "$2"))" test "$(win_ws "$2")" = "$3"
+    }
+    mon_json() { hcj monitors | jq -c --arg m "$1" '.[] | select(.name == $m)'; }
+    # The window on 102 is neither maximized nor fullscreen (Hyprland refuses to move those).
+    W=$(hcj clients | jq -r '[.[] | select(.workspace.id == 102)][0].address')
+    info "test window $W (workspace 102)"
+
+    vdm "move_window(3, { window = \"$W\" })" >/dev/null
+    expect_win_ws "move by address stays on its slot" "$W" 103
+    vdm "move_window(2, { window = \"${W#0x}\", output = \"WAYLAND-2\" })" >/dev/null
+    expect_win_ws "move to an output (address without 0x)" "$W" 102
+    vdm "move_window(4, { window = \"$W\", slot = 2 })" >/dev/null
+    expect_win_ws "move to a slot" "$W" 204
+    vdm 'switch(1)' >/dev/null
+    vdm "move_window(5, { window = \"$W\", slot = 1, follow = true })" >/dev/null
+    expect_win_ws "move with follow" "$W" 105
+    expect_shown "follow switches the destination group" "5,105,205"
+    vdm 'switch(1)' >/dev/null
+
+    # Floating: relative position kept across outputs of different size, or x/y.
+    # Made floating while shown: dispatchers ignore windows on hidden workspaces.
+    vdm "move_window(1, { window = \"$W\", slot = 0 })" >/dev/null
+    expect_win_ws "back on a shown workspace" "$W" 1
+    for mode in maximized fullscreen; do # Hyprland refuses to move or resize those
+        hc dispatch "hl.dsp.window.fullscreen({ action = \"unset\", mode = \"$mode\", window = \"address:$W\" })" >/dev/null
+    done
+    hc dispatch "hl.dsp.window.float({ action = \"set\", window = \"address:$W\" })" >/dev/null
+    hc dispatch "hl.dsp.window.resize({ x = 400, y = 300, window = \"address:$W\" })" >/dev/null
+    wait_for "400x300 floating window" "win_json $W | jq -e '.floating and .size == [400,300]' >/dev/null"
+    vdm "move_window(1, { window = \"$W\", slot = 0, x = 192, y = 108 })" >/dev/null
+    expect_win_ws "floating move with x/y" "$W" 1
+    at=$(win_json "$W" | jq -c .at)
+    check "floating window at x/y relative to WAYLAND-1 ($at)" test "$at" = "[192,108]"
+    m1=$(mon_json WAYLAND-1) m2=$(mon_json WAYLAND-2)
+    vdm "move_window(1, { window = \"$W\", slot = 1 })" >/dev/null
+    expect_win_ws "floating move to another output" "$W" 101
+    rel=$(jq -n --argjson w "$(win_json "$W")" --argjson m "$m2" \
+        '[(($w.at[0] - $m.x) / $m.width * 100 | round), (($w.at[1] - $m.y) / $m.height * 100 | round)]' | tr -d ' \n')
+    check "floating window keeps its relative position, 10%/10% ($rel)" test "$rel" = "[10,10]"
+    hc dispatch "hl.dsp.window.float({ action = \"unset\", window = \"address:$W\" })" >/dev/null
+
+    # Focus a window on a hidden desktop: its group switches, then it gets focus.
+    vdm "move_window(3, { window = \"$W\", slot = 1 })" >/dev/null
+    expect_win_ws "window parked on desktop 3" "$W" 103
+    vdm 'switch(1)' >/dev/null
+    vdm "focus_window(\"$W\")" >/dev/null
+    expect_shown "focus_window shows the window's desktop" "3,103,203"
+    check "focus_window gives the window focus" jqok --arg a "$W" '.address == $a' <<<"$(hcj activewindow)"
+
+    for call in "move_window(2, { window = \"0x1\" })|no window 0x1" "move_window(2, { window = \"zz\" })|not a window address" \
+        "move_window(2, { window = \"$W\", output = \"NOPE-1\" })|no output named" "move_window(2, { window = \"$W\", slot = 9 })|no slot 9" \
+        "move_window(9, { window = \"$W\" })|no desktop 9" "move_window(2, { window = \"$W\", x = 1 })|together" \
+        "focus_window(\"0x1\")|no window 0x1"; do
+        out=$(vdm "${call%%|*}")
+        check "${call%%|*} fails (${out:0:70})" grep -q "${call#*|}" <<<"$out"
+    done
+    expect_win_ws "failed moves change nothing" "$W" 103
+
+    vdm "move_window(2, { window = \"$W\", slot = 1 })" >/dev/null
+    expect_win_ws "test window back home" "$W" 102
+    vdm 'switch(1)' >/dev/null
+fi
+
 section "config reload"
 log_mark
 hc reload >/dev/null
