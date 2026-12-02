@@ -2,7 +2,7 @@
 
 hyprland-vdm is configured in Hyprland's Lua configuration (`hyprland.lua`), through the functions it registers under `hl.plugin.vdm`. The configuration is the only source of truth: everything is rebuilt on every reload. How the options work together is explained in [design.md](design.md).
 
-> **Status (v0.3).** Every option on this page works. The sections below say since when each part is available.
+> **Status (v0.4).** Every option on this page works. The sections below say since when each part is available.
 
 ## Loading the plugin
 
@@ -52,8 +52,8 @@ if hl.plugin.vdm then
     hl.bind("SUPER + CTRL + right", function() vdm.switch("next") end)
     hl.bind("SUPER + CTRL + left",  function() vdm.switch("prev") end)
 
-    -- Open Thunderbird on desktop 4 of the first monitor.
-    hl.window_rule({ match = { class = "thunderbird" }, workspace = tostring(vdm.workspace(4, 0)) })
+    -- Open Thunderbird on desktop 4 of the first monitor (see Application rules).
+    vdm.app_rule({ match = { class = "thunderbird" }, desktop = 4, slot = 0 })
 end
 ```
 
@@ -253,3 +253,35 @@ vdm.desktops({ swipe = { fingers = 3, distance = 300, invert = false } })
 | `invert` | boolean | `false` | Swap the meaning of left and right. |
 
 Remove Hyprland's own workspace swipe gestures with the same number of fingers: they would move single monitors to workspaces outside the plugin's range.
+
+## Application rules
+
+*Available from v0.4.*
+
+`vdm.app_rule(spec)`, any number of times, only from the configuration file, after `vdm.desktops` and the `vdm.output` declarations it names. Each rule opens matching windows on a desktop:
+
+| Field | Type | Default | Notes |
+|---|---|---|---|
+| `match` | table | required | Hyprland match properties, as in `hl.window_rule`: `class`, `title`, `initial_class`, `initial_title`, `tag`, `xwayland`, … Values are strings (regular expressions where Hyprland uses them), booleans or integers. |
+| `desktop` | integer | required | `1 … count`. |
+| `slot` | integer | — | The slot using lane `slot` (`0 … max_slots − 1`). |
+| `output` | string | — | A `vdm.output` name (resolved through the active profile) or a connector. |
+| `group` | string | — | The first slot of the group. |
+| `follow` | boolean | `false` | Switch the group to the desktop when the window opens; otherwise the window opens without changing anything. |
+| `name` | string | `"rule <n>"` | Shown by `vdrules`; unique. |
+
+Give at most one of `slot`, `output` and `group`. Without any, the window opens on the desktop of the output that has keyboard focus. A static output has only desktop 1, so a rule that targets it uses that one. When the target has no managed slot at the moment (output not connected, empty group), the window goes to the first slot of group `main`.
+
+```lua
+vdm.app_rule({ match = { class = "thunderbird" },      desktop = 4, output = "laptop" })
+vdm.app_rule({ match = { class = "^(Slack|discord)$" }, desktop = 4, group = "work" })
+vdm.app_rule({ match = { initial_title = "Spotify" }, desktop = 5, follow = true })
+```
+
+The rules are real Hyprland window rules, installed after your configuration: their workspace wins over a `workspace` or `monitor` set by `hl.window_rule` for the same window, and every other effect of your rules still applies. They act when a window opens; `hyprctl vdctl apply_rules` (or `vdm.apply_rules()`) moves the windows already open. `hyprctl vdrules` shows each rule and where it places windows now.
+
+To launch an application on a desktop from a keybind, use `vdm.exec(command, { desktop, slot | output | group, follow })`: the windows of that process open there, whatever the rules say. Applications that hand the launch to an instance already running (most browsers) open their window in that instance, which the placement does not reach.
+
+```lua
+hl.bind("SUPER + M", function() vdm.exec("thunderbird", { desktop = 4, output = "laptop", follow = true }) end)
+```
