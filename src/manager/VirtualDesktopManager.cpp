@@ -797,6 +797,33 @@ Result<void> CVirtualDesktopManager::focusWindow(const std::string &address) {
     return {};
 }
 
+Result<void> CVirtualDesktopManager::swapWindows(const std::string &a, const std::string &b) {
+    if (!m_hypr || !m_configApplied)
+        return fail(eErrorCode::NotReady, "the plugin has not set up its desktops yet");
+    const auto first = resolveWindow(a);
+    if (!first)
+        return std::unexpected(first.error());
+    const auto second = resolveWindow(b);
+    if (!second)
+        return std::unexpected(second.error());
+    if (first->address == second->address)
+        return {};
+    for (const auto *w : {&*first, &*second}) {
+        if (w->floating)
+            return fail(eErrorCode::NotApplicable, std::format("{} is floating", w->address));
+        if (w->fullscreen != 0)
+            return fail(eErrorCode::NotApplicable,
+                        std::format("{} is fullscreen or maximized", w->address));
+        if (w->special || !m_model.locate(w->workspace))
+            return fail(eErrorCode::NotApplicable,
+                        std::format("{} is not on a workspace of the plugin", w->address));
+    }
+    if (!m_hypr->swapWindows(first->address, second->address))
+        return fail(eErrorCode::Internal, "Hyprland could not swap the windows");
+    AppLog::logInfo(std::format("swap: {} and {}", first->address, second->address));
+    return {};
+}
+
 Result<void> CVirtualDesktopManager::renameDesktop(int desktop, const std::string &name) {
     if (!m_hypr || !m_configApplied)
         return fail(eErrorCode::NotReady, "the plugin has not set up its desktops yet");
@@ -833,8 +860,7 @@ Result<void> CVirtualDesktopManager::execute(const SVdctlCommand &command) {
             } else if constexpr (std::is_same_v<T, SFocusCommand>) {
                 return focusWindow(c.window);
             } else {
-                return fail(eErrorCode::NotApplicable,
-                            "swapping windows is not available yet (planned for v0.3)");
+                return swapWindows(c.window, c.with);
             }
         },
         command);

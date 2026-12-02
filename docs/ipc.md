@@ -2,7 +2,7 @@
 
 This is the reference for applications that talk to hyprland-vdm: shells such as yk-qshell, bars and scripts. It covers commands, queries, events and how to keep a client in sync. The concepts (desktops, slots, groups, lanes) are explained in [design.md](design.md).
 
-> **Status.** The interface (API version 1) is complete except `vdctl swap`, which answers `not_applicable` until v0.3.
+> **Status.** The interface (API version 1) is complete.
 
 ## Contents
 

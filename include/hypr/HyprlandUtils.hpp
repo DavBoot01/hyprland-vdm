@@ -281,6 +281,12 @@ public:
     /** @brief Sets a floating window's position and size (layout coordinates). */
     bool setWindowGeometry(std::string_view address, double x, double y, double w, double h) const;
 
+    /**
+     * @brief Exchanges the places of two windows in the layout, on the same workspace or on
+     *        different ones, as Hyprland's swapwindow does but without moving the cursor.
+     */
+    bool swapWindows(std::string_view a, std::string_view b) const;
+
     /** @brief Gives a window keyboard focus, as Hyprland's focuswindow does. */
     bool focusWindow(std::string_view address) const;
 

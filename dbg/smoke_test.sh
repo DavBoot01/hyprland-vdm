@@ -373,7 +373,7 @@ expect_shown "vdctl JSON switch next" "4,104,204"
 
 for case in 'switch 9|not_found' 'switch 1 output=NOPE-1|not_found' 'move 2 window=0x1|not_found' \
     'move 2 window=zz|bad_argument' 'jump 2|bad_argument' 'switch 1 group=a output=b|bad_argument' \
-    'profile auto|ok' 'profile nope|not_found' 'swap window=0x1 with=0x2|not_applicable' \
+    'profile auto|ok' 'profile nope|not_found' 'swap window=0x1 with=0x2|not_found' \
     '{"op":"move","desktop":"2"}|bad_argument' '{"op":"focus","window":"0x1"}|not_found'; do
     # shellcheck disable=SC2086
     out=$(hcj vdctl ${case%%|*})
@@ -678,6 +678,33 @@ if [ "$TEST_WINDOWS" -eq 1 ]; then
     vdm "move_window(2, { window = \"$W\", slot = 1 })" >/dev/null
     expect_win_ws "test window back home" "$W" 102
     vdm 'switch(1)' >/dev/null
+
+    # Swap: A on workspace 1, B = W on 102, C on 2 (maximized).
+    A=$(hcj clients | jq -r '[.[] | select(.workspace.id == 1)][0].address')
+    C=$(hcj clients | jq -r '[.[] | select(.workspace.id == 2)][0].address')
+    cursor_before=$(cursor)
+    out=$(hc vdctl swap window=$A with=$W)
+    check "swap answers ok ($out)" test "$out" = ok
+    expect_win_ws "swap across workspaces: A takes B's place" "$A" 102
+    expect_win_ws "and B takes A's place" "$W" 1
+    check "the cursor does not move" test "$(cursor)" = "$cursor_before"
+    vdm "swap_windows(\"$A\", \"$W\")" >/dev/null
+    expect_win_ws "swapped back (Lua)" "$A" 1
+    vdm "move_window(1, { window = \"$W\", slot = 0 })" >/dev/null
+    expect_win_ws "B joins A on workspace 1" "$W" 1
+    at_a=$(win_json "$A" | jq -c .at) at_b=$(win_json "$W" | jq -c .at)
+    hc vdctl swap window=$A with=$W >/dev/null
+    wait_for "positions exchanged" "[ \"\$(win_json $A | jq -c .at)\" = '$at_b' ]" 2
+    check "swap on one workspace exchanges positions ($at_a ↔ $at_b)" \
+        test "$(win_json "$A" | jq -c .at)|$(win_json "$W" | jq -c .at)" = "$at_b|$at_a"
+    check "a maximized window cannot be swapped" jqok '.code == "not_applicable"' <<<"$(hcj vdctl swap window=$A with=$C)"
+    hc dispatch "hl.dsp.window.float({ action = \"set\", window = \"address:$W\" })" >/dev/null
+    wait_for "W floating" "win_json $W | jq -e .floating >/dev/null"
+    check "a floating window cannot be swapped" jqok '.code == "not_applicable"' <<<"$(hcj vdctl swap window=$A with=$W)"
+    hc dispatch "hl.dsp.window.float({ action = \"unset\", window = \"address:$W\" })" >/dev/null
+    check "a window with itself is a no-op" test "$(hc vdctl swap window=$A with=$A)" = ok
+    vdm "move_window(2, { window = \"$W\", slot = 1 })" >/dev/null
+    expect_win_ws "B back home" "$W" 102
 fi
 
 section "notifications"

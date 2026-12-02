@@ -112,6 +112,14 @@ public:
      */
     Result<void> focusWindow(const std::string &address);
 
+    /**
+     * @brief Exchanges two tiled windows on managed workspaces (same or different workspace).
+     *
+     * Errors: unknown or malformed address; a floating, fullscreen or maximized window, or one
+     * on an unmanaged or special workspace (not_applicable). A window with itself: nothing.
+     */
+    Result<void> swapWindows(const std::string &a, const std::string &b);
+
     /** @brief Renames a desktop and its workspaces on every lane, until the next reload. */
     Result<void> renameDesktop(int desktop, const std::string &name);
 

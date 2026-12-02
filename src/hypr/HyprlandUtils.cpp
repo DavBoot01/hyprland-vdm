@@ -26,6 +26,7 @@
 #include <hyprland/src/desktop/view/window/WindowGroupMembership.hpp>
 #include <hyprland/src/event/EventBus.hpp>
 #include <hyprland/src/ipc/s2/S2.hpp>
+#include <hyprland/src/layout/LayoutManager.hpp>
 #include <hyprland/src/managers/eventLoop/EventLoopManager.hpp>
 #include <hyprland/src/managers/eventLoop/EventLoopTimer.hpp>
 #include <hyprland/src/managers/fullscreen/FullscreenController.hpp>
@@ -669,6 +670,15 @@ bool CHyprlandUtils::setWindowGeometry(std::string_view address, double x, doubl
     const bool resized = Config::Actions::resize({w, h}, /*relative=*/false, window).has_value();
     const bool moved = Config::Actions::move({x, y}, /*relative=*/false, window).has_value();
     return resized && moved;
+}
+
+bool CHyprlandUtils::swapWindows(std::string_view a, std::string_view b) const {
+    const auto first = findWindow(a);
+    const auto second = findWindow(b);
+    if (!first || !second || !g_layoutManager)
+        return false;
+    g_layoutManager->switchTargets(first->layoutTarget(), second->layoutTarget(), true);
+    return true;
 }
 
 bool CHyprlandUtils::focusWindow(std::string_view address) const {
