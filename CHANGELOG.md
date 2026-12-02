@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.3.0 — unreleased
+
+- Manual profile selection: `vdctl profile <name|auto>` and `vdm.use_profile`. Only a profile whose outputs are all connected can be forced; the choice survives reloads while it still applies and is dropped when a display is connected or disconnected. Queries and events report `forced`.
+- Swap of tiled windows: `vdctl swap window=… with=…` and `vdm.swap_windows`, on the same or different workspaces, without moving the cursor; floating, fullscreen and maximized windows answer `not_applicable`.
+- Touchpad swipe between desktops (`vdm.desktops{ swipe = { fingers, distance, invert } }`): a horizontal swipe on a managed output switches its group to the next or previous desktop; vertical swipes and other finger counts are left to Hyprland.
+
 ## v0.2.0 — unreleased
 
 Monitor profiles: the plugin recognises the connected displays and applies a matching layout, replacing kanshi.

@@ -373,7 +373,7 @@ expect_shown "vdctl JSON switch next" "4,104,204"
 
 for case in 'switch 9|not_found' 'switch 1 output=NOPE-1|not_found' 'move 2 window=0x1|not_found' \
     'move 2 window=zz|bad_argument' 'jump 2|bad_argument' 'switch 1 group=a output=b|bad_argument' \
-    'profile auto|not_applicable' 'swap window=0x1 with=0x2|not_applicable' \
+    'profile auto|ok' 'profile nope|not_found' 'swap window=0x1 with=0x2|not_found' \
     '{"op":"move","desktop":"2"}|bad_argument' '{"op":"focus","window":"0x1"}|not_found'; do
     # shellcheck disable=SC2086
     out=$(hcj vdctl ${case%%|*})
@@ -678,6 +678,33 @@ if [ "$TEST_WINDOWS" -eq 1 ]; then
     vdm "move_window(2, { window = \"$W\", slot = 1 })" >/dev/null
     expect_win_ws "test window back home" "$W" 102
     vdm 'switch(1)' >/dev/null
+
+    # Swap: A on workspace 1, B = W on 102, C on 2 (maximized).
+    A=$(hcj clients | jq -r '[.[] | select(.workspace.id == 1)][0].address')
+    C=$(hcj clients | jq -r '[.[] | select(.workspace.id == 2)][0].address')
+    cursor_before=$(cursor)
+    out=$(hc vdctl swap window=$A with=$W)
+    check "swap answers ok ($out)" test "$out" = ok
+    expect_win_ws "swap across workspaces: A takes B's place" "$A" 102
+    expect_win_ws "and B takes A's place" "$W" 1
+    check "the cursor does not move" test "$(cursor)" = "$cursor_before"
+    vdm "swap_windows(\"$A\", \"$W\")" >/dev/null
+    expect_win_ws "swapped back (Lua)" "$A" 1
+    vdm "move_window(1, { window = \"$W\", slot = 0 })" >/dev/null
+    expect_win_ws "B joins A on workspace 1" "$W" 1
+    at_a=$(win_json "$A" | jq -c .at) at_b=$(win_json "$W" | jq -c .at)
+    hc vdctl swap window=$A with=$W >/dev/null
+    wait_for "positions exchanged" "[ \"\$(win_json $A | jq -c .at)\" = '$at_b' ]" 2
+    check "swap on one workspace exchanges positions ($at_a ↔ $at_b)" \
+        test "$(win_json "$A" | jq -c .at)|$(win_json "$W" | jq -c .at)" = "$at_b|$at_a"
+    check "a maximized window cannot be swapped" jqok '.code == "not_applicable"' <<<"$(hcj vdctl swap window=$A with=$C)"
+    hc dispatch "hl.dsp.window.float({ action = \"set\", window = \"address:$W\" })" >/dev/null
+    wait_for "W floating" "win_json $W | jq -e .floating >/dev/null"
+    check "a floating window cannot be swapped" jqok '.code == "not_applicable"' <<<"$(hcj vdctl swap window=$A with=$W)"
+    hc dispatch "hl.dsp.window.float({ action = \"unset\", window = \"address:$W\" })" >/dev/null
+    check "a window with itself is a no-op" test "$(hc vdctl swap window=$A with=$A)" = ok
+    vdm "move_window(2, { window = \"$W\", slot = 1 })" >/dev/null
+    expect_win_ws "B back home" "$W" 102
 fi
 
 section "notifications"
@@ -817,6 +844,38 @@ check "vdm.workspace of an output with its own lane" test "$(vdm 'workspace(4, "
 extra_config "$PROFILE_CONFIG"
 reload_config
 wait_for "trio again" '[ "$(mon_field WAYLAND-3 .disabled)" = true ]' 5
+
+# Manual profile selection.
+extra_config "$PROFILE_CONFIG"'
+vdm.profile("duo", { outputs = { { output = "one", position = "0x0" }, { output = "two" } } })
+vdm.output("ghost", { connector = "WAYLAND-9" })
+vdm.profile("absent", { outputs = { { output = "one" }, { output = "ghost" } } })'
+reload_config
+events_start
+out=$(hcj vdctl profile duo)
+check "vdctl profile duo answers ok ($out)" jqok '.ok == true' <<<"$out"
+expect_vdm_event "forced profile reported in vdm.profile" profile '.name == "duo" and .forced == true and .kind == "partial"'
+events_stop
+check "vdstatus reports the forced profile" jqok '.profile == {"name":"duo","kind":"partial","forced":true}' <<<"$(hcj vdstatus)"
+wait_for "WAYLAND-3 extended" '[ "$(mon_field WAYLAND-3 .disabled)" = false ]' 5
+check "WAYLAND-3 is an extra output of duo, extended" test "$(mon_field WAYLAND-3 .disabled)" = false
+reload_config
+check "the forcing survives a reload" jqok '.profile.forced == true and .profile.name == "duo"' <<<"$(hcj vdstatus)"
+check "a profile with a missing output → not_applicable" jqok '.code == "not_applicable"' <<<"$(hcj vdctl profile absent)"
+check "an unknown profile → not_found" jqok '.code == "not_found"' <<<"$(hcj vdctl profile nope)"
+check "still duo after the refusals" jqok '.profile.name == "duo"' <<<"$(hcj vdstatus)"
+vdm 'use_profile("auto")' >/dev/null
+check "use_profile(\"auto\") goes back to trio" jqok '.profile == {"name":"trio","kind":"exact","forced":false}' <<<"$(hcj vdstatus)"
+hc vdctl profile duo >/dev/null
+hc output create wayland >/dev/null
+wait_for "forcing dropped by a connection" "hcj vdstatus | jq -e '.profile.forced == false' >/dev/null" 5
+check "connecting a display drops the forcing" jqok '.profile.forced == false and .profile.name == "trio"' <<<"$(hcj vdstatus)"
+added=$(hcj monitors all | jq -r '.[].name' | grep -vE '^WAYLAND-[123]$' | head -1)
+hc output remove "$added" >/dev/null
+wait_for "back to 3" '[ "$(hcj monitors all | jq length)" -eq 3 ]' 5
+extra_config "$PROFILE_CONFIG"
+reload_config
+wait_for "trio exact" "hcj vdstatus | jq -e '.profile.kind == \"exact\"' >/dev/null" 5
 
 # A dock: two displays in a burst give one profile change, and so does unplugging them.
 profile_events() { vdm_events | grep -c '^vdm.profile>>'; }

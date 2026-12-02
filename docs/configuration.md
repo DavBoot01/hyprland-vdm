@@ -2,7 +2,7 @@
 
 hyprland-vdm is configured in Hyprland's Lua configuration (`hyprland.lua`), through the functions it registers under `hl.plugin.vdm`. The configuration is the only source of truth: everything is rebuilt on every reload. How the options work together is explained in [design.md](design.md).
 
-> **Status (v0.2).** Every option on this page works except `swipe`, which arrives in v0.3. The sections below say since when each part is available.
+> **Status (v0.3).** Every option on this page works. The sections below say since when each part is available.
 
 ## Loading the plugin
 

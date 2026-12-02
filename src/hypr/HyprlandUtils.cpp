@@ -26,9 +26,11 @@
 #include <hyprland/src/desktop/view/window/WindowGroupMembership.hpp>
 #include <hyprland/src/event/EventBus.hpp>
 #include <hyprland/src/ipc/s2/S2.hpp>
+#include <hyprland/src/layout/LayoutManager.hpp>
 #include <hyprland/src/managers/eventLoop/EventLoopManager.hpp>
 #include <hyprland/src/managers/eventLoop/EventLoopTimer.hpp>
 #include <hyprland/src/managers/fullscreen/FullscreenController.hpp>
+#include <hyprland/src/managers/input/InputManager.hpp>
 #include <hyprland/src/output/Monitor.hpp>
 #include <hyprland/src/state/MonitorState.hpp>
 #include <hyprland/src/state/workspace/PlacementController.hpp>
@@ -72,6 +74,9 @@ bool removePluginMonitorRules() {
     g_pluginMonitorRules.clear();
     return removed;
 }
+
+// True while the plugin replays a swipe to Hyprland: its own handlers stay out of the way.
+bool g_replayingSwipe = false;
 
 // Lua events registered by the plugin, by name.
 std::unordered_map<std::string, SP<Event::CEventBus::CCustomEvent>> g_luaEvents;
@@ -671,6 +676,15 @@ bool CHyprlandUtils::setWindowGeometry(std::string_view address, double x, doubl
     return resized && moved;
 }
 
+bool CHyprlandUtils::swapWindows(std::string_view a, std::string_view b) const {
+    const auto first = findWindow(a);
+    const auto second = findWindow(b);
+    if (!first || !second || !g_layoutManager)
+        return false;
+    g_layoutManager->switchTargets(first->layoutTarget(), second->layoutTarget(), true);
+    return true;
+}
+
 bool CHyprlandUtils::focusWindow(std::string_view address) const {
     const auto window = findWindow(address);
     if (!window)
@@ -865,6 +879,41 @@ CHyprSignalListener CHyprlandUtils::onOutputLayoutChanged(std::function<void()> 
     if (!bus || !callback)
         return nullptr;
     return bus->m_events.monitor.layoutChanged.listen(std::move(callback));
+}
+
+std::vector<CHyprSignalListener> CHyprlandUtils::onSwipe(SwipeHandlers handlers) const {
+    auto &bus = Event::bus();
+    if (!bus)
+        return {};
+    auto &swipe = bus->m_events.gesture.swipe;
+    std::vector<CHyprSignalListener> l;
+    l.push_back(swipe.begin.listen(
+        [h = handlers](IPointer::SSwipeBeginEvent e, Event::SCallbackInfo &info) {
+            if (!g_replayingSwipe && h.begin && h.begin(e.fingers))
+                info.cancelled = true;
+        }));
+    l.push_back(swipe.update.listen(
+        [h = handlers](IPointer::SSwipeUpdateEvent e, Event::SCallbackInfo &info) {
+            if (!g_replayingSwipe && h.update && h.update(e.delta.x, e.delta.y))
+                info.cancelled = true;
+        }));
+    l.push_back(
+        swipe.end.listen([h = handlers](IPointer::SSwipeEndEvent e, Event::SCallbackInfo &info) {
+            if (!g_replayingSwipe && h.end && h.end(e.cancelled))
+                info.cancelled = true;
+        }));
+    return l;
+}
+
+void CHyprlandUtils::replaySwipe(unsigned fingers,
+                                 const std::vector<std::pair<double, double>> &updates) const {
+    if (!g_pInputManager)
+        return;
+    g_replayingSwipe = true;
+    g_pInputManager->onSwipeBegin({.timeMs = 0, .fingers = fingers});
+    for (const auto &[dx, dy] : updates)
+        g_pInputManager->onSwipeUpdate({.timeMs = 0, .fingers = fingers, .delta = {dx, dy}});
+    g_replayingSwipe = false;
 }
 
 void CHyprlandUtils::postSocket2(const std::string &event, const std::string &data) const {

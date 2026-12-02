@@ -12,6 +12,7 @@
 #include "core/Layout.hpp"
 #include "core/MonitorConfig.hpp"
 #include "core/Selection.hpp"
+#include "core/Swipe.hpp"
 #include "core/WorkspaceScheme.hpp"
 #include "hypr/HyprlandUtils.hpp"
 
@@ -112,6 +113,14 @@ public:
      */
     Result<void> focusWindow(const std::string &address);
 
+    /**
+     * @brief Exchanges two tiled windows on managed workspaces (same or different workspace).
+     *
+     * Errors: unknown or malformed address; a floating, fullscreen or maximized window, or one
+     * on an unmanaged or special workspace (not_applicable). A window with itself: nothing.
+     */
+    Result<void> swapWindows(const std::string &a, const std::string &b);
+
     /** @brief Renames a desktop and its workspaces on every lane, until the next reload. */
     Result<void> renameDesktop(int desktop, const std::string &name);
 
@@ -165,6 +174,13 @@ private:
     std::vector<SProfileDecl> m_profileDecls;
     SDefaultsConfig m_defaults;
     std::optional<SSelection> m_selection;
+    std::optional<std::string> m_forcedProfile; ///< vdm.use_profile / vdctl profile
+
+    /** @brief Forces profile @p name ("auto": back to automatic selection). */
+    Result<void> useProfile(const std::string &name);
+
+    /** @brief Connected displays in the form the selection takes. */
+    std::vector<SConnectedOutput> connectedOutputs() const;
 
     /**
      * @brief Selects a profile for the connected displays and installs the monitor rules.
@@ -228,6 +244,11 @@ private:
 
     /** @brief The connected set changed: (re)start the debounce. */
     void restartDebounce();
+
+    // Touchpad swipes between desktops (desktops.swipe).
+    CSwipeTracker m_swipe;
+    std::vector<CHyprSignalListener> m_swipeListeners;
+    std::string m_swipeGroup; ///< group of the output the swipe started on
 
     CHyprSignalListener m_layoutListener;
     CHyprlandUtils::TimerHandle m_overrideTimer;

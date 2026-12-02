@@ -281,6 +281,12 @@ public:
     /** @brief Sets a floating window's position and size (layout coordinates). */
     bool setWindowGeometry(std::string_view address, double x, double y, double w, double h) const;
 
+    /**
+     * @brief Exchanges the places of two windows in the layout, on the same workspace or on
+     *        different ones, as Hyprland's swapwindow does but without moving the cursor.
+     */
+    bool swapWindows(std::string_view a, std::string_view b) const;
+
     /** @brief Gives a window keyboard focus, as Hyprland's focuswindow does. */
     bool focusWindow(std::string_view address) const;
 
@@ -401,6 +407,25 @@ public:
 
     /** @brief Subscribes to output layout changes (monitor.layoutChanged). */
     [[nodiscard]] CHyprSignalListener onOutputLayoutChanged(std::function<void()> callback) const;
+
+    /** @brief Handlers of touchpad swipes; each returns true to cancel the event. */
+    struct SwipeHandlers {
+        std::function<bool(unsigned fingers)> begin;
+        std::function<bool(double dx, double dy)> update;
+        std::function<bool(bool cancelled)> end;
+    };
+
+    /**
+     * @brief Subscribes to touchpad swipes. A cancelled event reaches neither Hyprland's own
+     *        gestures nor the client under the cursor.
+     */
+    [[nodiscard]] std::vector<CHyprSignalListener> onSwipe(SwipeHandlers handlers) const;
+
+    /**
+     * @brief Hands a held swipe back to Hyprland: replays its begin and @p updates as if
+     *        they had just happened. onSwipe handlers are not called for the replay.
+     */
+    void replaySwipe(unsigned fingers, const std::vector<std::pair<double, double>> &updates) const;
 
     /** @brief Posts "<event>>><data>" on socket2. @p data must be a single line. */
     void postSocket2(const std::string &event, const std::string &data) const;

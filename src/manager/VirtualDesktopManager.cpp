@@ -60,6 +60,41 @@ void CVirtualDesktopManager::initialize() {
         checkOutputOverrides();
         flushQueue();
     });
+    m_swipeListeners = m_hypr->onSwipe({
+        .begin =
+            [this](unsigned fingers) {
+                // Eligible: it starts on an output with a non-static managed slot.
+                const auto focused = m_hypr->getFocusedMonitorName();
+                const auto *slot = focused ? m_model.slotForConnector(*focused) : nullptr;
+                const bool eligible = isReady() && slot && slot->managed && !slot->group.empty();
+                m_swipeGroup = eligible ? slot->group : std::string();
+                return m_swipe.begin(fingers, eligible);
+            },
+        .update =
+            [this](double dx, double dy) {
+                const auto answer = m_swipe.update(dx, dy);
+                if (answer.giveBack) {
+                    std::vector<std::pair<double, double>> held;
+                    for (const auto &d : m_swipe.held())
+                        held.emplace_back(d.dx, d.dy);
+                    m_hypr->replaySwipe(m_swipe.fingers(), held);
+                }
+                return answer.cancel;
+            },
+        .end =
+            [this](bool cancelled) {
+                const auto answer = m_swipe.end(cancelled);
+                if (answer.step) {
+                    const auto target =
+                        *answer.step > 0 ? SDesktopTarget::next() : SDesktopTarget::prev();
+                    if (auto result = submit(SSwitchCommand{target, m_swipeGroup, std::nullopt});
+                        !result)
+                        AppLog::logWarn(std::format("swipe: {}", result.error().message));
+                }
+                return answer.cancel;
+            },
+    });
+
     // Outputs moved by someone else (kanshi re-applying its configuration): check later.
     m_overrideTimer = m_hypr->makeTimer([this] { checkOutputOverrides(); });
     m_layoutListener = m_hypr->onOutputLayoutChanged([this] {
@@ -68,7 +103,10 @@ void CVirtualDesktopManager::initialize() {
     });
     m_plugListeners = m_hypr->onOutputsPlugged(
         [this](const std::string &connector) { onOutputConnected(connector); },
-        [this](const std::string &) { restartDebounce(); });
+        [this](const std::string &) {
+            m_forcedProfile.reset();
+            restartDebounce();
+        });
     m_windowListeners = m_hypr->onWindowsChanged(
         [this](std::vector<Scheme::WorkspaceId> ids) { onWindowsChanged(ids); });
 
@@ -119,6 +157,7 @@ void CVirtualDesktopManager::applyConfig() {
                 if (m_model.activeDesktop(group) != desktop)
                     m_groupsToShow.push_back(group);
         }
+        m_swipe.configure(m_model.config().swipe);
         m_configApplied = true;
     }
 
@@ -139,9 +178,13 @@ void CVirtualDesktopManager::applySelection() {
         if (m_selection)
             m_hypr->clearPluginMonitorRules();
         m_selection.reset();
+        m_forcedProfile.reset();
         return;
     }
     if (auto selection = installSelection(m_outputDecls, m_profileDecls, m_defaults, true)) {
+        // A forced profile that no longer applies (removed, or an output missing) is dropped.
+        if (m_forcedProfile && !selection->forced)
+            m_forcedProfile.reset();
         const bool changed = !m_selection || m_selection->profile != selection->profile ||
                              m_selection->kind != selection->kind ||
                              m_selection->forced != selection->forced ||
@@ -208,7 +251,35 @@ CVirtualDesktopManager::rulesOf(const SSelection &selection) {
     return rules;
 }
 
+std::vector<SConnectedOutput> CVirtualDesktopManager::connectedOutputs() const {
+    std::vector<SConnectedOutput> connected;
+    for (const auto &o : m_hypr->getConnectedOutputs())
+        connected.push_back(
+            {o.connector, o.make, o.model, o.serial, o.preferredWidth, o.preferredHeight});
+    return connected;
+}
+
+Result<void> CVirtualDesktopManager::useProfile(const std::string &name) {
+    if (name == "auto") {
+        m_forcedProfile.reset();
+    } else {
+        if (std::ranges::none_of(m_profileDecls, [&](const auto &p) { return p.name == name; }))
+            return fail(eErrorCode::NotFound, std::format("no profile named '{}'", name));
+        const auto preview =
+            selectProfile(connectedOutputs(), m_outputDecls, m_profileDecls, m_defaults, name);
+        if (!preview.forced)
+            return fail(eErrorCode::NotApplicable,
+                        std::format("profile '{}' needs outputs that are not connected", name));
+        m_forcedProfile = name;
+    }
+    applySelection();
+    syncFromHyprland();
+    checkOutputOverrides();
+    return {};
+}
+
 void CVirtualDesktopManager::onOutputConnected(const std::string &connector) {
+    m_forcedProfile.reset(); // a change of the connected displays ends the forcing
     restartDebounce();
     if (!m_configApplied || (m_outputDecls.empty() && m_profileDecls.empty()))
         return;
@@ -251,14 +322,11 @@ std::optional<SSelection>
 CVirtualDesktopManager::installSelection(const std::vector<SOutputDecl> &outputs,
                                          const std::vector<SProfileDecl> &profiles,
                                          const SDefaultsConfig &defaults, bool report) {
-    std::vector<SConnectedOutput> connected;
-    for (const auto &o : m_hypr->getConnectedOutputs())
-        connected.push_back(
-            {o.connector, o.make, o.model, o.serial, o.preferredWidth, o.preferredHeight});
+    const auto connected = connectedOutputs();
     if (connected.empty())
         return std::nullopt; // selection waits for the first output
 
-    auto selection = selectProfile(connected, outputs, profiles, defaults);
+    auto selection = selectProfile(connected, outputs, profiles, defaults, m_forcedProfile);
     if (report)
         for (const auto &warning : selection.warnings)
             Notices::notify(Notices::eLevel::Warn, "profile_warning", warning);
@@ -334,6 +402,7 @@ void CVirtualDesktopManager::shutdown() {
     m_plugListeners.clear();
     m_debounceTimer.reset();
     m_layoutListener.reset();
+    m_swipeListeners.clear();
     m_overrideTimer.reset();
     m_touchedWorkspaces.clear();
     m_lastLayout = nullptr;
@@ -356,6 +425,7 @@ void CVirtualDesktopManager::shutdown() {
         m_hypr->clearPluginMonitorRules();
     }
     m_selection.reset();
+    m_forcedProfile.reset();
 
     m_initialized = false;
     m_model = {};
@@ -764,6 +834,33 @@ Result<void> CVirtualDesktopManager::focusWindow(const std::string &address) {
     return {};
 }
 
+Result<void> CVirtualDesktopManager::swapWindows(const std::string &a, const std::string &b) {
+    if (!m_hypr || !m_configApplied)
+        return fail(eErrorCode::NotReady, "the plugin has not set up its desktops yet");
+    const auto first = resolveWindow(a);
+    if (!first)
+        return std::unexpected(first.error());
+    const auto second = resolveWindow(b);
+    if (!second)
+        return std::unexpected(second.error());
+    if (first->address == second->address)
+        return {};
+    for (const auto *w : {&*first, &*second}) {
+        if (w->floating)
+            return fail(eErrorCode::NotApplicable, std::format("{} is floating", w->address));
+        if (w->fullscreen != 0)
+            return fail(eErrorCode::NotApplicable,
+                        std::format("{} is fullscreen or maximized", w->address));
+        if (w->special || !m_model.locate(w->workspace))
+            return fail(eErrorCode::NotApplicable,
+                        std::format("{} is not on a workspace of the plugin", w->address));
+    }
+    if (!m_hypr->swapWindows(first->address, second->address))
+        return fail(eErrorCode::Internal, "Hyprland could not swap the windows");
+    AppLog::logInfo(std::format("swap: {} and {}", first->address, second->address));
+    return {};
+}
+
 Result<void> CVirtualDesktopManager::renameDesktop(int desktop, const std::string &name) {
     if (!m_hypr || !m_configApplied)
         return fail(eErrorCode::NotReady, "the plugin has not set up its desktops yet");
@@ -796,13 +893,11 @@ Result<void> CVirtualDesktopManager::execute(const SVdctlCommand &command) {
             } else if constexpr (std::is_same_v<T, SRenameCommand>) {
                 return renameDesktop(c.desktop, c.name);
             } else if constexpr (std::is_same_v<T, SProfileCommand>) {
-                return fail(eErrorCode::NotApplicable,
-                            "monitor profiles are not available yet (planned for v0.2)");
+                return useProfile(c.name);
             } else if constexpr (std::is_same_v<T, SFocusCommand>) {
                 return focusWindow(c.window);
             } else {
-                return fail(eErrorCode::NotApplicable,
-                            "swapping windows is not available yet (planned for v0.3)");
+                return swapWindows(c.window, c.with);
             }
         },
         command);

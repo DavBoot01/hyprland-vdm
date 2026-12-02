@@ -2,7 +2,7 @@
 
 This document explains how hyprland-vdm works: the concepts it is built on, how it reacts to the displays connected to the machine, and why it was designed this way. The configuration options are listed in [configuration.md](configuration.md); the interface for external applications is described in [ipc.md](ipc.md).
 
-> **Status.** This is the target design. v0.2 implements everything except manual profile selection, the swipe gesture and window swapping, which arrive in v0.3, and native placement rules for applications, which are planned.
+> **Status.** This is the design as implemented in v0.3, except native placement rules for applications, which are planned.
 
 ## Contents
 
@@ -302,6 +302,8 @@ Every workspace of every active lane exists and is persistent while the lane is 
 With `swipe` enabled, a horizontal swipe with the configured number of fingers that starts on an output with a non-static managed slot switches that slot's group to the next or previous desktop once the swipe covers `distance` logical pixels (shorter swipes do nothing). The plugin cancels the gesture events so that Hyprland's own workspace swipe does not run. Swipes starting on static or unmanaged outputs, vertical swipes and swipes with another number of fingers are left to Hyprland. One swipe moves at most one desktop and follows `wrap`; the workspaces do not follow the fingers in this version.
 
 Native workspace swipe gestures with the same number of fingers should be removed from the configuration: they would move single outputs outside the reserved range.
+
+How it works with Hyprland 0.57: swipes reach a plugin as the cancellable events `gesture.swipe.begin`, `update` and `end`; a cancelled event reaches neither Hyprland's own gestures (`hl.gesture`) nor the client under the cursor. The beginning only tells the number of fingers, so a candidate swipe (right number of fingers, focused output with a non-static managed slot) is held back until the movement shows a direction: horizontal swipes stay with the plugin and switch on release, vertical ones are handed back to Hyprland by replaying the held events through its input manager. A swipe too short to show a direction does nothing.
 
 ## Lifecycle
 
