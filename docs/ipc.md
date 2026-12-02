@@ -15,7 +15,7 @@ This is the reference for applications that talk to hyprland-vdm: shells such as
 - [Lua functions](#lua-functions)
 - [Versioning and schemas](#versioning-and-schemas)
 - [Examples](#examples)
-- [Deprecated commands](#deprecated-commands)
+- [Removed commands](#removed-commands)
 
 ## Channels
 
@@ -329,9 +329,9 @@ socat -U - "UNIX-CONNECT:$XDG_RUNTIME_DIR/hypr/$HYPRLAND_INSTANCE_SIGNATURE/.soc
 hyprctl -j vdctl '{"op":"switch","desktop":2,"output":"DP-2"}'
 ```
 
-## Deprecated commands
+## Removed commands
 
-The current debug commands stay for one release after v0.1, print a deprecation notice in text output, and are then removed:
+The debug commands of the old plugin were deprecated in v0.1 and removed in v0.4; Hyprland now answers `unknown request`:
 
 | Command | Replaced by |
 |---|---|

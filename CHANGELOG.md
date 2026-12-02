@@ -9,6 +9,7 @@ Application rules: open applications on a desktop and an output.
 - `follow = true` switches the group to the rule's desktop when the window opens.
 - `vdm.exec(command, opts)` and `vdctl exec` launch a command whose windows open on a desktop (Hyprland exec rules: they win over application rules).
 - `vdm.apply_rules(address?)` and `vdctl apply_rules [window=…]` move windows already open to their rule's workspace.
+- Removed the commands deprecated in v0.1: `vdlist`, `vdlayout`, `vdinfo`, `vdminfo` and `printmonitorinfo` (see "Removed commands" in `docs/ipc.md` for their replacements).
 - `vdrules` and `vdm.rules()` list the rules with the workspace and output each one uses now; JSON schema `docs/schema/vdrules.schema.json`.
 
 ## v0.3.0 — unreleased
