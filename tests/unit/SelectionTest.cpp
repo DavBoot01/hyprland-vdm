@@ -282,3 +282,11 @@ TEST(LogicalSize, ScaleAndTransform) {
     EXPECT_EQ(logicalSize(o, "1920x1080@60", 0, 0).w, 1920);
     EXPECT_EQ(logicalSize(o, "preferred", 1, 1).w, 2160); // rotated
 }
+
+TEST(Selection, ApplicableProfilesNeedEveryOutputConnected) {
+    const auto names = applicableProfiles(
+        {display("embedded", "eDP-1"), display("home_1", "DP-4"), display("home_2", "DP-3")},
+        outputs(), profiles());
+    EXPECT_EQ(names, (std::vector<std::string>{"home", "alone"}));
+    EXPECT_TRUE(applicableProfiles({}, outputs(), profiles()).empty());
+}

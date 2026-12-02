@@ -70,6 +70,9 @@ public:
     /** @brief The current profile selection, if outputs or profiles are declared. */
     const std::optional<SSelection> &getSelection() const { return m_selection; }
 
+    /** @brief Declared profiles in declaration order, with whether each can be used now. */
+    std::vector<std::pair<std::string, bool>> getProfileChoices() const;
+
     /** @brief Settings in effect (vdm.desktops or the defaults). */
     const SDesktopsConfig &getConfig() const { return m_model.config(); }
 

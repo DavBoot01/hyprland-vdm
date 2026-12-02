@@ -216,6 +216,9 @@ json profile() {
         }
         j["outputs"].push_back(entry);
     }
+    j["profiles"] = json::array();
+    for (const auto &[name, applicable] : manager.getProfileChoices())
+        j["profiles"].push_back({{"name", name}, {"applicable", applicable}});
     j["warnings"] = selection ? json(selection->warnings) : json::array();
     return j;
 }
@@ -261,6 +264,13 @@ std::string profileText(const json &p) {
             out << ", off";
         if (o.contains("slot"))
             out << std::format(", slot {}", o["slot"].get<int>());
+        out << "\n";
+    }
+    if (!p.at("profiles").empty()) {
+        out << "profiles:";
+        for (const auto &pr : p.at("profiles"))
+            out << " " << pr["name"].get<std::string>()
+                << (pr["applicable"].get<bool>() ? "" : " (not connected)");
         out << "\n";
     }
     for (const auto &w : p.at("warnings"))

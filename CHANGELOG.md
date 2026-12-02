@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `vdprofile` lists the declared profiles, each with `applicable` (every output it lists is connected), so a client can offer the profiles that can be forced.
+
 ## v0.4.0 — unreleased
 
 Application rules: open applications on a desktop and an output.

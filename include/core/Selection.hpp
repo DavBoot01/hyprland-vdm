@@ -70,4 +70,12 @@ SSelection selectProfile(const std::vector<SConnectedOutput> &connected,
                          const std::vector<SProfileDecl> &profiles, const SDefaultsConfig &defaults,
                          const std::optional<std::string> &forced = std::nullopt);
 
+/**
+ * @brief Names of the declared profiles that can be used now: every output they list is
+ *        connected. These are the profiles `vdctl profile <name>` accepts.
+ */
+std::vector<std::string> applicableProfiles(const std::vector<SConnectedOutput> &connected,
+                                            const std::vector<SOutputDecl> &outputs,
+                                            const std::vector<SProfileDecl> &profiles);
+
 } // namespace VDM
