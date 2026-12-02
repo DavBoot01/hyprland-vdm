@@ -31,7 +31,7 @@ void checkLane(const SOutputDecl &output, const SDesktopsConfig &desktops,
                                      output.name, lane, desktops.maxSlots - 1, desktops.maxSlots,
                                      desktops.maxSlots));
     const auto highest = Scheme::workspaceIdFor(
-        desktops.count, static_cast<size_t>(std::max(0, lane)), desktops.stride);
+        desktops.maxDesktops(), static_cast<size_t>(std::max(0, lane)), desktops.stride);
     if (highest > std::numeric_limits<int32_t>::max())
         errors.push_back(std::format("output '{}': lane {} gives workspace ids above {}",
                                      output.name, lane, std::numeric_limits<int32_t>::max()));

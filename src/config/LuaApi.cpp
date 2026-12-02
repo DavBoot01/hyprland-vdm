@@ -397,6 +397,48 @@ int renameImpl(lua_State *L) {
     return 0;
 }
 
+constexpr char CREATE[] = "create";
+
+/** @brief hl.plugin.vdm.create(name?): the new desktop's number (nil when queued). */
+int createImpl(lua_State *L) {
+    int results = 0;
+    if (!inRuntimePhase(L, CREATE, results))
+        return results;
+    SCreateCommand command;
+    if (!lua_isnoneornil(L, 1)) {
+        if (lua_type(L, 1) != LUA_TSTRING)
+            return raise(L, CREATE, "usage: create() or create(name)");
+        command.name = lua_tostring(L, 1);
+    }
+    auto &manager = CVirtualDesktopManager::getInstance();
+    const auto result = manager.submit(command);
+    if (!result)
+        return raise(L, CREATE, result.error().message);
+    if (*result)
+        lua_pushnil(L);
+    else
+        lua_pushinteger(L, manager.getVirtualDesktopCount());
+    return 1;
+}
+
+constexpr char DESTROY[] = "destroy";
+
+/** @brief hl.plugin.vdm.destroy(desktop? | "current"). */
+int destroyImpl(lua_State *L) {
+    int results = 0;
+    if (!inRuntimePhase(L, DESTROY, results))
+        return results;
+    SDestroyCommand command;
+    if (lua_isinteger(L, 1))
+        command.desktop = static_cast<int>(lua_tointeger(L, 1));
+    else if (!lua_isnoneornil(L, 1) &&
+             !(lua_type(L, 1) == LUA_TSTRING && std::string_view(lua_tostring(L, 1)) == "current"))
+        return raise(L, DESTROY, "usage: destroy(), destroy(desktop) or destroy(\"current\")");
+    if (const auto result = CVirtualDesktopManager::getInstance().submit(command); !result)
+        return raise(L, DESTROY, result.error().message);
+    return 0;
+}
+
 constexpr char USE_PROFILE[] = "use_profile";
 
 /** @brief hl.plugin.vdm.use_profile(name | "auto"). */
@@ -518,9 +560,10 @@ int workspaceImpl(lua_State *L) {
     const auto &config = CHyprlandUtils::get().isParsingConfig() && g_declarations.desktops
                              ? *g_declarations.desktops
                              : CVirtualDesktopManager::getInstance().getConfig();
-    if (desktop < 1 || desktop > config.count)
+    // Arithmetic: a desktop up to max, which may not exist yet (window rules).
+    if (desktop < 1 || desktop > config.maxDesktops())
         return raise(L, WORKSPACE,
-                     std::format("no desktop {} (there are {})", desktop, config.count));
+                     std::format("no desktop {} (at most {})", desktop, config.maxDesktops()));
     if (lua_type(L, 2) == LUA_TSTRING) {
         // An output with its own lane: its ids do not depend on the profile.
         const std::string name = lua_tostring(L, 2);
@@ -612,6 +655,10 @@ void registerFunctions() {
         AppLog::logError("failed to register hl.plugin.vdm.move_window");
     if (!hypr.addLuaFunction(FOCUS_WINDOW, &entry<focusWindowImpl, FOCUS_WINDOW>))
         AppLog::logError("failed to register hl.plugin.vdm.focus_window");
+    if (!hypr.addLuaFunction(CREATE, &entry<createImpl, CREATE>))
+        AppLog::logError("failed to register hl.plugin.vdm.create");
+    if (!hypr.addLuaFunction(DESTROY, &entry<destroyImpl, DESTROY>))
+        AppLog::logError("failed to register hl.plugin.vdm.destroy");
     if (!hypr.addLuaFunction(RENAME, &entry<renameImpl, RENAME>))
         AppLog::logError("failed to register hl.plugin.vdm.rename");
     if (!hypr.addLuaFunction(USE_PROFILE, &entry<useProfileImpl, USE_PROFILE>))

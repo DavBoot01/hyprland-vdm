@@ -52,9 +52,7 @@ bool naturalLess(std::string_view a, std::string_view b) {
 void CDesktopModel::configure(const SDesktopsConfig &config) {
     m_config = config;
     m_runtimeNames.clear();
-    // A group whose desktop no longer exists moves to the last one.
-    for (auto &[group, desktop] : m_active)
-        desktop = std::clamp(desktop, 1, m_config.count);
+    setCount(m_count == 0 ? m_config.minDesktops() : m_count);
 
     if (m_fromProfile) {
         setSlots(m_specs);
@@ -64,6 +62,149 @@ void CDesktopModel::configure(const SDesktopsConfig &config) {
     for (const auto &slot : m_slots)
         connectors.push_back(slot.connector);
     setOutputs(std::move(connectors));
+}
+
+void CDesktopModel::setCount(int count) {
+    m_count = std::clamp(count, m_config.minDesktops(), std::max(m_config.maxDesktops(), 1));
+    std::erase_if(m_runtimeNames, [&](const auto &entry) { return entry.first > m_count; });
+    // A group whose desktop no longer exists moves to the last one.
+    for (auto &[group, desktop] : m_active)
+        desktop = std::clamp(desktop, 1, m_count);
+}
+
+int CDesktopModel::startingCount(const std::vector<Scheme::WorkspaceId> &inUse) const {
+    int highest = m_config.minDesktops();
+    for (const auto id : inUse)
+        if (const auto location = locateReserved(id))
+            highest = std::max(highest, location->desktop);
+    return std::min(highest, m_config.maxDesktops());
+}
+
+Result<std::string> CDesktopModel::checkCreate(const std::optional<std::string> &name) const {
+    if (m_count >= m_config.maxDesktops())
+        return fail(eErrorCode::NotApplicable,
+                    std::format("there are already {} desktops, the most allowed", m_count));
+    const auto taken = [&](const std::string &candidate) {
+        for (int d = 1; d <= m_count; ++d)
+            if (desktopName(d) == candidate)
+                return d;
+        return 0;
+    };
+    const int next = m_count + 1;
+    if (name) {
+        if (name->empty())
+            return fail(eErrorCode::BadArgument, "the name must not be empty");
+        if (const int other = taken(*name))
+            return fail(eErrorCode::BadArgument,
+                        std::format("desktop {} is already called '{}'", other, *name));
+        return *name;
+    }
+    if (static_cast<size_t>(next) <= m_config.names.size()) {
+        const auto &configured = m_config.names[static_cast<size_t>(next - 1)];
+        if (!taken(configured))
+            return configured;
+    }
+    return std::to_string(next);
+}
+
+void CDesktopModel::create(const std::optional<std::string> &name) {
+    const auto chosen = checkCreate(name);
+    if (!chosen)
+        return;
+    const int next = m_count + 1;
+    m_count = next;
+    const bool configured = !name && static_cast<size_t>(next) <= m_config.names.size() &&
+                            m_config.names[static_cast<size_t>(next - 1)] == *chosen;
+    if (configured)
+        m_runtimeNames.erase(next);
+    else if (!name && *chosen == std::to_string(next))
+        m_runtimeNames[next] = "";
+    else
+        m_runtimeNames[next] = *chosen;
+}
+
+Result<SDestroyPlan> CDesktopModel::planDestroy(int desktop) const {
+    if (desktop < 1 || desktop > m_count)
+        return fail(eErrorCode::NotFound,
+                    std::format("no desktop {} (there are {})", desktop, m_count));
+    if (m_count <= m_config.minDesktops())
+        return fail(eErrorCode::NotApplicable,
+                    std::format("there are only {} desktops, the fewest allowed", m_count));
+    SDestroyPlan plan;
+    plan.desktop = desktop;
+    for (const auto *slot : managedSlots()) {
+        if (slot->isStatic)
+            continue;
+        if (desktop > 1)
+            plan.moves.push_back({workspaceId(desktop, *slot), workspaceId(desktop - 1, *slot)});
+        for (int d = desktop + 1; d <= m_count; ++d)
+            plan.moves.push_back({workspaceId(d, *slot), workspaceId(d - 1, *slot)});
+        plan.released.push_back(workspaceId(m_count, *slot));
+    }
+    for (const auto &[group, active] : m_active) {
+        const int after = renumbered(active, desktop);
+        if (after != active)
+            plan.groups.push_back({group, active, after});
+    }
+    return plan;
+}
+
+void CDesktopModel::destroy(const SDestroyPlan &plan) {
+    // Names follow their windows: explicit names (runtime or configured) shift down,
+    // desktops named by their number keep being named by their (new) number.
+    std::vector<std::optional<std::string>> explicitNames;
+    for (int d = 1; d <= m_count; ++d) {
+        if (const auto it = m_runtimeNames.find(d); it != m_runtimeNames.end())
+            explicitNames.push_back(it->second.empty() ? std::nullopt
+                                                       : std::optional<std::string>(it->second));
+        else if (static_cast<size_t>(d) <= m_config.names.size())
+            explicitNames.push_back(m_config.names[static_cast<size_t>(d - 1)]);
+        else
+            explicitNames.push_back(std::nullopt);
+    }
+    explicitNames.erase(explicitNames.begin() + (plan.desktop - 1));
+    --m_count;
+    for (int d = plan.desktop; d <= m_count; ++d)
+        m_runtimeNames[d] = explicitNames[static_cast<size_t>(d - 1)].value_or("");
+    std::erase_if(m_runtimeNames, [&](const auto &entry) { return entry.first > m_count; });
+    for (auto &[group, active] : m_active)
+        active = renumbered(active, plan.desktop);
+}
+
+namespace {
+
+/** @brief Empty desktops at the end. */
+int trailingEmpty(const std::vector<bool> &empty) {
+    int e = 0;
+    for (auto it = empty.rbegin(); it != empty.rend() && *it; ++it)
+        ++e;
+    return e;
+}
+
+} // namespace
+
+SSpareDecision CDesktopModel::evaluateSpare(const std::vector<bool> &empty,
+                                            const std::set<int> &shown) const {
+    if (!m_config.dynamic || static_cast<int>(empty.size()) != m_count)
+        return {};
+    const int spare = m_config.dynamic->spare;
+    const int e = trailingEmpty(empty);
+    if (e < spare)
+        return {.add = std::max(0, std::min(spare - e, m_config.maxDesktops() - m_count))};
+    int remove = 0;
+    for (int d = m_count; e - remove > spare && d > m_config.minDesktops(); --d) {
+        if (shown.contains(d))
+            break;
+        ++remove;
+    }
+    return {.remove = remove};
+}
+
+bool CDesktopModel::spareWouldUndo(int desktop, const std::vector<bool> &empty) const {
+    if (!m_config.dynamic || static_cast<int>(empty.size()) != m_count)
+        return false;
+    const int e = trailingEmpty(empty);
+    return desktop > m_count - e && e <= m_config.dynamic->spare;
 }
 
 void CDesktopModel::setOutputs(std::vector<std::string> connectors) {
@@ -114,19 +255,19 @@ void CDesktopModel::setSlots(const std::vector<SSlotSpec> &specs) {
 
 std::string CDesktopModel::desktopName(int desktop) const {
     if (const auto it = m_runtimeNames.find(desktop); it != m_runtimeNames.end())
-        return it->second;
+        return it->second.empty() ? std::to_string(desktop) : it->second;
     if (desktop >= 1 && static_cast<size_t>(desktop) <= m_config.names.size())
         return m_config.names[static_cast<size_t>(desktop - 1)];
     return std::to_string(desktop);
 }
 
 Result<void> CDesktopModel::rename(int desktop, std::string name) {
-    if (desktop < 1 || desktop > m_config.count)
+    if (desktop < 1 || desktop > m_count)
         return fail(eErrorCode::NotFound,
-                    std::format("no desktop {} (there are {})", desktop, m_config.count));
+                    std::format("no desktop {} (there are {})", desktop, m_count));
     if (name.empty())
         return fail(eErrorCode::BadArgument, "the name must not be empty");
-    for (int other = 1; other <= m_config.count; ++other)
+    for (int other = 1; other <= m_count; ++other)
         if (other != desktop && desktopName(other) == name)
             return fail(eErrorCode::BadArgument,
                         std::format("desktop {} is already called '{}'", other, name));
@@ -170,7 +311,7 @@ std::vector<Scheme::WorkspaceId> CDesktopModel::workspacesOf(const SSlot &slot) 
     if (!slot.managed)
         return {};
     std::vector<Scheme::WorkspaceId> ids;
-    const int last = slot.isStatic ? 1 : m_config.count;
+    const int last = slot.isStatic ? 1 : m_count;
     for (int desktop = 1; desktop <= last; ++desktop)
         ids.push_back(workspaceId(desktop, slot));
     return ids;
@@ -185,13 +326,22 @@ std::vector<SLaneRange> CDesktopModel::reservedRanges() const {
             lanes.push_back(lane);
     std::vector<SLaneRange> ranges;
     for (const int lane : lanes)
-        ranges.push_back(
-            {lane, Scheme::workspaceIdFor(1, static_cast<size_t>(lane), m_config.stride),
-             Scheme::workspaceIdFor(m_config.count, static_cast<size_t>(lane), m_config.stride)});
+        ranges.push_back({lane,
+                          Scheme::workspaceIdFor(1, static_cast<size_t>(lane), m_config.stride),
+                          Scheme::workspaceIdFor(m_config.maxDesktops(), static_cast<size_t>(lane),
+                                                 m_config.stride)});
     return ranges;
 }
 
 std::optional<SWorkspaceLocation> CDesktopModel::locate(Scheme::WorkspaceId workspace) const {
+    const auto location = locateReserved(workspace);
+    if (!location || location->desktop > m_count)
+        return std::nullopt;
+    return location;
+}
+
+std::optional<SWorkspaceLocation>
+CDesktopModel::locateReserved(Scheme::WorkspaceId workspace) const {
     if (workspace < 1)
         return std::nullopt;
     const auto lane = workspace / m_config.stride;
@@ -199,7 +349,7 @@ std::optional<SWorkspaceLocation> CDesktopModel::locate(Scheme::WorkspaceId work
     const bool reserved =
         lane < m_config.maxSlots ||
         std::ranges::find(m_outputLanes, static_cast<int>(lane)) != m_outputLanes.end();
-    if (!reserved || desktop < 1 || desktop > m_config.count)
+    if (!reserved || desktop < 1 || desktop > m_config.maxDesktops())
         return std::nullopt;
     return SWorkspaceLocation{static_cast<int>(desktop), static_cast<int>(lane)};
 }
@@ -218,7 +368,7 @@ int CDesktopModel::activeDesktop(std::string_view group) const {
 }
 
 void CDesktopModel::setActiveDesktop(std::string_view group, int desktop) {
-    if (desktop < 1 || desktop > m_config.count)
+    if (desktop < 1 || desktop > m_count)
         return;
     m_active.insert_or_assign(std::string(group), desktop);
 }
@@ -256,7 +406,7 @@ CDesktopModel::targetGroup(const std::optional<std::string> &group,
 
 Result<int> CDesktopModel::targetDesktop(std::string_view group,
                                          const SDesktopTarget &target) const {
-    const int count = m_config.count;
+    const int count = m_count;
     const int active = activeDesktop(group);
     switch (target.kind) {
     case SDesktopTarget::eKind::Number:

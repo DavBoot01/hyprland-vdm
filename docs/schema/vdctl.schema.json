@@ -10,7 +10,9 @@
     { "$ref": "#/$defs/focus" },
     { "$ref": "#/$defs/swap" },
     { "$ref": "#/$defs/exec" },
-    { "$ref": "#/$defs/apply_rules" }
+    { "$ref": "#/$defs/apply_rules" },
+    { "$ref": "#/$defs/create" },
+    { "$ref": "#/$defs/destroy" }
   ],
   "$defs": {
     "desktop": { "type": "integer", "minimum": 1 },
@@ -105,6 +107,26 @@
       "properties": {
         "op": { "const": "apply_rules" },
         "window": { "$ref": "#/$defs/address" }
+      },
+      "required": ["op"],
+      "additionalProperties": false
+    },
+    "create": {
+      "type": "object",
+      "description": "Adds a desktop at the end, optionally named; the answer carries its number (v0.5).",
+      "properties": {
+        "op": { "const": "create" },
+        "name": { "type": "string", "minLength": 1 }
+      },
+      "required": ["op"],
+      "additionalProperties": false
+    },
+    "destroy": {
+      "type": "object",
+      "description": "Removes a desktop: its windows go to the previous one, the following desktops are renumbered. Without desktop, or \"current\": the active desktop of the focused output's group (v0.5).",
+      "properties": {
+        "op": { "const": "destroy" },
+        "desktop": { "oneOf": [ { "$ref": "#/$defs/desktop" }, { "const": "current" } ] }
       },
       "required": ["op"],
       "additionalProperties": false

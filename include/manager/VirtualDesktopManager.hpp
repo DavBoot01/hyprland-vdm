@@ -121,6 +121,24 @@ public:
     Result<void> renameDesktop(int desktop, const std::string &name);
 
     /**
+     * @brief Adds a desktop at the end: its workspaces on every managed lane, adopted with
+     *        their windows if they exist. Nothing switches, focus does not move.
+     * @return The new desktop's number.
+     *
+     * Errors: already max desktops (not_applicable); a name in use (bad_argument).
+     */
+    Result<int> createDesktop(const std::optional<std::string> &name);
+
+    /**
+     * @brief Removes a desktop (nullopt: the active desktop of the focused output's group):
+     *        its windows go to the previous desktop, the following desktops move down by one
+     *        on every lane (see docs/design.md, Dynamic desktops).
+     *
+     * Errors: already min desktops (not_applicable); no such desktop (not_found).
+     */
+    Result<void> destroyDesktop(std::optional<int> desktop);
+
+    /**
      * @brief Called by the Lua configuration functions after a valid declaration: installs
      *        the monitor rules of the declarations so far, so that Hyprland, which applies
      *        monitor rules right after the parse, already uses the plugin's.
@@ -244,6 +262,29 @@ private:
 
     /** @brief Desktops as [{index, name}], for vdm.desktops. */
     nlohmann::json desktopList() const;
+
+    /** @brief Posts vdm.desktops: the list, count, cause and the desktop concerned. */
+    void postDesktops(std::string_view cause, std::optional<int> desktop) const;
+
+    /** @brief Adds a desktop at the end (create, spare); no dynamic refusal. */
+    Result<int> addDesktop(const std::optional<std::string> &name, std::string_view cause);
+
+    /** @brief Removes a desktop and renumbers the following ones (destroy, spare). */
+    Result<void> removeDesktop(int desktop, std::string_view cause);
+
+    /** @brief empty[d - 1]: no window (pinned ones aside) on desktop d of any active lane. */
+    std::vector<bool> desktopEmptiness() const;
+
+    /** @brief Desktops shown on an output, active desktops of the groups included. */
+    std::set<int> shownDesktops() const;
+
+    /**
+     * @brief Spare desktops (dynamic): adds at once, removes after dynamic.shrink_delay_ms
+     *        without changes (@p shrinkNow: the delay is over).
+     */
+    void evaluateSpare(bool shrinkNow = false);
+    CHyprlandUtils::TimerHandle m_shrinkTimer;
+    bool m_inSpare = false;             ///< evaluateSpare is running: no nested evaluation.
 
     std::vector<SVdctlCommand> m_queue; ///< Commands received during a transition.
 

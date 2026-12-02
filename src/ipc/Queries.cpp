@@ -71,6 +71,12 @@ json status() {
     auto &hypr = CHyprlandUtils::get();
     const auto &model = manager.getModel();
     json j = header();
+    const auto &config = model.config();
+    j["min"] = config.minDesktops();
+    j["max"] = config.maxDesktops();
+    j["dynamic"] = config.dynamic ? json{{"spare", config.dynamic->spare},
+                                         {"shrink_delay_ms", config.dynamic->shrinkDelayMs}}
+                                  : json(nullptr);
 
     if (!manager.isReady()) {
         // Before the first setup: an empty state.
@@ -308,6 +314,7 @@ json rules() {
             {"workspace", r.placement ? json(r.placement->workspace) : json(nullptr)},
             {"output", r.placement ? json(r.placement->connector) : json(nullptr)},
             {"fallback", r.placement && r.placement->fallback},
+            {"desktop_fallback", r.placement && r.placement->desktopFallback},
             {"error", r.error.empty() ? json(nullptr) : json(r.error)},
         });
     }

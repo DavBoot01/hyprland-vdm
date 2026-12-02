@@ -348,6 +348,7 @@ check_windows
 if [ "$AUTOLOAD" -eq 0 ]; then
     active=$(hcj vdstatus | jq '.groups[] | select(.name == "main") | .active')
     check "adopted desktop 4 from the first slot ($active)" test "$active" = 4
+    [ "$active" = 4 ] || info "$(log_since_mark | grep -E 'adopt|sync:|switch|native' | head -12)"
 fi
 
 section "hyprctl commands"
@@ -540,6 +541,31 @@ extra_config ''
 reload_config
 check "back to the defaults" jqok --argjson n "$DESKTOPS" '.count == $n' <<<"$(hcj vdstatus)"
 check "no configuration errors after the fix" test -z "$(config_errors)"
+
+section "variable number of desktops"
+extra_config 'vdm.desktops({ min = 2, max = 6 })'
+reload_config
+check "no configuration errors with min and max" test -z "$(config_errors)"
+check "min/max reported, the number kept on reload" \
+    jqok --argjson n "$DESKTOPS" '.count == $n and .min == 2 and .max == 6 and .dynamic == null' <<<"$(hcj vdstatus)"
+check "vdm.workspace accepts a desktop up to max (6)" test "$(vdm 'workspace(6, 0)')" = "ok "
+out=$(vdm 'workspace(7, 0)')
+check "vdm.workspace refuses beyond max (${out:0:40})" grep -q 'at most 6' <<<"$out"
+extra_config 'vdm.desktops({ min = 2, max = 3 })'
+reload_config
+check "a lower max clamps the number" jqok '.count == 3 and .max == 3' <<<"$(hcj vdstatus)"
+check "rules follow the clamped number (9)" test "$(plugin_rule_count)" -eq 9
+extra_config 'vdm.desktops({ count = 4, min = 2 })
+vdm.desktops({ max = 9, dynamic = { spare = 0 } })'
+reload_config
+errors=$(config_errors)
+check "count with min reported" grep -q "field 'count': cannot be combined" <<<"$errors"
+extra_config 'vdm.desktops({ dynamic = {} })'
+reload_config
+check "dynamic without max reported" grep -q "field 'max': required with dynamic" <<<"$(config_errors)"
+extra_config ''
+reload_config
+check "back to a fixed number" jqok --argjson n "$DESKTOPS" '.count == $n and .min == $n and .max == $n' <<<"$(hcj vdstatus)"
 
 section "switching"
 vdm 'switch(1)' >/dev/null
@@ -799,6 +825,151 @@ vdm.app_rule({ match = { class = "x" }, desktop = 1, slot = 0, group = "g" })'
     for c in vdmtest1 vdmtest2 vdmtest3 vdmtest4 vdmtest5; do close_class $c; done
     vdm 'switch(1)' >/dev/null
 fi
+
+section "create and destroy"
+vdm 'switch(1)' >/dev/null
+# Destroying desktops moves the windows other sections expect on 2 and 102: put them back after.
+home_windows() { hcj clients | jq -r --argjson ws "$1" '.[] | select(.workspace.id == $ws) | .address'; }
+HOME_2=$(home_windows 2) HOME_102=$(home_windows 102)
+for op in create destroy; do
+    out=$(hcj vdctl $op)
+    check "$op refused with a fixed number ($(code_of "$out"))" test "$(code_of "$out")" = not_applicable
+done
+extra_config 'vdm.desktops({ min = 2, max = 7, names = { "Main", "Web", "Code" } })
+vdm.app_rule({ name = "later", match = { class = "vdmlater" }, desktop = 6, slot = 1 })'
+reload_config
+check "no configuration errors with min = 2, max = 7" test -z "$(config_errors)"
+check "a rule on a desktop not there yet uses the last one" \
+    jqok '.rules[0] | .desktop_fallback and .workspace == 105' <<<"$(hcj vdrules)"
+schema_ok vdrules <<<"$(hcj vdrules)" || fail "vdrules does not validate"
+events_start
+out=$(vdctl_json '{"op":"create","name":"Notes"}')
+check "create answers with the new desktop ($out)" jqok '.ok == true and .desktop == 6' <<<"$out"
+check "the answer validates" answer_ok "$out"
+check "desktop 6 on every lane ($(ws_name 6), $(ws_name 106), $(ws_name 206))" \
+    test "$(ws_name 6)|$(ws_name 106)|$(ws_name 206)" = "Notes:0|Notes:1|Notes:2"
+check "rules follow the new number (18)" test "$(plugin_rule_count)" -eq 18
+check "the rule reaches its desktop once it exists" \
+    jqok '.rules[0] | (.desktop_fallback | not) and .workspace == 106' <<<"$(hcj vdrules)"
+expect_vdm_event "vdm.desktops for the creation" desktops '.cause == "create" and .desktop == 6 and .count == 6'
+check "nothing switches on create ($(shown))" test "$(shown)" = "1,101,201"
+vdm 'create()' >/dev/null
+check "vdm.create() adds desktop 7, named by its number" \
+    jqok '.count == 7 and .desktops[6].name == "7"' <<<"$(hcj vdstatus)"
+out=$(hcj vdctl create)
+check "create refused at max ($(code_of "$out"))" test "$(code_of "$out")" = not_applicable
+
+WA="" WB=""
+if [ "$TEST_WINDOWS" -eq 1 ]; then
+    open_class vdmd1
+    WA=$(win_by_class vdmd1)
+    hc vdctl move 3 window="$WA" slot=1 >/dev/null
+    open_class vdmd2
+    WB=$(win_by_class vdmd2)
+    hc vdctl move 2 window="$WB" slot=0 >/dev/null
+    expect_win_ws "window A on desktop 3 of slot 1" "$WA" 103
+    expect_win_ws "window B on desktop 2 of slot 0" "$WB" 2
+    hc dispatch "hl.dsp.window.fullscreen({ action = \"set\", window = \"address:$WA\" })" >/dev/null
+    wait_for "A fullscreen" "win_json $WA | jq -e '.fullscreen != 0' >/dev/null"
+fi
+vdm 'switch(4)' >/dev/null
+expect_shown "group main on desktop 4" "4,104,204"
+out=$(hcj vdctl destroy 2)
+check "destroy 2 answers ok ($out)" answer_ok "$out"
+check "6 desktops, names follow the windows" \
+    jqok '.count == 6 and ([.desktops[].name] == ["Main", "Code", "3", "4", "Notes", "6"])' <<<"$(hcj vdstatus)"
+expect_shown "the group shows the same windows under number 3" "3,103,203"
+check "workspace 2 renamed ($(ws_name 2))" test "$(ws_name 2)" = "Code:0"
+expect_vdm_event "vdm.desktops for the destruction" desktops '.cause == "destroy" and .desktop == 2 and .count == 6'
+expect_vdm_event "vdm.desktop renumber 4 → 3" desktop '.cause == "renumber" and .previous == 4 and .desktop == 3'
+gone() { [ -z "$(ws_json "$1")" ]; }
+wait_for "workspaces of desktop 7 destroyed" 'gone 107 && gone 207'
+check "workspaces 107 and 207 destroyed" eval 'gone 107 && gone 207'
+check "rules follow the new number (18)" test "$(plugin_rule_count)" -eq 18
+if [ "$TEST_WINDOWS" -eq 1 ]; then
+    expect_win_ws "window A moved down with its desktop" "$WA" 102
+    check "window A still fullscreen on its new workspace" jqok '.fullscreen != 0' <<<"$(win_json "$WA")"
+    expect_win_ws "window B merged into desktop 1" "$WB" 1
+fi
+out=$(hcj vdctl destroy current)
+check "destroy current answers ok ($out)" answer_ok "$out"
+expect_shown "current (3) destroyed: the group shows desktop 2" "2,102,202"
+out=$(vdctl_json '{"op":"destroy","desktop":1}')
+check "destroy 1 answers ok ($out)" jqok '.ok == true' <<<"$out"
+expect_shown "destroy 1: desktop 2 becomes desktop 1" "1,101,201"
+if [ "$TEST_WINDOWS" -eq 1 ]; then
+    expect_win_ws "window A joins desktop 1" "$WA" 101
+    expect_win_ws "window B stays on desktop 1" "$WB" 1
+fi
+vdm 'destroy(4)' >/dev/null
+vdm 'destroy()' >/dev/null
+check "down to min (2)" jqok '.count == 2' <<<"$(hcj vdstatus)"
+out=$(hcj vdctl destroy)
+check "destroy refused at min ($(code_of "$out"))" test "$(code_of "$out")" = not_applicable
+out=$(hcj vdctl destroy 5)
+check "destroy of a missing desktop ($(code_of "$out"))" test "$(code_of "$out")" = not_found
+for request in '{"op":"create"}' '{"op":"create","name":"N"}' '{"op":"destroy"}' '{"op":"destroy","desktop":"current"}' '{"op":"destroy","desktop":2}'; do
+    schema_ok vdctl <<<"$request" || fail "request not valid for the schema: $request"
+done
+check_events_valid
+check_seq_consecutive
+events_stop
+if [ "$TEST_WINDOWS" -eq 1 ]; then
+    close_class vdmd1
+    close_class vdmd2
+fi
+extra_config ''
+reload_config
+check "back to the fixed number" jqok --argjson n "$DESKTOPS" '.count == $n' <<<"$(hcj vdstatus)"
+for a in $HOME_2; do hc vdctl move 2 window="$a" slot=0 >/dev/null; done
+for a in $HOME_102; do hc vdctl move 2 window="$a" slot=1 >/dev/null; done
+check_managed_workspaces
+check_windows
+vdm 'switch(1)' >/dev/null
+
+section "spare desktops"
+extra_config 'vdm.desktops({ min = 1, max = 6, dynamic = { spare = 1, shrink_delay_ms = 300 } })'
+reload_config
+check "no configuration errors with dynamic" test -z "$(config_errors)"
+check "vdstatus reports dynamic" jqok '.dynamic == { "spare": 1, "shrink_delay_ms": 300 } and .max == 6' <<<"$(hcj vdstatus)"
+out=$(hcj vdctl create)
+check "create refused with dynamic ($(code_of "$out"))" test "$(code_of "$out")" = not_applicable
+log_mark
+hc dispatch 'hl.dsp.focus({ workspace = "6" })' >/dev/null
+wait_for "beyond_count warning" "log_since_mark | grep -q 'beyond_count\\|would be desktop 6'" 3
+check "a native change beyond the number is reported" grep -q 'would be desktop 6' <<<"$(log_since_mark)"
+check "and not followed" jqok '.groups[] | select(.name == "main") | .active != 6' <<<"$(hcj vdstatus)"
+vdm 'switch(1)' >/dev/null
+count_is() { hcj vdstatus | jq -e --argjson n "$1" '.count == $n' >/dev/null; }
+if [ "$TEST_WINDOWS" -eq 1 ]; then
+    # Windows on 1, 2 and 102: desktops 1 and 2 are occupied, one empty desktop stays.
+    vdm 'switch(1)' >/dev/null
+    wait_for "shrink to 3" 'count_is 3' 3
+    check "empty desktops beyond the spare one removed after the delay (3)" count_is 3
+    out=$(hcj vdctl destroy 3)
+    check "destroying the spare desktop refused ($(code_of "$out"))" test "$(code_of "$out")" = not_applicable
+    events_start
+    open_class vdms1
+    WS=$(win_by_class vdms1)
+    hc vdctl move 3 window="$WS" slot=0 >/dev/null
+    wait_for "grow to 4" 'count_is 4' 3
+    check "a window on the last empty desktop adds one (4)" count_is 4
+    expect_vdm_event "vdm.desktops cause spare" desktops '.cause == "spare" and .desktop == 4 and .count == 4'
+    check "workspaces of the new desktop on every lane" eval '[ -n "$(ws_json 4)" ] && [ -n "$(ws_json 104)" ] && [ -n "$(ws_json 204)" ]'
+    vdm 'switch(4)' >/dev/null
+    close_class vdms1
+    sleep 0.8
+    check "a shown empty last desktop stays (4)" count_is 4
+    vdm 'switch(1)' >/dev/null
+    wait_for "shrink to 3 again" 'count_is 3' 3
+    check "it goes once its group leaves it (3)" count_is 3
+    check_events_valid
+    events_stop
+fi
+extra_config ''
+reload_config
+check "back to the fixed number after dynamic" jqok --argjson n "$DESKTOPS" '.count == $n and .dynamic == null' <<<"$(hcj vdstatus)"
+check_windows
 
 section "notifications"
 # A new conflict (user rule on 105) with notify_via = "events": a vdm.notice, no Hyprland

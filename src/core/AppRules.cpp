@@ -13,10 +13,10 @@ std::vector<std::string> validateAppRule(const SAppRule &rule, const std::vector
         errors.push_back(std::format("a rule named '{}' is already declared", rule.name));
     if (rule.match.empty())
         errors.push_back("field 'match': at least one property is needed");
-    if (rule.desktop < 1 || rule.desktop > desktops.count)
-        errors.push_back(std::format("field 'desktop': no desktop {} (there are {}; declare "
+    if (rule.desktop < 1 || rule.desktop > desktops.maxDesktops())
+        errors.push_back(std::format("field 'desktop': no desktop {} (at most {}; declare "
                                      "vdm.desktops before the rules)",
-                                     rule.desktop, desktops.count));
+                                     rule.desktop, desktops.maxDesktops()));
     switch (rule.target.kind) {
     case SAppTarget::eKind::Slot:
         if (rule.target.slot < 0 || rule.target.slot >= desktops.maxSlots)
@@ -44,8 +44,12 @@ std::optional<SPlacement>
 resolvePlacement(int desktop, const SAppTarget &target, const CDesktopModel &model,
                  const std::vector<std::pair<std::string, std::string>> &declared,
                  const std::optional<std::string> &focused) {
-    if (desktop < 1 || desktop > model.count())
+    if (desktop < 1 || desktop > model.maxCount() || model.count() < 1)
         return std::nullopt;
+    // A desktop that does not exist yet: the last one, until it does.
+    const bool desktopFallback = desktop > model.count();
+    if (desktopFallback)
+        desktop = model.count();
 
     const auto usable = [](const SSlot *slot) { return slot && slot->managed ? slot : nullptr; };
     const SSlot *slot = nullptr;
@@ -84,7 +88,8 @@ resolvePlacement(int desktop, const SAppTarget &target, const CDesktopModel &mod
         fallback = true;
     }
     const int shown = slot->isStatic ? 1 : desktop;
-    return SPlacement{model.workspaceId(shown, *slot), slot->connector, shown, fallback};
+    return SPlacement{model.workspaceId(shown, *slot), slot->connector, shown, fallback,
+                      desktopFallback};
 }
 
 std::string describeTarget(const SAppTarget &target) {

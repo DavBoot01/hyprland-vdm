@@ -25,10 +25,22 @@ struct SSwipeConfig {
     bool operator==(const SSwipeConfig &) const = default;
 };
 
+/** @brief Spare desktops kept empty at the end (vdm.desktops{ dynamic = … }). */
+struct SDynamicConfig {
+    int spare = 1;
+    int shrinkDelayMs = 1000; ///< Quiet time before an extra empty desktop is removed.
+
+    bool operator==(const SDynamicConfig &) const = default;
+};
+
 /** @brief Everything vdm.desktops() can set; the defaults apply without a call. */
 struct SDesktopsConfig {
-    int count = Scheme::DEFAULT_DESKTOP_COUNT;
-    std::vector<std::string> names; ///< Entries beyond count are ignored.
+    int count = Scheme::DEFAULT_DESKTOP_COUNT; ///< Fixed number; ignored with min/max/dynamic.
+    bool countGiven = false;                   ///< count was written in vdm.desktops.
+    std::optional<int> min;                    ///< Floor of a variable number.
+    std::optional<int> max;                ///< Ceiling; default stride - 1, required with dynamic.
+    std::optional<SDynamicConfig> dynamic; ///< nullopt: no spare desktops.
+    std::vector<std::string> names;        ///< Entries beyond the maximum are ignored.
     int stride = Scheme::DEFAULT_STRIDE;
     int maxSlots = 4;
     eBinding binding = eBinding::Slot;
@@ -39,6 +51,13 @@ struct SDesktopsConfig {
     bool notify = false;
 
     bool operator==(const SDesktopsConfig &) const = default;
+
+    /** @brief The number of desktops is set at runtime (min, max or dynamic given). */
+    bool variable() const { return min || max || dynamic; }
+    /** @brief There are never fewer desktops: min (default 1), or count when fixed. */
+    int minDesktops() const { return variable() ? min.value_or(1) : count; }
+    /** @brief There are never more desktops: max (default stride - 1), or count when fixed. */
+    int maxDesktops() const { return variable() ? max.value_or(stride - 1) : count; }
 };
 
 /** @brief Who shows the plugin's notifications. */

@@ -87,6 +87,10 @@
           "type": "boolean",
           "description": "The target has no managed slot: the first slot of group main is used."
         },
+        "desktop_fallback": {
+          "type": "boolean",
+          "description": "The rule's desktop does not exist yet (dynamic desktops): the last desktop is used until it does (v0.5)."
+        },
         "error": {
           "type": [
             "string",
@@ -104,6 +108,7 @@
         "workspace",
         "output",
         "fallback",
+        "desktop_fallback",
         "error"
       ]
     }

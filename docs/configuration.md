@@ -27,8 +27,11 @@ Invalid declarations raise a Lua error, shown in Hyprland's configuration error 
 
 | Field | Type | Default | Notes |
 |---|---|---|---|
-| `count` | integer | `5` | Number of desktops, `1 ≤ count < stride`. |
-| `names` | array of strings | `{}` | Display names, unique; missing entries default to the desktop number. |
+| `count` | integer | `5` | Fixed number of desktops, `1 ≤ count < stride`. Not with `min`, `max` or `dynamic`. |
+| `min` | integer | `1` | Variable number (v0.5): there are never fewer desktops. See [Dynamic desktops](#dynamic-desktops). |
+| `max` | integer | `stride − 1` | Variable number (v0.5): there are never more desktops, `min ≤ max < stride`. Required with `dynamic`. |
+| `dynamic` | table \| `false` | `false` | `{ spare = 1, shrink_delay_ms = 1000 }` (v0.5): keep `spare` empty desktops at the end. Needs `max` and `min < max`. |
+| `names` | array of strings | `{}` | Display names, unique; missing entries default to the desktop number. Entries beyond the maximum are ignored. |
 | `stride` | integer | `100` | Distance between lanes in the workspace id space. |
 | `max_slots` | integer | `4` | Number of lanes reserved for slots. |
 | `binding` | `"slot"` \| `"output"` | `"slot"` | Default workspace binding of outputs. |
@@ -57,7 +60,28 @@ if hl.plugin.vdm then
 end
 ```
 
-The plugin owns the workspace ids `lane × stride + 1 … lane × stride + count` (1–5, 101–105, … with the defaults). Workspaces outside this range, named workspaces and special workspaces are never touched. A user workspace rule on a single id inside the range is overridden by the plugin, with a warning.
+The plugin owns the workspace ids `lane × stride + 1 … lane × stride + max` (1–5, 101–105, … with the defaults, where `max` is `count`). Workspaces outside this range, named workspaces and special workspaces are never touched. A user workspace rule on a single id inside the range is overridden by the plugin, with a warning.
+
+### Dynamic desktops
+
+*Available from v0.5.*
+
+With `min` or `max` the number of desktops changes at runtime, between `min` and `max`; it starts at `min`. Without them, `count` fixes it as before.
+
+- `vdm.create(name?)` (or `hyprctl vdctl create [name]`) adds a desktop at the end. It takes the configured name of its position, or its number, unless a name is given. Nothing switches.
+- `vdm.destroy(desktop?)` (or `hyprctl vdctl destroy [n|current]`) removes a desktop; without an argument, the active desktop of the focused output. Its windows go to the previous desktop (desktop 1: desktop 2 joins it), and the following desktops move down by one with their windows and names. A group that showed a removed or renumbered desktop shows the same windows under the new number.
+- A configuration reload keeps the number of desktops within the new `min` and `max`; names go back to the configured ones by position. Loading the plugin with windows on desktops beyond `min` starts with enough desktops to include them.
+- Only existing desktops can be reached: `switch`, `next`, `prev` and swipe stay within them, and a workspace beyond them shown by a native command is not followed (warning `beyond_count`).
+
+With `dynamic`, the number follows the windows as in GNOME: there are always `spare` empty desktops at the end. Using the last empty desktop adds another at once; an extra empty desktop at the end goes after `shrink_delay_ms` without changes, unless an output shows it. `create` is refused, and so is a `destroy` that spare would undo.
+
+```lua
+vdm.desktops({ min = 1, max = 9, dynamic = { spare = 1 }, names = { "Main", "Web" } })
+for i = 1, 9 do
+    hl.bind("SUPER + " .. i, function() vdm.switch(i) end) -- an error until desktop i exists
+end
+hl.bind("SUPER + CTRL + W", function() vdm.destroy() end)
+```
 
 ## Monitor profiles
 
@@ -263,7 +287,7 @@ Remove Hyprland's own workspace swipe gestures with the same number of fingers: 
 | Field | Type | Default | Notes |
 |---|---|---|---|
 | `match` | table | required | Hyprland match properties, as in `hl.window_rule`: `class`, `title`, `initial_class`, `initial_title`, `tag`, `xwayland`, … Values are strings (regular expressions where Hyprland uses them), booleans or integers. |
-| `desktop` | integer | required | `1 … count`. |
+| `desktop` | integer | required | `1 … max`. A desktop that does not exist yet uses the last one until it does. |
 | `slot` | integer | — | The slot using lane `slot` (`0 … max_slots − 1`). |
 | `output` | string | — | A `vdm.output` name (resolved through the active profile) or a connector. |
 | `group` | string | — | The first slot of the group. |

@@ -2,7 +2,7 @@
 
 This document explains how hyprland-vdm works: the concepts it is built on, how it reacts to the displays connected to the machine, and why it was designed this way. The configuration options are listed in [configuration.md](configuration.md); the interface for external applications is described in [ipc.md](ipc.md).
 
-> **Status.** This is the design as implemented in v0.4, except [dynamic desktops](#dynamic-desktops-v05-planned), which are planned for v0.5.
+> **Status.** This is the design as implemented in v0.5.
 
 ## Contents
 
@@ -11,7 +11,7 @@ This document explains how hyprland-vdm works: the concepts it is built on, how 
 - [Monitor profiles](#monitor-profiles)
 - [Virtual desktops](#virtual-desktops)
 - [Application rules](#application-rules)
-- [Dynamic desktops (v0.5, planned)](#dynamic-desktops-v05-planned)
+- [Dynamic desktops](#dynamic-desktops)
 - [Lifecycle](#lifecycle)
 - [Coexistence with the user configuration](#coexistence-with-the-user-configuration)
 - [Errors, logging and compatibility](#errors-logging-and-compatibility)
@@ -83,11 +83,11 @@ flowchart TB
 
 Some consequences of the scheme:
 
-- `stride` must be larger than `count`, otherwise the ids of adjacent lanes overlap; the plugin raises a stride that is too small.
+- `stride` must be larger than the highest desktop number (`count`, or `max` with [dynamic desktops](#dynamic-desktops)), otherwise the ids of adjacent lanes overlap; the plugin raises a stride that is too small.
 - Only the first `max_slots` slots (default 4) get a lane; further slot-bound outputs are left alone and a warning is reported. Output lanes must be at or above `max_slots`, must be unique, and no id may exceed 2³¹−1.
 - A static slot uses only the first workspace of its lane.
 - The **reserved range** is every id `L × stride + 1 … L × stride + count` for the slot lanes `0 … max_slots − 1` and the declared output lanes. Those are the **managed workspaces**; the plugin never touches anything else.
-- Because the scheme is simple arithmetic, a client that knows `count`, `stride` and `max_slots` can map any workspace id seen in Hyprland's own events to a desktop (`id mod stride`) and a lane (`id div stride`) without asking the plugin.
+- Because the scheme is simple arithmetic, a client that knows `stride` and `max_slots` can map any workspace id seen in Hyprland's own events to a desktop (`id mod stride`) and a lane (`id div stride`) without asking the plugin.
 - `vdm.workspace(desktop, target)` returns the id of a desktop on a slot index or on an output with its own lane, for use in ordinary window rules, e.g. `hl.window_rule({ match = { class = "thunderbird" }, workspace = tostring(vdm.workspace(4, 0)) })`. It refuses slot-bound outputs by name, because their id depends on the active profile.
 
 ### Workspace names
@@ -297,7 +297,7 @@ flowchart TD
 
 ### Persistence
 
-Every workspace of every active lane exists and is persistent while the lane is active (desktops 1 to `count`, or only desktop 1 for static slots). Persistence is implemented with workspace rules owned by the plugin (`persistent`, `monitor`, `default_name`), because Hyprland re-evaluates persistence against workspace rules on every reload and monitor change: setting the flag on the workspace alone does not last. The rules are re-installed after every reload and removed when a lane is deactivated or the plugin unloads.
+Every workspace of every active lane exists and is persistent while the lane is active (desktops 1 to the current number of desktops, or only desktop 1 for static slots). Persistence is implemented with workspace rules owned by the plugin (`persistent`, `monitor`, `default_name`), because Hyprland re-evaluates persistence against workspace rules on every reload and monitor change: setting the flag on the workspace alone does not last. The rules are re-installed after every reload and removed when a lane is deactivated or the plugin unloads.
 
 ### Swipe gesture
 
@@ -346,11 +346,11 @@ Rules apply when a window opens. `vdctl apply_rules [window=<address>]` and `vdm
 
 The rules are built by Hyprland (`CWindowRule::buildFromExecString`) and then given their matches, so their memory belongs to Hyprland even when a window still holds one after the plugin is unloaded. On unload the plugin removes every rule it registered, exec rules included.
 
-## Dynamic desktops (v0.5, planned)
+## Dynamic desktops
 
-*Planned for v0.5. Nothing in this section is implemented yet; the rest of this document describes v0.4.*
+*Available from v0.5.*
 
-Today the number of desktops is fixed by `count`. Dynamic desktops let it change at runtime between a floor and a ceiling: by hand, from a shell's options panel or a keybind (`create`, `destroy`), or by itself, keeping a number of empty desktops at the end (`spare`), as GNOME does. The workspace id scheme does not change: desktop `d` on lane `L` is still `L × stride + d`, so a desktop's number and its workspace ids stay tied together, and removing a desktop in the middle renumbers the following ones.
+Without `min`, `max` and `dynamic` the number of desktops is fixed by `count`, as before v0.5. Dynamic desktops let it change at runtime between a floor and a ceiling: by hand, from a shell's options panel or a keybind (`create`, `destroy`), or by itself, keeping a number of empty desktops at the end (`spare`), as GNOME does. The workspace id scheme does not change: desktop `d` on lane `L` is still `L × stride + d`, so a desktop's number and its workspace ids stay tied together, and removing a desktop in the middle renumbers the following ones.
 
 ### Configuration and runtime state
 
@@ -450,7 +450,7 @@ Growing happens at once. Shrinking waits until nothing has changed for `dynamic.
 `create` and `destroy` with `dynamic` set:
 
 - `create` answers `not_applicable`: the new desktop would be empty and spare would remove it again. With `dynamic`, the number of desktops follows the windows.
-- `destroy` works (closing a desktop and merging its windows, or removing an empty desktop in the middle), and spare is evaluated in the same operation, so its events carry the final state. A `destroy` that spare would undo at once (one of the last `s` empty desktops) answers `not_applicable`.
+- `destroy` works (closing a desktop and merging its windows, or removing an empty desktop in the middle), and spare is evaluated in the same operation: what spare adds or removes follows as its own `vdm.desktops` events, with `cause: "spare"`, right after those of the `destroy`. A `destroy` that spare would undo at once (one of the last `s` empty desktops) answers `not_applicable`.
 
 ```mermaid
 flowchart TD
@@ -468,7 +468,7 @@ flowchart TD
 
 **At load.** v0.4 adopts existing workspaces with managed ids. With a variable number the plugin first finds the highest desktop `h ≤ max` that has a workspace with windows, or a workspace shown on an output, on any reserved lane, and starts with `n = max(min, h)`; adoption then runs as today (each group starts on the desktop shown by its first slot) and spare is evaluated. Growing up to the windows found was chosen over ignoring them because nothing is persisted: after unloading and loading the plugin, this is how desktops created at runtime come back with their windows. Windows on ids beyond `max` are outside the reserved range and stay untouched, as today.
 
-**At runtime.** Ids from `n + 1` to `max` are not desktops. With `sync_external`, a native change that shows one of them (`hyprctl dispatch workspace 7` with `n = 5`) is not followed, like a change to an id outside the reserved range today, and a rate-limited warning (`beyond_count`) suggests `create`. Windows put there by native commands or by the user's own window rules are not counted by spare. When `n` later reaches that id (`create` or spare), the existing workspace is adopted with its windows. Growing to follow the native change was rejected: it would add the desktops in between, empty, and `switch` never creates desktops either.
+**At runtime.** Ids from `n + 1` to `max` are not desktops. With `sync_external`, a native change that shows one of them (`hyprctl dispatch workspace 7` with `n = 5`) is not followed, like a change to an id outside the reserved range today, and a rate-limited warning (`beyond_count`) names the desktop the id would be. Windows put there by native commands or by the user's own window rules are not counted by spare. When `n` later reaches that id (`create` or spare), the existing workspace is adopted with its windows. Growing to follow the native change was rejected: it would add the desktops in between, empty, and `switch` never creates desktops either.
 
 ### Interaction with the rest
 
@@ -502,7 +502,7 @@ All additions within API version 1 (see [ipc.md](ipc.md#versioning-and-schemas))
 | `vdctl destroy [<n>\|current]` | Remove desktop `n`. `current` is the active desktop of the focused output's group (`main` when the focused output is static or unmanaged). Without an argument, `current`: the desktop being looked at, which is what an options panel or a keybind means; it renumbers the following desktops unless it is the last. JSON `{"op":"destroy","desktop":3}` or `"desktop":"current"`, `desktop` optional. |
 | Errors | No new code. `not_applicable`: `create` at `max` or with `dynamic`; `destroy` at `min` or of a spare desktop. `not_found`: `destroy` of a desktop beyond `n`. |
 | Lua | Runtime functions `vdm.create(name?)`, returning the new number, and `vdm.destroy(desktop?)`, taking a number or `"current"`. |
-| `vdstatus` | New `min`, `max`, `dynamic` (`{ "spare": s }` or `null`); `count` is `n`; `reserved` ends at `max`. |
+| `vdstatus` | New `min`, `max`, `dynamic` (`{ "spare": s, "shrink_delay_ms": t }` or `null`); `count` is `n`; `reserved` ends at `max`. |
 | `vdm.desktops` event | Also emitted by create, destroy and spare. New fields `count` (`n`), `cause` (`config`, `rename`, `create`, `destroy`, `spare`) and `desktop` (the desktop created, destroyed or renamed, else `null`). |
 | `vdm.desktop` event | New `cause` value `renumber`: the group shows the same windows under another number. Clients treat an unknown cause like `plugin`. |
 | `vdrules` | `desktop_fallback` (see above). |
@@ -583,7 +583,7 @@ Existing workspaces with managed ids are adopted with their windows; only those 
 
 ### Configuration reload
 
-Declarations are dropped when Hyprland starts a reload (`config.preReload`) and rebuilt from the new parse, then selection runs again. After every reload the plugin also registers its Lua events again: Hyprland 0.57 recreates its Lua event handler on reload and would otherwise stop delivering them to `hl.on` handlers. Each group keeps its active desktop if it still exists, otherwise it moves to the last one. When `count` decreases, the workspaces of the removed desktops lose their persistence; their windows stay where they are, reachable with native commands, and a warning names them. A configuration with errors leaves the previous valid state in place.
+Declarations are dropped when Hyprland starts a reload (`config.preReload`) and rebuilt from the new parse, then selection runs again. After every reload the plugin also registers its Lua events again: Hyprland 0.57 recreates its Lua event handler on reload and would otherwise stop delivering them to `hl.on` handlers. Each group keeps its active desktop if it still exists, otherwise it moves to the last one. When the number of desktops decreases (a lower `count`, or a `max` below the current number), the workspaces of the removed desktops lose their persistence; their windows stay where they are, reachable with native commands, and a warning names them. A configuration with errors leaves the previous valid state in place.
 
 ```mermaid
 sequenceDiagram

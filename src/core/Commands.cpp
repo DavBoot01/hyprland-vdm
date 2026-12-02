@@ -111,6 +111,8 @@ Result<SVdctlCommand> finish(SVdctlCommand command) {
     }
     if (auto *r = std::get_if<SRenameCommand>(&command); r && r->name.empty())
         return bad("the name must not be empty");
+    if (auto *c = std::get_if<SCreateCommand>(&command); c && c->name && c->name->empty())
+        return bad("the name must not be empty");
     if (auto *e = std::get_if<SExecCommand>(&command); e && trim(e->command).empty())
         return bad("exec: the command must not be empty");
     return command;
@@ -181,8 +183,8 @@ Result<SVdctlCommand> parseExecWords(std::string_view text,
 Result<SVdctlCommand> parseWords(std::string_view text) {
     const auto args = words(text);
     if (args.empty())
-        return bad("missing operation: switch, move, rename, profile, focus, swap, exec or "
-                   "apply_rules");
+        return bad("missing operation: switch, move, rename, profile, focus, swap, exec, "
+                   "apply_rules, create or destroy");
     const auto op = args[0];
 
     if (op == "switch") {
@@ -265,6 +267,24 @@ Result<SVdctlCommand> parseWords(std::string_view text) {
         if (!o)
             return std::unexpected(o.error());
         return finish(SApplyRulesCommand{value(*o, "window")});
+    }
+    if (op == "create") {
+        if (args.size() < 2)
+            return finish(SCreateCommand{});
+        // The name is the rest of the line, spaces included.
+        auto rest = trim(text);
+        rest.remove_prefix(rest.find(op) + op.size());
+        return finish(SCreateCommand{std::string(trim(rest))});
+    }
+    if (op == "destroy") {
+        if (args.size() > 2)
+            return bad("destroy: usage destroy [<desktop>|current]");
+        if (args.size() < 2 || args[1] == "current")
+            return finish(SDestroyCommand{});
+        auto d = desktopNumber(args[1]);
+        if (!d)
+            return std::unexpected(d.error());
+        return finish(SDestroyCommand{*d});
     }
     return bad(std::format("unknown operation '{}'", op));
 }
@@ -422,6 +442,22 @@ Result<SVdctlCommand> parseJson(std::string_view text) {
         VDM_FIELD(window, std::string, j, "window");
         return finish(SApplyRulesCommand{window});
     }
+    if (*op == "create") {
+        if (auto ok = onlyFields(j, {"op", "name"}); !ok)
+            return std::unexpected(ok.error());
+        VDM_FIELD(name, std::string, j, "name");
+        return finish(SCreateCommand{name});
+    }
+    if (*op == "destroy") {
+        if (auto ok = onlyFields(j, {"op", "desktop"}); !ok)
+            return std::unexpected(ok.error());
+        if (!j.contains("desktop") || j.at("desktop") == "current")
+            return finish(SDestroyCommand{});
+        VDM_FIELD(desktop, int, j, "desktop");
+        if (!desktop)
+            return bad("field 'desktop' must be a number or \"current\"");
+        return finish(SDestroyCommand{desktop});
+    }
     return bad(std::format("unknown operation '{}'", *op));
 }
 
@@ -429,12 +465,14 @@ Result<SVdctlCommand> parseJson(std::string_view text) {
 
 } // namespace
 
-std::string formatOk(bool asJson, uint64_t seq, bool queued) {
+std::string formatOk(bool asJson, uint64_t seq, bool queued, std::optional<int> desktop) {
     if (!asJson)
-        return queued ? "ok (queued)\n" : "ok\n";
+        return queued ? "ok (queued)\n" : desktop ? std::format("ok {}\n", *desktop) : "ok\n";
     json j{{"ok", true}, {"seq", seq}};
     if (queued)
         j["queued"] = true;
+    if (desktop)
+        j["desktop"] = *desktop;
     return j.dump();
 }
 

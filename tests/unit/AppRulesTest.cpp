@@ -194,3 +194,23 @@ TEST(AppRuleReader, ReadsExecOptions) {
     EXPECT_EQ(opts->target, (SAppTarget{SAppTarget::eKind::Group, 0, "work"}));
     EXPECT_FALSE(readLua<Lua::SPlacementSpec>(R"({ window = "0x1" })", &Lua::readPlacement));
 }
+
+TEST(AppRules, ADesktopNotThereYetFallsBackToTheLastOne) {
+    SDesktopsConfig config;
+    config.min = 2;
+    config.max = 6;
+    CDesktopModel m;
+    m.configure(config);
+    m.setSlots({{.connector = "eDP-1", .declaration = "laptop"}});
+    EXPECT_TRUE(validateAppRule(rule(6), {}, {}, config).empty()) << "up to max";
+    EXPECT_FALSE(validateAppRule(rule(7), {}, {}, config).empty());
+    const auto p = resolvePlacement(5, {SAppTarget::eKind::Slot, 0, ""}, m, DECLARED, {});
+    ASSERT_TRUE(p);
+    EXPECT_TRUE(p->desktopFallback);
+    EXPECT_EQ(p->workspace, 2);
+    m.setCount(5);
+    const auto there = resolvePlacement(5, {SAppTarget::eKind::Slot, 0, ""}, m, DECLARED, {});
+    ASSERT_TRUE(there);
+    EXPECT_FALSE(there->desktopFallback);
+    EXPECT_EQ(there->workspace, 5);
+}

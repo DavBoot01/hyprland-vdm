@@ -8,7 +8,8 @@
       "properties": {
         "ok": { "const": true },
         "seq": { "type": "integer", "minimum": 0 },
-        "queued": { "type": "boolean" }
+        "queued": { "type": "boolean" },
+        "desktop": { "type": "integer", "minimum": 1, "description": "The desktop a create added (v0.5)." }
       },
       "required": ["ok", "seq"],
       "additionalProperties": false

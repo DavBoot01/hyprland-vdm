@@ -12,8 +12,10 @@
 #include "core/Result.hpp"
 #include "core/WorkspaceScheme.hpp"
 
+#include <algorithm>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -73,6 +75,37 @@ struct SWorkspaceLocation {
     bool operator==(const SWorkspaceLocation &) const = default;
 };
 
+/** @brief A workspace whose windows move to another one when a desktop is destroyed. */
+struct SWorkspaceMove {
+    Scheme::WorkspaceId from = 0;
+    Scheme::WorkspaceId to = 0;
+
+    bool operator==(const SWorkspaceMove &) const = default;
+};
+
+/** @brief What destroying a desktop does; computed before anything changes (see planDestroy). */
+struct SDestroyPlan {
+    int desktop = 0;                           ///< The desktop destroyed.
+    std::vector<SWorkspaceMove> moves;         ///< In order: lane by lane, desktops increasing.
+    std::vector<Scheme::WorkspaceId> released; ///< The last desktop's ids, empty afterwards.
+    /** @brief Groups whose active desktop number changes: group, before, after. */
+    struct SGroupChange {
+        std::string group;
+        int before = 0, after = 0;
+
+        bool operator==(const SGroupChange &) const = default;
+    };
+    std::vector<SGroupChange> groups;
+};
+
+/** @brief What spare asks for: desktops to add, or to remove, at the end. */
+struct SSpareDecision {
+    int add = 0;
+    int remove = 0;
+
+    bool operator==(const SSpareDecision &) const = default;
+};
+
 /**
  * @brief Natural order of connector names: "DP-2" < "DP-10" < "HDMI-A-1" < "eDP-1".
  *
@@ -82,7 +115,11 @@ bool naturalLess(std::string_view a, std::string_view b);
 
 class CDesktopModel {
 public:
-    /** @brief Applies new settings; groups keep their active desktop if it still exists. */
+    /**
+     * @brief Applies new settings. The number of desktops is kept, clamped to the new
+     *        [min, max] (the first time: min); groups keep their active desktop if it still
+     *        exists, otherwise they move to the last one; runtime names are dropped.
+     */
     void configure(const SDesktopsConfig &config);
 
     /**
@@ -102,7 +139,64 @@ public:
     void setOutputLanes(std::vector<int> lanes) { m_outputLanes = std::move(lanes); }
 
     const SDesktopsConfig &config() const { return m_config; }
-    int count() const { return m_config.count; }
+    /** @brief The desktops that exist now: 1..count(). */
+    int count() const { return m_count; }
+    int minCount() const { return m_config.minDesktops(); }
+    int maxCount() const { return m_config.maxDesktops(); }
+
+    /**
+     * @brief Sets the number of desktops, clamped to [min, max]: desktops are added or
+     *        removed at the end. Groups on a removed desktop move to the last one.
+     */
+    void setCount(int count);
+
+    /**
+     * @brief Number of desktops to start with at load: min, or the highest desktop up to max
+     *        among @p inUse (workspaces with windows or shown on an output), whichever is more.
+     */
+    int startingCount(const std::vector<Scheme::WorkspaceId> &inUse) const;
+
+    /**
+     * @brief Checks that a desktop can be added and gives the name it would get: @p name,
+     *        else the configured name of its position unless another desktop uses it, else
+     *        its number.
+     *
+     * Errors: already max desktops (not_applicable); an empty name or one another desktop
+     * uses (bad_argument).
+     */
+    Result<std::string> checkCreate(const std::optional<std::string> &name) const;
+
+    /** @brief Adds desktop count() + 1, named as checkCreate says. Call checkCreate first. */
+    void create(const std::optional<std::string> &name);
+
+    /**
+     * @brief What destroying @p desktop moves, releases and renumbers: the windows of the
+     *        desktop go to the previous one (desktop 1: they stay, desktop 2 joins them), the
+     *        following desktops move down by one, on every managed lane that is not static.
+     *
+     * Errors: already min desktops (not_applicable); no such desktop (not_found).
+     */
+    Result<SDestroyPlan> planDestroy(int desktop) const;
+
+    /** @brief Applies a plan to the model: count, names shifted, active desktops. */
+    void destroy(const SDestroyPlan &plan);
+
+    /**
+     * @brief Spare desktops (dynamic): keep dynamic.spare empty desktops at the end. Grows up
+     *        to max; shrinks down to min, never removing a desktop that is shown or has
+     *        windows. Without dynamic: nothing.
+     * @param empty  empty[d - 1]: desktop d has no window (one entry per desktop).
+     * @param shown  Desktops shown on an output (active desktops of the groups included).
+     */
+    SSpareDecision evaluateSpare(const std::vector<bool> &empty, const std::set<int> &shown) const;
+
+    /** @brief Whether spare would add @p desktop again at once if it were destroyed. */
+    bool spareWouldUndo(int desktop, const std::vector<bool> &empty) const;
+
+    /** @brief Number of the desktop @p desktop becomes after destroying @p destroyed. */
+    static int renumbered(int desktop, int destroyed) {
+        return desktop < destroyed ? desktop : std::max(desktop - 1, 1);
+    }
 
     /** @brief Display name of desktop @p desktop (1-based): runtime, configured or number. */
     std::string desktopName(int desktop) const;
@@ -132,14 +226,20 @@ public:
     /** @brief Workspace name from name_template: {name}, {index} and {target} replaced. */
     std::string workspaceName(int desktop, const SSlot &slot) const;
 
-    /** @brief Workspaces the slot keeps: desktops 1..count, or only 1 when static. */
+    /** @brief Workspaces the slot keeps: desktops 1..count(), or only 1 when static. */
     std::vector<Scheme::WorkspaceId> workspacesOf(const SSlot &slot) const;
 
-    /** @brief The reserved range: slot lanes 0..max_slots-1 and every declared output lane. */
+    /**
+     * @brief The reserved range: slot lanes 0..max_slots-1 and every declared output lane,
+     *        desktops 1..max (ids the plugin may use).
+     */
     std::vector<SLaneRange> reservedRanges() const;
 
-    /** @brief Desktop and lane of @p workspace, or nullopt if outside the reserved range. */
+    /** @brief Desktop and lane of a managed @p workspace (desktops 1..count()), or nullopt. */
     std::optional<SWorkspaceLocation> locate(Scheme::WorkspaceId workspace) const;
+
+    /** @brief Desktop and lane of @p workspace in the reserved range (up to max), or nullopt. */
+    std::optional<SWorkspaceLocation> locateReserved(Scheme::WorkspaceId workspace) const;
 
     /** @brief Names of the groups that have at least one slot, in slot order. */
     std::vector<std::string> groups() const;
@@ -165,7 +265,7 @@ public:
      * @brief Desktop a switch of @p group goes to. next/prev wrap around when the
      *        configuration says so, and stop at the ends otherwise.
      *
-     * Errors: a desktop number outside 1..count (not_found).
+     * Errors: a desktop number outside 1..count() (not_found).
      */
     Result<int> targetDesktop(std::string_view group, const SDesktopTarget &target) const;
 
@@ -174,12 +274,14 @@ public:
 
 private:
     SDesktopsConfig m_config;
+    int m_count = 0; ///< Desktops that exist now; 0 before the first configure().
     std::vector<SSlot> m_slots;
     // Kept for groups without slots too: a group keeps its desktop while it has no output.
     std::map<std::string, int, std::less<>> m_active;
-    std::map<int, std::string> m_runtimeNames; ///< vdm.rename; cleared by configure().
-    std::vector<int> m_outputLanes;            ///< Lanes of output-bound declarations.
-    std::vector<SSlotSpec> m_specs;            ///< Last setSlots(), re-applied by configure().
+    /// vdm.rename and renumbering; "" names a desktop by its number. Cleared by configure().
+    std::map<int, std::string> m_runtimeNames;
+    std::vector<int> m_outputLanes; ///< Lanes of output-bound declarations.
+    std::vector<SSlotSpec> m_specs; ///< Last setSlots(), re-applied by configure().
     bool m_fromProfile = false;
 };
 

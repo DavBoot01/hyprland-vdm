@@ -186,3 +186,45 @@ TEST(LuaReaderDefaults, Errors) {
     EXPECT_TRUE(mentions(config.error(), "field 'extra.side': unknown field"));
     EXPECT_TRUE(mentions(config.error(), "field 'extra.action'"));
 }
+
+TEST(LuaReader, ReadsAVariableNumberOfDesktops) {
+    const auto config = read("{ min = 2, max = 9, dynamic = { spare = 2, shrink_delay_ms = 0 } }");
+    ASSERT_TRUE(config) << config.error().front();
+    EXPECT_TRUE(config->variable());
+    EXPECT_EQ(config->minDesktops(), 2);
+    EXPECT_EQ(config->maxDesktops(), 9);
+    ASSERT_TRUE(config->dynamic);
+    EXPECT_EQ(config->dynamic->spare, 2);
+    EXPECT_EQ(config->dynamic->shrinkDelayMs, 0);
+
+    const auto range = read("{ min = 3 }");
+    ASSERT_TRUE(range);
+    EXPECT_FALSE(range->dynamic);
+    EXPECT_EQ(range->maxDesktops(), 99) << "max defaults to stride - 1";
+
+    const auto fixed = read("{ count = 4 }");
+    ASSERT_TRUE(fixed);
+    EXPECT_FALSE(fixed->variable());
+    EXPECT_EQ(fixed->minDesktops(), 4);
+    EXPECT_EQ(fixed->maxDesktops(), 4);
+}
+
+TEST(LuaReader, ChecksAVariableNumberOfDesktops) {
+    const auto mentionsIn = [](const std::string &table, const std::string &text) {
+        const auto config = read(table);
+        return !config && mentions(config.error(), text);
+    };
+    EXPECT_TRUE(mentionsIn("{ count = 4, min = 2 }", "field 'count': cannot be combined"));
+    EXPECT_TRUE(mentionsIn("{ dynamic = { spare = 1 } }", "field 'max': required with dynamic"));
+    EXPECT_TRUE(
+        mentionsIn("{ min = 4, max = 4, dynamic = {} }", "field 'dynamic': needs min < max"));
+    EXPECT_TRUE(mentionsIn("{ min = 5, max = 3 }", "field 'min': must not be greater than max"));
+    EXPECT_TRUE(mentionsIn("{ min = 0 }", "field 'min': must be at least 1"));
+    EXPECT_TRUE(mentionsIn("{ max = 100 }", "field 'max': must be less than stride"));
+    EXPECT_TRUE(mentionsIn("{ max = 9, dynamic = { spare = 0 } }", "field 'dynamic.spare'"));
+    EXPECT_TRUE(mentionsIn("{ max = 9, dynamic = { shrink_delay_ms = -1 } }",
+                           "field 'dynamic.shrink_delay_ms'"));
+    EXPECT_TRUE(mentionsIn("{ max = 9, dynamic = { colour = 1 } }", "field 'dynamic.colour'"));
+    EXPECT_TRUE(mentionsIn("{ max = 3, names = { 'a', 'b', 'a' } }", "used more than once"));
+    EXPECT_TRUE(read("{ max = 2, names = { 'a', 'b', 'a' } }")) << "names beyond max are ignored";
+}

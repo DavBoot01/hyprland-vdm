@@ -244,3 +244,206 @@ TEST(DesktopModelProfiles, ConfigureKeepsProfileSlots) {
     EXPECT_EQ(m.slots()[0].connector, "DP-9"); // not re-sorted
     EXPECT_EQ(m.slots()[1].group, "side");
 }
+
+TEST(DesktopModelCount, StartsAtMinAndKeepsItsCountAcrossConfigure) {
+    SDesktopsConfig config;
+    config.min = 2;
+    config.max = 6;
+    auto m = model({"DP-1", "DP-2"}, config);
+    EXPECT_EQ(m.count(), 2);
+    m.setCount(5);
+    EXPECT_EQ(m.count(), 5);
+    m.setActiveDesktop("main", 5);
+    m.configure(config);
+    EXPECT_EQ(m.count(), 5) << "a reload keeps the number";
+    config.max = 4;
+    m.configure(config);
+    EXPECT_EQ(m.count(), 4) << "clamped down";
+    EXPECT_EQ(m.activeDesktop("main"), 4) << "the group moves to the last desktop";
+    config.min = 6;
+    config.max = 8;
+    m.configure(config);
+    EXPECT_EQ(m.count(), 6) << "clamped up";
+    m.setCount(20);
+    EXPECT_EQ(m.count(), 8);
+    m.setCount(0);
+    EXPECT_EQ(m.count(), 6);
+}
+
+TEST(DesktopModelCount, ManagedUpToCountReservedUpToMax) {
+    SDesktopsConfig config;
+    config.min = 2;
+    config.max = 5;
+    auto m = model({"DP-1", "DP-2"}, config);
+    EXPECT_EQ(m.workspacesOf(m.slots()[1]), (std::vector<Scheme::WorkspaceId>{101, 102}));
+    EXPECT_TRUE(m.locate(102));
+    EXPECT_FALSE(m.locate(103)) << "not a desktop yet";
+    ASSERT_TRUE(m.locateReserved(103));
+    EXPECT_EQ(m.locateReserved(105)->desktop, 5);
+    EXPECT_FALSE(m.locateReserved(106));
+    EXPECT_EQ(m.reservedRanges().front(), (SLaneRange{0, 1, 5}));
+    EXPECT_FALSE(m.targetDesktop("main", SDesktopTarget::desktop(3)));
+    EXPECT_EQ(*m.targetDesktop("main", SDesktopTarget::prev()), 2) << "wraps on count";
+    EXPECT_FALSE(m.rename(3, "x"));
+}
+
+TEST(DesktopModelCount, StartsFromTheDesktopsInUse) {
+    SDesktopsConfig config;
+    config.min = 2;
+    config.max = 6;
+    const auto m = model({"DP-1", "DP-2"}, config);
+    EXPECT_EQ(m.startingCount({}), 2);
+    EXPECT_EQ(m.startingCount({1, 104}), 4) << "a window on desktop 4 of lane 1";
+    EXPECT_EQ(m.startingCount({9, 7, 2000}), 2) << "beyond max or outside the lanes";
+    EXPECT_EQ(m.startingCount({6}), 6);
+}
+
+namespace {
+
+CDesktopModel variable(int min, int max, std::vector<std::string> names = {}) {
+    SDesktopsConfig config;
+    config.min = min;
+    config.max = max;
+    config.names = std::move(names);
+    return model({"DP-1", "DP-2"}, config);
+}
+
+std::vector<std::string> names(const CDesktopModel &m) {
+    std::vector<std::string> out;
+    for (int d = 1; d <= m.count(); ++d)
+        out.push_back(m.desktopName(d));
+    return out;
+}
+
+} // namespace
+
+TEST(DesktopModelCreate, NamesAndLimits) {
+    auto m = variable(2, 4, {"Main", "Web", "Code"});
+    EXPECT_EQ(*m.checkCreate(std::nullopt), "Code");
+    m.create(std::nullopt);
+    EXPECT_EQ(names(m), (std::vector<std::string>{"Main", "Web", "Code"}));
+    EXPECT_FALSE(m.checkCreate("Web")) << "a name in use";
+    EXPECT_EQ(*m.checkCreate(std::nullopt), "4");
+    m.create("Notes");
+    EXPECT_EQ(m.count(), 4);
+    EXPECT_EQ(m.desktopName(4), "Notes");
+    const auto full = m.checkCreate(std::nullopt);
+    ASSERT_FALSE(full);
+    EXPECT_EQ(full.error().code, eErrorCode::NotApplicable);
+}
+
+TEST(DesktopModelCreate, ConfiguredNameTakenAfterRenumbering) {
+    auto m = variable(1, 5, {"Main", "Web", "Code"});
+    m.setCount(3);
+    m.destroy(*m.planDestroy(2)); // Main, Code
+    EXPECT_EQ(names(m), (std::vector<std::string>{"Main", "Code"}));
+    EXPECT_EQ(*m.checkCreate(std::nullopt), "3") << "Code is already desktop 2";
+    m.create(std::nullopt);
+    EXPECT_EQ(names(m), (std::vector<std::string>{"Main", "Code", "3"}));
+}
+
+TEST(DesktopModelDestroy, PlanMovesEveryLane) {
+    auto m = variable(1, 6);
+    m.setCount(4);
+    m.setActiveDesktop("main", 3);
+    const auto plan = m.planDestroy(2);
+    ASSERT_TRUE(plan);
+    EXPECT_EQ(plan->moves, (std::vector<SWorkspaceMove>{
+                               {2, 1}, {3, 2}, {4, 3}, {102, 101}, {103, 102}, {104, 103}}));
+    EXPECT_EQ(plan->released, (std::vector<Scheme::WorkspaceId>{4, 104}));
+    ASSERT_EQ(plan->groups.size(), 1U);
+    EXPECT_EQ(plan->groups[0], (SDestroyPlan::SGroupChange{"main", 3, 2}));
+
+    const auto first = m.planDestroy(1);
+    EXPECT_EQ(first->moves.front(), (SWorkspaceMove{2, 1})) << "desktop 2 joins desktop 1";
+    EXPECT_EQ(first->moves.size(), 6U);
+    const auto last = m.planDestroy(4);
+    EXPECT_EQ(last->moves, (std::vector<SWorkspaceMove>{{4, 3}, {104, 103}}));
+    EXPECT_TRUE(last->groups.empty()) << "group main on 3 is not renumbered";
+
+    EXPECT_EQ(m.planDestroy(5).error().code, eErrorCode::NotFound);
+    m.setCount(1);
+    EXPECT_EQ(m.planDestroy(1).error().code, eErrorCode::NotApplicable);
+}
+
+TEST(DesktopModelDestroy, ActiveDesktopsAndNamesFollowTheWindows) {
+    auto m = variable(1, 9, {"Main", "Web", "Code"});
+    m.setCount(5);
+    m.rename(4, "Chat");
+    m.setActiveDesktop("main", 2);
+    const auto plan = m.planDestroy(2);
+    ASSERT_TRUE(plan);
+    EXPECT_EQ(plan->groups.front(), (SDestroyPlan::SGroupChange{"main", 2, 1}));
+    m.destroy(*plan);
+    EXPECT_EQ(m.count(), 4);
+    EXPECT_EQ(m.activeDesktop("main"), 1);
+    EXPECT_EQ(names(m), (std::vector<std::string>{"Main", "Code", "Chat", "4"}))
+        << "desktop 5 had no name: it is named by its new number";
+    m.configure(m.config());
+    EXPECT_EQ(names(m), (std::vector<std::string>{"Main", "Web", "Code", "4"}))
+        << "a reload names by position again";
+}
+
+TEST(DesktopModelDestroy, StaticSlotsAreNotRenumbered) {
+    SDesktopsConfig config;
+    config.min = 1;
+    config.max = 5;
+    CDesktopModel m;
+    m.configure(config);
+    m.setSlots({{.connector = "A"}, {.connector = "B", .isStatic = true}});
+    m.setCount(3);
+    const auto plan = m.planDestroy(3);
+    EXPECT_EQ(plan->moves, (std::vector<SWorkspaceMove>{{3, 2}}));
+}
+
+namespace {
+
+CDesktopModel dynamicModel(int min, int max, int spare, int count) {
+    SDesktopsConfig config;
+    config.min = min;
+    config.max = max;
+    config.dynamic = SDynamicConfig{.spare = spare};
+    auto m = model({"DP-1"}, config);
+    m.setCount(count);
+    return m;
+}
+
+} // namespace
+
+TEST(DesktopModelSpare, GrowsToKeepEmptyDesktopsAtTheEnd) {
+    const auto m = dynamicModel(1, 5, 1, 2);
+    EXPECT_EQ(m.evaluateSpare({false, false}, {1}), (SSpareDecision{.add = 1}));
+    EXPECT_EQ(m.evaluateSpare({false, true}, {1}), SSpareDecision{});
+    EXPECT_EQ(m.evaluateSpare({true, false}, {2}), (SSpareDecision{.add = 1}))
+        << "an empty desktop in the middle does not count";
+    const auto two = dynamicModel(1, 5, 2, 4);
+    EXPECT_EQ(two.evaluateSpare({false, false, false, false}, {}), (SSpareDecision{.add = 1}))
+        << "capped by max";
+}
+
+TEST(DesktopModelSpare, ShrinksButNeverAShownDesktopNorBelowMin) {
+    const auto m = dynamicModel(2, 6, 1, 5);
+    EXPECT_EQ(m.evaluateSpare({false, true, true, true, true}, {1}), (SSpareDecision{.remove = 3}));
+    EXPECT_EQ(m.evaluateSpare({false, true, true, true, true}, {4}), (SSpareDecision{.remove = 1}))
+        << "stops at the shown desktop";
+    EXPECT_EQ(m.evaluateSpare({true, true, true, true, true}, {}), (SSpareDecision{.remove = 3}))
+        << "not below min";
+    EXPECT_EQ(m.evaluateSpare({false, true, false, true, true}, {}), (SSpareDecision{.remove = 1}))
+        << "the empty desktop in the middle stays";
+}
+
+TEST(DesktopModelSpare, NothingWithoutDynamic) {
+    auto m = variable(1, 5);
+    m.setCount(3);
+    EXPECT_EQ(m.evaluateSpare({false, false, false}, {}), SSpareDecision{});
+    EXPECT_FALSE(m.spareWouldUndo(3, {false, false, true}));
+}
+
+TEST(DesktopModelSpare, DestroyThatSpareWouldUndo) {
+    const auto m = dynamicModel(1, 6, 1, 4);
+    EXPECT_TRUE(m.spareWouldUndo(4, {false, false, false, true}));
+    EXPECT_FALSE(m.spareWouldUndo(3, {false, false, false, true}));
+    EXPECT_FALSE(m.spareWouldUndo(4, {false, false, true, true}))
+        << "two empty at the end: one may go";
+    EXPECT_FALSE(m.spareWouldUndo(2, {false, true, false, true})) << "in the middle";
+}

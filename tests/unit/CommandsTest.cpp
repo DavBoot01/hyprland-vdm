@@ -150,3 +150,29 @@ TEST(Vdctl, ExecAndApplyRulesJson) {
     EXPECT_EQ(parsed<SApplyRulesCommand>(R"({"op":"apply_rules","window":"0x2"})").window, "0x2");
     EXPECT_NE(error("apply_rules 3").find("unexpected"), std::string::npos);
 }
+
+TEST(Vdctl, CreateAndDestroy) {
+    EXPECT_FALSE(parsed<SCreateCommand>("create").name);
+    EXPECT_EQ(parsed<SCreateCommand>("create  Notes and more ").name, "Notes and more");
+    EXPECT_FALSE(parsed<SDestroyCommand>("destroy").desktop);
+    EXPECT_FALSE(parsed<SDestroyCommand>("destroy current").desktop);
+    EXPECT_EQ(parsed<SDestroyCommand>("destroy 3").desktop, 3);
+    EXPECT_FALSE(error("destroy two").empty());
+    EXPECT_FALSE(error("destroy 2 3").empty());
+
+    EXPECT_FALSE(parsed<SCreateCommand>(R"({"op":"create"})").name);
+    EXPECT_EQ(parsed<SCreateCommand>(R"({"op":"create","name":"Notes"})").name, "Notes");
+    EXPECT_FALSE(error(R"({"op":"create","name":""})").empty());
+    EXPECT_FALSE(error(R"({"op":"create","name":3})").empty());
+    EXPECT_FALSE(parsed<SDestroyCommand>(R"({"op":"destroy"})").desktop);
+    EXPECT_FALSE(parsed<SDestroyCommand>(R"({"op":"destroy","desktop":"current"})").desktop);
+    EXPECT_EQ(parsed<SDestroyCommand>(R"({"op":"destroy","desktop":2})").desktop, 2);
+    EXPECT_FALSE(error(R"({"op":"destroy","desktop":"last"})").empty());
+    EXPECT_FALSE(error(R"({"op":"destroy","colour":1})").empty());
+}
+
+TEST(Vdctl, OkCarriesTheCreatedDesktop) {
+    EXPECT_EQ(formatOk(true, 4, false, 6), R"({"desktop":6,"ok":true,"seq":4})");
+    EXPECT_EQ(formatOk(false, 4, false, 6), "ok 6\n");
+    EXPECT_EQ(formatOk(true, 4), R"({"ok":true,"seq":4})");
+}

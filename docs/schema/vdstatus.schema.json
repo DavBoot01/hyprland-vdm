@@ -6,7 +6,23 @@
   "properties": {
     "api": { "const": 1 },
     "seq": { "type": "integer", "minimum": 0 },
-    "count": { "type": "integer", "minimum": 1 },
+    "count": { "type": "integer", "minimum": 0, "description": "Desktops that exist now (0 before the first setup)." },
+    "min": { "type": "integer", "minimum": 1, "description": "There are never fewer desktops (v0.5; count when the number is fixed)." },
+    "max": { "type": "integer", "minimum": 1, "description": "There are never more desktops (v0.5; count when the number is fixed)." },
+    "dynamic": {
+      "description": "Spare desktops kept empty at the end, or null (v0.5).",
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "properties": {
+            "spare": { "type": "integer", "minimum": 1 },
+            "shrink_delay_ms": { "type": "integer", "minimum": 0 }
+          },
+          "required": ["spare", "shrink_delay_ms"]
+        }
+      ]
+    },
     "stride": { "type": "integer", "minimum": 2 },
     "max_slots": { "type": "integer", "minimum": 1 },
     "profile": {
