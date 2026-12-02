@@ -1,0 +1,111 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "vdrules",
+  "description": "Answer of `hyprctl -j vdrules` and value of `vdm.rules()`: the application rules and where each one places windows now (v0.4). API version 1.",
+  "type": "object",
+  "properties": {
+    "api": {
+      "const": 1
+    },
+    "seq": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "rules": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/rule"
+      }
+    }
+  },
+  "required": [
+    "api",
+    "seq",
+    "rules"
+  ],
+  "$defs": {
+    "rule": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "match": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Hyprland match properties, values as strings."
+        },
+        "desktop": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "target": {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "enum": [
+                "focused",
+                "slot",
+                "output",
+                "group"
+              ]
+            },
+            "value": {
+              "type": [
+                "integer",
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ]
+        },
+        "follow": {
+          "type": "boolean"
+        },
+        "workspace": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Workspace a window gets now; null while suspended (no target and the focused output is not managed)."
+        },
+        "output": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Connector of that workspace."
+        },
+        "fallback": {
+          "type": "boolean",
+          "description": "The target has no managed slot: the first slot of group main is used."
+        },
+        "error": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Why Hyprland refused the rule."
+        }
+      },
+      "required": [
+        "name",
+        "match",
+        "desktop",
+        "target",
+        "follow",
+        "workspace",
+        "output",
+        "fallback",
+        "error"
+      ]
+    }
+  }
+}

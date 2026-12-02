@@ -8,6 +8,7 @@
  * against a real Lua state.
  */
 
+#include "core/AppRules.hpp"
 #include "core/DesktopsConfig.hpp"
 #include "core/MonitorConfig.hpp"
 
@@ -37,5 +38,22 @@ std::expected<SProfileDecl, std::vector<std::string>> readProfile(lua_State *L, 
 
 /** @brief Reads the vdm.defaults() table at stack index @p index; same rules. */
 std::expected<SDefaultsConfig, std::vector<std::string>> readDefaults(lua_State *L, int index);
+
+/**
+ * @brief Reads the vdm.app_rule() spec table: match (required, values as strings), desktop
+ *        (required), at most one of slot, output and group, follow, name. Cross-checks are
+ *        the caller's (validateAppRule).
+ */
+std::expected<SAppRule, std::vector<std::string>> readAppRule(lua_State *L, int index);
+
+/** @brief Options of vdm.exec: desktop, at most one of slot, output and group, follow. */
+struct SPlacementSpec {
+    std::optional<int> desktop; ///< nullopt: the active desktop of the target's group
+    SAppTarget target;
+    bool follow = false;
+};
+
+/** @brief Reads vdm.exec's options table (nil: all defaults). */
+std::expected<SPlacementSpec, std::vector<std::string>> readPlacement(lua_State *L, int index);
 
 } // namespace VDM::Lua

@@ -256,6 +256,12 @@ std::string handleVdprofile(OutputFormat format, const std::string &args) {
     return format == OutputFormat::FORMAT_JSON ? profile.dump() : Queries::profileText(profile);
 }
 
+std::string handleVdrules(OutputFormat format, const std::string &args) {
+    (void)args;
+    const auto rules = Queries::rules();
+    return format == OutputFormat::FORMAT_JSON ? rules.dump() : Queries::rulesText(rules);
+}
+
 std::string handleVdctl(OutputFormat format, const std::string &args) {
     const bool json = format == OutputFormat::FORMAT_JSON;
     std::string_view rest = args;
@@ -305,7 +311,8 @@ struct SCommandDef {
     Handler handler;
 };
 
-constexpr std::array<SCommandDef, 9> COMMAND_DEFS = {{
+constexpr std::array<SCommandDef, 10> COMMAND_DEFS = {{
+    {CMD_VDRULES, IPC::Socket1::COMMAND_MATCH_EXACT, &handleVdrules},
     {CMD_VDPROFILE, IPC::Socket1::COMMAND_MATCH_PREFIX, &handleVdprofile},
     {CMD_VDCTL, IPC::Socket1::COMMAND_MATCH_PREFIX, &handleVdctl},
     {CMD_VDSTATUS, IPC::Socket1::COMMAND_MATCH_EXACT, &handleVdstatus},

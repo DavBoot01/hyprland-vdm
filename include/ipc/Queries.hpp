@@ -33,6 +33,15 @@ nlohmann::json profile();
 /** @brief vdprofile identify: one ready-to-paste vdm.output line per connected display. */
 std::string identify();
 
+/**
+ * @brief vdrules: every application rule with its match, desktop, target and where it places
+ *        windows now (workspace and output, or null when suspended).
+ */
+nlohmann::json rules();
+
+/** @brief Human-readable form of rules(). */
+std::string rulesText(const nlohmann::json &rules);
+
 /** @brief Human-readable form of profile(). */
 std::string profileText(const nlohmann::json &profile);
 

@@ -9,6 +9,7 @@
 #include "log/LoggerFacade.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <format>
 #include <utility>
 
@@ -107,6 +108,16 @@ void CVirtualDesktopManager::initialize() {
             m_forcedProfile.reset();
             restartDebounce();
         });
+    m_focusListener = m_hypr->onFocusedOutputChanged([this](const std::string &connector) {
+        // Rules without a target follow the focused output, where new windows open. Hyprland
+        // announces the new output before it records it: use the one given here.
+        if (std::ranges::any_of(m_appRules, [](const auto &r) {
+                return r.rule.target.kind == SAppTarget::eKind::Focused;
+            }))
+            refreshAppRules(false, connector);
+    });
+    m_windowOpenListener =
+        m_hypr->onWindowOpened([this](const std::string &address) { onWindowOpened(address); });
     m_windowListeners = m_hypr->onWindowsChanged(
         [this](std::vector<Scheme::WorkspaceId> ids) { onWindowsChanged(ids); });
 
@@ -141,6 +152,7 @@ void CVirtualDesktopManager::applyConfig() {
         Notices::configure(m_defaults.notifyVia);
         m_outputDecls = declarations.outputs;
         m_profileDecls = declarations.profiles;
+        m_appRuleDecls = declarations.appRules;
         const auto next = declarations.desktops.value_or(SDesktopsConfig{});
         if (!m_configApplied || next != m_model.config()) {
             AppLog::logInfo(std::format("desktops: count {}, stride {}, max_slots {}", next.count,
@@ -161,6 +173,8 @@ void CVirtualDesktopManager::applyConfig() {
         m_configApplied = true;
     }
 
+    // Hyprland dropped every window rule before the parse: the sync installs them again.
+    m_appRulesStale = true;
     applySelection();
     syncFromHyprland();
     checkOutputOverrides();
@@ -404,6 +418,18 @@ void CVirtualDesktopManager::shutdown() {
     m_layoutListener.reset();
     m_swipeListeners.clear();
     m_overrideTimer.reset();
+    m_focusListener.reset();
+    m_windowOpenListener.reset();
+    if (m_hypr) {
+        refreshAppRules(/*remove=*/true);
+        for (const auto &placement : m_execPlacements)
+            m_hypr->removeWindowRule(placement.handle);
+        m_hypr->cancelDoLater(m_pendingRuleFollow);
+    }
+    m_pendingRuleFollow = 0;
+    m_execPlacements.clear();
+    m_appRuleDecls.clear();
+    m_appRulesStale = true;
     m_touchedWorkspaces.clear();
     m_lastLayout = nullptr;
     if (m_hypr)
@@ -630,6 +656,7 @@ bool CVirtualDesktopManager::syncFromHyprland() {
         Events::post("layout");
     m_lastLayout = std::move(layout);
     rebuildLayout(monitors);
+    refreshAppRules();
     return true;
 }
 
@@ -896,8 +923,12 @@ Result<void> CVirtualDesktopManager::execute(const SVdctlCommand &command) {
                 return useProfile(c.name);
             } else if constexpr (std::is_same_v<T, SFocusCommand>) {
                 return focusWindow(c.window);
-            } else {
+            } else if constexpr (std::is_same_v<T, SSwapCommand>) {
                 return swapWindows(c.window, c.with);
+            } else if constexpr (std::is_same_v<T, SExecCommand>) {
+                return execPlaced(c);
+            } else {
+                return applyRules(c.window);
             }
         },
         command);
@@ -927,6 +958,196 @@ void CVirtualDesktopManager::flushQueue() {
             Notices::notify(Notices::eLevel::Error, errorCodeName(result.error().code),
                             std::format("Queued command failed: {}", result.error().message));
     }
+}
+
+// ── application rules ───────────────────────────────────────────────────────
+
+std::vector<std::pair<std::string, std::string>>
+CVirtualDesktopManager::declaredConnectors() const {
+    std::vector<std::pair<std::string, std::string>> out;
+    if (m_selection)
+        for (const auto &plan : m_selection->outputs)
+            if (plan.declaration)
+                out.emplace_back(*plan.declaration, plan.connector);
+    return out;
+}
+
+void CVirtualDesktopManager::refreshAppRules(bool remove,
+                                             const std::optional<std::string> &focusedOutput) {
+    if (!m_hypr)
+        return;
+    const bool changedDecls =
+        m_appRules.size() != m_appRuleDecls.size() ||
+        !std::ranges::equal(m_appRules, m_appRuleDecls,
+                            [](const auto &a, const auto &b) { return a.rule == b; });
+    if (remove || changedDecls) {
+        for (const auto &r : m_appRules)
+            if (r.handle)
+                m_hypr->removeWindowRule(r.handle);
+        m_appRules.clear();
+        if (remove)
+            return;
+        for (const auto &decl : m_appRuleDecls) {
+            SInstalledRule installed;
+            installed.rule = decl;
+            m_appRules.push_back(std::move(installed));
+        }
+    }
+    const bool all = std::exchange(m_appRulesStale, false) || changedDecls;
+
+    const auto declared = declaredConnectors();
+    const auto focused = focusedOutput ? focusedOutput : m_hypr->getFocusedMonitorName();
+    for (auto &r : m_appRules) {
+        auto placement =
+            isReady() ? resolvePlacement(r.rule.desktop, r.rule.target, m_model, declared, focused)
+                      : std::nullopt;
+        const bool same = !all && r.error.empty() &&
+                          placement.has_value() == r.placement.has_value() &&
+                          (!placement || placement->workspace == r.placement->workspace);
+        if (same) {
+            r.placement = placement;
+            continue;
+        }
+        if (r.handle)
+            m_hypr->removeWindowRule(r.handle);
+        r.handle.reset();
+        r.error.clear();
+        r.placement = placement;
+        if (!placement) {
+            AppLog::logInfo(std::format("app rule '{}': suspended ({})", r.rule.name,
+                                        describeTarget(r.rule.target)));
+            continue;
+        }
+        const auto workspace =
+            std::format("{}{}", placement->workspace, r.rule.follow ? "" : " silent");
+        auto handle = m_hypr->addWindowRule(r.rule.match, workspace);
+        if (!handle) {
+            r.error = handle.error();
+            Notices::notify(Notices::eLevel::Error, "app_rule",
+                            std::format("Rule '{}' refused by Hyprland: {}", r.rule.name, r.error));
+            continue;
+        }
+        r.handle = std::move(*handle);
+        AppLog::logInfo(std::format("app rule '{}': workspace {} on {}{}", r.rule.name,
+                                    placement->workspace, placement->connector,
+                                    placement->fallback ? " (target missing: fallback)" : ""));
+    }
+}
+
+void CVirtualDesktopManager::onWindowOpened(const std::string &address) {
+    const auto now = std::chrono::steady_clock::now();
+    std::erase_if(m_execPlacements, [&](const auto &p) { return p.expires < now; });
+
+    bool follow = false;
+    for (const auto &r : m_appRules)
+        if (r.rule.follow && r.handle && m_hypr->windowMatchesRule(r.handle, address))
+            follow = true;
+    for (const auto &p : m_execPlacements)
+        if (!p.group.empty() && m_hypr->windowMatchesRule(p.handle, address))
+            follow = true;
+    if (!follow)
+        return;
+    if (const auto window = m_hypr->getWindow(address); window && !window->special)
+        followWorkspace(window->workspace);
+}
+
+void CVirtualDesktopManager::followWorkspace(Scheme::WorkspaceId workspace) {
+    const auto location = m_model.locate(workspace);
+    const auto *slot = location ? m_model.slotForLane(location->lane) : nullptr;
+    if (!slot || slot->group.empty())
+        return;
+    // Inside Hyprland's map handler: switch on the next iteration.
+    m_ruleFollowGroup = slot->group;
+    m_ruleFollowDesktop = location->desktop;
+    if (m_pendingRuleFollow != 0)
+        return;
+    m_pendingRuleFollow = m_hypr->doLater([this] {
+        m_pendingRuleFollow = 0;
+        if (auto result = submit(SSwitchCommand{SDesktopTarget::desktop(m_ruleFollowDesktop),
+                                                m_ruleFollowGroup, std::nullopt});
+            !result)
+            AppLog::logWarn(std::format("follow: {}", result.error().message));
+    });
+}
+
+Result<void> CVirtualDesktopManager::execPlaced(const SExecCommand &command) {
+    if (!m_hypr || !isReady())
+        return fail(eErrorCode::NotReady, "the plugin has not set up its desktops yet");
+    if (command.desktop && (*command.desktop < 1 || *command.desktop > m_model.count()))
+        return fail(eErrorCode::NotFound, std::format("no desktop {} (there are {})",
+                                                      *command.desktop, m_model.count()));
+    const auto declared = declaredConnectors();
+    const auto focused = m_hypr->getFocusedMonitorName();
+    auto placement =
+        resolvePlacement(command.desktop.value_or(1), command.target, m_model, declared, focused);
+    if (!placement)
+        return fail(eErrorCode::NotApplicable,
+                    "the focused output is not managed: give a slot, an output or a group");
+    if (placement->fallback)
+        return fail(eErrorCode::NotFound,
+                    std::format("{} has no managed slot now", describeTarget(command.target)));
+    const auto *slot = m_model.slotForConnector(placement->connector);
+    if (!command.desktop && slot && !slot->isStatic)
+        placement = resolvePlacement(m_model.activeDesktop(slot->group), command.target, m_model,
+                                     declared, focused);
+
+    const auto workspace =
+        std::format("{}{}", placement->workspace, command.follow ? "" : " silent");
+    auto spawned = m_hypr->spawnPlaced(command.command, workspace);
+    if (!spawned)
+        return fail(eErrorCode::Internal, std::format("cannot run '{}'", command.command));
+    m_execPlacements.push_back(
+        {.handle = std::move(spawned->second),
+         .group = command.follow && slot ? slot->group : std::string(),
+         .desktop = placement->desktop,
+         .expires = std::chrono::steady_clock::now() + std::chrono::minutes(1)});
+    AppLog::logInfo(std::format("exec: pid {} '{}' on workspace {} ({})", spawned->first,
+                                command.command, placement->workspace, placement->connector));
+    return {};
+}
+
+Result<void> CVirtualDesktopManager::applyRules(const std::optional<std::string> &window) {
+    if (!m_hypr || !isReady())
+        return fail(eErrorCode::NotReady, "the plugin has not set up its desktops yet");
+    std::vector<std::string> addresses;
+    if (window) {
+        const auto info = resolveWindow(window);
+        if (!info)
+            return std::unexpected(info.error());
+        addresses.push_back(info->address);
+    } else {
+        addresses = m_hypr->getMappedWindows();
+    }
+
+    int moved = 0;
+    bool matched = false;
+    for (const auto &address : addresses) {
+        const auto info = m_hypr->getWindow(address);
+        if (!info || info->special)
+            continue;
+        const SInstalledRule *last = nullptr; // as in Hyprland, the last match wins
+        for (const auto &r : m_appRules)
+            if (r.handle && r.placement && m_hypr->windowMatchesRule(r.handle, address))
+                last = &r;
+        if (!last)
+            continue;
+        matched = true;
+        if (info->workspace == last->placement->workspace)
+            continue;
+        SMoveRequest request;
+        request.desktop = last->placement->desktop;
+        request.window = address;
+        request.output = last->placement->connector;
+        if (auto result = moveWindow(request); !result)
+            AppLog::logWarn(std::format("apply_rules: {}", result.error().message));
+        else
+            ++moved;
+    }
+    if (window && !matched)
+        return fail(eErrorCode::NotApplicable,
+                    std::format("no application rule matches {}", addresses.front()));
+    AppLog::logInfo(std::format("apply_rules: {} window(s) moved", moved));
+    return {};
 }
 
 std::string CVirtualDesktopManager::toString(bool detailed) const {
