@@ -273,6 +273,14 @@ std::vector<SConnectedOutput> CVirtualDesktopManager::connectedOutputs() const {
     return connected;
 }
 
+std::vector<std::pair<std::string, bool>> CVirtualDesktopManager::getProfileChoices() const {
+    const auto usable = applicableProfiles(connectedOutputs(), m_outputDecls, m_profileDecls);
+    std::vector<std::pair<std::string, bool>> choices;
+    for (const auto &p : m_profileDecls)
+        choices.emplace_back(p.name, std::ranges::find(usable, p.name) != usable.end());
+    return choices;
+}
+
 Result<void> CVirtualDesktopManager::useProfile(const std::string &name) {
     if (name == "auto") {
         m_forcedProfile.reset();

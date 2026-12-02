@@ -1015,6 +1015,7 @@ check "no configuration errors with the identify lines" test -z "$(config_errors
 check "the identified profile is selected exactly" jqok '.profile.name == "identified" and .profile.kind == "exact"' <<<"$(hcj vdprofile)"
 check "vdprofile text names the profile" grep -q '^profile: identified (exact' <<<"$(hc vdprofile)"
 check "vdprofile JSON lists 3 recognised displays" jqok '[.outputs[] | select(.declaration != null)] | length == 3' <<<"$(hcj vdprofile)"
+check "vdprofile lists the identified profile as applicable" jqok 'any(.profiles[]; .name == "identified" and .applicable)' <<<"$(hcj vdprofile)"
 check "vdprofile nope → bad_argument" jqok '.code == "bad_argument"' <<<"$(hcj vdprofile nope)"
 extra_config ''
 reload_config

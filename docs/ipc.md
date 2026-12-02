@@ -183,7 +183,7 @@ For one desktop, or all, the workspace of every slot with its windows (also `vdm
 
 ### vdprofile
 
-The connected displays and the selected profile, for checking a monitor configuration. For every display: connector, `make`, `model`, `serial`, `enabled`, the `declaration` it was recognised as (`null` for unknown displays), whether it is an `extra` output, and the planned `mode`, `scale`, `position` and `mirror_of`; managed displays also report their `slot`, `group` (`null` when static) and `static`. `profile` is `null` when no output or profile is declared; `warnings` lists identity ties and twins.
+The connected displays and the selected profile, for checking a monitor configuration. For every display: connector, `make`, `model`, `serial`, `enabled`, the `declaration` it was recognised as (`null` for unknown displays), whether it is an `extra` output, and the planned `mode`, `scale`, `position` and `mirror_of`; managed displays also report their `slot`, `group` (`null` when static) and `static`. `profile` is `null` when no output or profile is declared. `profiles` lists every declared profile in declaration order, each with `applicable`: whether every output it lists is connected, which is what forcing it with `vdctl profile <name>` needs (since v0.4.1). `warnings` lists identity ties and twins.
 
 `vdprofile identify` prints one `vdm.output(...)` line per connected display, ready to paste into `hyprland.lua`: EDID fields when the display reports them, its connector otherwise, named after its declaration or its connector. In JSON: `{"lines": [...]}`.
 

@@ -122,6 +122,18 @@ SSize logicalSize(const SConnectedOutput &output, std::string_view mode, double 
     return {w / s, h / s};
 }
 
+std::vector<std::string> applicableProfiles(const std::vector<SConnectedOutput> &connected,
+                                            const std::vector<SOutputDecl> &outputs,
+                                            const std::vector<SProfileDecl> &profiles) {
+    const auto ids = resolveIdentities(connected, outputs);
+    std::vector<std::string> names;
+    for (const auto &p : profiles)
+        if (std::ranges::all_of(p.outputs,
+                                [&](const auto &e) { return ids.connectorOf(e.output).has_value(); }))
+            names.push_back(p.name);
+    return names;
+}
+
 SSelection selectProfile(const std::vector<SConnectedOutput> &connected,
                          const std::vector<SOutputDecl> &outputs,
                          const std::vector<SProfileDecl> &profiles, const SDefaultsConfig &defaults,
