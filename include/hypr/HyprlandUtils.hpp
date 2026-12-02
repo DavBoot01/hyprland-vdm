@@ -284,6 +284,42 @@ public:
     /** @brief Gives a window keyboard focus, as Hyprland's focuswindow does. */
     bool focusWindow(std::string_view address) const;
 
+    /** @brief A connected display, enabled or not (headless and fallback outputs excluded). */
+    struct ConnectedOutput {
+        std::string connector;
+        std::string make, model, serial;
+        int preferredWidth = 0, preferredHeight = 0;
+        bool enabled = false;
+    };
+
+    /** @brief Every connected display. */
+    std::vector<ConnectedOutput> getConnectedOutputs() const;
+
+    /** @brief A monitor rule the plugin installs for one connector. */
+    struct MonitorRuleSpec {
+        std::string connector;
+        bool disabled = false;
+        std::string mode = "preferred";
+        double scale = 0; ///< 0: auto
+        int transform = 0;
+        std::optional<int> vrr;
+        int x = 0, y = 0;
+        std::optional<std::string> mirrorOf; ///< connector
+    };
+
+    /**
+     * @brief Replaces the plugin's monitor rules with @p rules and lets Hyprland apply them
+     *        before the next frame (one modeset per changed output; none if nothing changed).
+     *
+     * The rules are appended after the configuration's, so they win; the user's rules for
+     * the same connectors are kept and come back when the plugin's are removed.
+     * @return Errors of rules Hyprland's parser refused (those rules are skipped).
+     */
+    std::vector<std::string> setPluginMonitorRules(const std::vector<MonitorRuleSpec> &rules) const;
+
+    /** @brief Removes the plugin's monitor rules; outputs return to the user's configuration. */
+    void clearPluginMonitorRules() const;
+
     /** @brief A workspace rule of the user's configuration. */
     struct UserWorkspaceRule {
         std::string workspace; ///< Selector as written: "3", "r[1-10]", "name:mail", …
@@ -353,6 +389,18 @@ public:
      */
     [[nodiscard]] std::vector<CHyprSignalListener>
     onWindowsChanged(std::function<void(std::vector<WorkspaceId>)> callback) const;
+
+    /**
+     * @brief Subscribes to displays being connected (monitor.newMon, before Hyprland
+     *        configures them: a monitor rule installed in the callback drives the first
+     *        modeset) and disconnected (monitor.destroyMon). The argument is the connector.
+     */
+    [[nodiscard]] std::vector<CHyprSignalListener>
+    onOutputsPlugged(std::function<void(const std::string &)> connected,
+                     std::function<void(const std::string &)> disconnected) const;
+
+    /** @brief Subscribes to output layout changes (monitor.layoutChanged). */
+    [[nodiscard]] CHyprSignalListener onOutputLayoutChanged(std::function<void()> callback) const;
 
     /** @brief Posts "<event>>><data>" on socket2. @p data must be a single line. */
     void postSocket2(const std::string &event, const std::string &data) const;

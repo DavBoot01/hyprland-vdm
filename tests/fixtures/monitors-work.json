@@ -1,0 +1,5 @@
+[
+  { "name": "eDP-1", "make": "AU Optronics", "model": "0x559C", "serial": "", "disabled": false },
+  { "name": "DP-5", "make": "AOC", "model": "U27B3M", "serial": "17ZQ9HA009275", "disabled": false },
+  { "name": "DP-6", "make": "AOC", "model": "U27V4G6B", "serial": "QABM3HA002578", "disabled": false }
+]

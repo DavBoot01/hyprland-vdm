@@ -236,6 +236,26 @@ std::string handleVdwindows(OutputFormat format, const std::string &args) {
     return json ? result->dump() : Queries::windowsText(*result);
 }
 
+std::string handleVdprofile(OutputFormat format, const std::string &args) {
+    const auto arg = firstArgument(args);
+    if (arg && *arg == "identify") {
+        const auto lines = Queries::identify();
+        if (format != OutputFormat::FORMAT_JSON)
+            return lines;
+        auto list = nlohmann::json::array();
+        std::istringstream in(lines);
+        for (std::string line; std::getline(in, line);)
+            list.push_back(line);
+        return nlohmann::json{{"lines", list}}.dump();
+    }
+    if (arg)
+        return formatError(
+            format == OutputFormat::FORMAT_JSON,
+            {eErrorCode::BadArgument, std::format("unknown argument '{}' (identify?)", *arg)});
+    const auto profile = Queries::profile();
+    return format == OutputFormat::FORMAT_JSON ? profile.dump() : Queries::profileText(profile);
+}
+
 std::string handleVdctl(OutputFormat format, const std::string &args) {
     const bool json = format == OutputFormat::FORMAT_JSON;
     std::string_view rest = args;
@@ -285,7 +305,8 @@ struct SCommandDef {
     Handler handler;
 };
 
-constexpr std::array<SCommandDef, 8> COMMAND_DEFS = {{
+constexpr std::array<SCommandDef, 9> COMMAND_DEFS = {{
+    {CMD_VDPROFILE, IPC::Socket1::COMMAND_MATCH_PREFIX, &handleVdprofile},
     {CMD_VDCTL, IPC::Socket1::COMMAND_MATCH_PREFIX, &handleVdctl},
     {CMD_VDSTATUS, IPC::Socket1::COMMAND_MATCH_EXACT, &handleVdstatus},
     {CMD_VDWINDOWS, IPC::Socket1::COMMAND_MATCH_PREFIX, &handleVdwindows},

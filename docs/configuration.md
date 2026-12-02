@@ -2,7 +2,7 @@
 
 hyprland-vdm is configured in Hyprland's Lua configuration (`hyprland.lua`), through the functions it registers under `hl.plugin.vdm`. The configuration is the only source of truth: everything is rebuilt on every reload. How the options work together is explained in [design.md](design.md).
 
-> **Status (v0.1).** Every field of `vdm.desktops` and `vdm.defaults` is checked. In v0.1 monitors are ordered by connector name and all of them form the group `main`; `binding` and every `vdm.defaults` field except `notify_via` take effect with monitor profiles in v0.2, `swipe` in v0.3. The sections below say when each part becomes available.
+> **Status (v0.2).** Every option on this page works except `swipe`, which arrives in v0.3. The sections below say since when each part is available.
 
 ## Loading the plugin
 
@@ -64,6 +64,8 @@ The plugin owns the workspace ids `lane × stride + 1 … lane × stride + count
 *Available from v0.2.*
 
 Profiles replace kanshi. **kanshi and other tools that change outputs through wlr-output-management must be turned off**: they override Hyprland's monitor rules.
+
+Keep the plugin section after your `hl.monitor` rules: the plugin's monitor rules are installed while the configuration is parsed, so that Hyprland applies them right after the parse without a second modeset, and an `hl.monitor` rule for the same output written after them would win. Declare `vdm.desktops` and the outputs before the profiles that use them: every declaration is checked when it is made, so that errors show up in Hyprland's configuration error overlay, and the order of the outputs is kept.
 
 ### `vdm.output(name, spec)`
 
@@ -197,6 +199,29 @@ end
 
 - kanshi's `exec` hooks become handlers of the `vdm.profile.applied` event; the script that arranged workspaces is no longer needed.
 - The meeting-room and portable displays are declared by model only, because their vendor string changed in Hyprland 0.57. Check EDID values with `hyprctl vdprofile identify` while the display is connected.
+
+### Migrating from kanshi
+
+kanshi and the plugin cannot run together: kanshi sets outputs through wlr-output-management, which Hyprland applies over every monitor rule, the plugin's too. The plugin warns when an output is not where its profile put it.
+
+1. Stop kanshi and keep it from starting: remove it from `hl.exec_once` (or `exec-once`), and if it runs as a service, `systemctl --user disable --now kanshi`.
+2. With every display of a setup connected, run `hyprctl vdprofile identify` and paste the `vdm.output(...)` lines into the plugin section, renaming them as you like. Displays that report no EDID data (some laptop panels) get a connector selector.
+3. Translate each kanshi `profile` into a `vdm.profile`:
+
+| kanshi | hyprland-vdm |
+|---|---|
+| `output "Make Model Serial"` or `output DP-1` | a `vdm.output` with `make`/`model`/`serial`, or `connector` |
+| `mode 2560x1440@59.95Hz` | `mode = "2560x1440@59.95"` (in `vdm.output`, or per profile entry) |
+| `position 2560,0` | `position = "2560x0"` |
+| `scale 1.5`, `transform 90` | `scale = 1.5`, `transform = 1` (Hyprland's numbering) |
+| `output … disable` | `disabled = true` in the profile entry |
+| `exec …` | an `hl.on("vdm.profile.applied", function(profile, kind) … end)` handler |
+| profile order (first match wins) | exact matches in declaration order, then the best partial match |
+
+4. Decide what happens with displays no profile mentions (`extra` in a profile, or `vdm.defaults{ extra = … }`): extend, mirror or disable. kanshi has no equivalent: it applies no profile at all.
+5. Reload and check with `hyprctl vdprofile`.
+
+The example above is the translation of a real kanshi configuration. The scripts that arranged workspaces after a profile change are not needed any more: the plugin keeps every desktop's workspaces on the right output.
 
 ### Groups and static outputs
 

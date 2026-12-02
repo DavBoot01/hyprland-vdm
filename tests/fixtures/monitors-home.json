@@ -1,0 +1,23 @@
+[
+  {
+    "name": "eDP-1",
+    "make": "AU Optronics",
+    "model": "0x559C",
+    "serial": "",
+    "disabled": true
+  },
+  {
+    "name": "DP-3",
+    "make": "Microstep",
+    "model": "MSI MD271QP",
+    "serial": "PA4H351700135",
+    "disabled": false
+  },
+  {
+    "name": "DP-4",
+    "make": "Microstep",
+    "model": "MSI MD271QP",
+    "serial": "PA4H351900031",
+    "disabled": false
+  }
+]

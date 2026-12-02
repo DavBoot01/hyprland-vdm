@@ -56,6 +56,10 @@ void CDesktopModel::configure(const SDesktopsConfig &config) {
     for (auto &[group, desktop] : m_active)
         desktop = std::clamp(desktop, 1, m_config.count);
 
+    if (m_fromProfile) {
+        setSlots(m_specs);
+        return;
+    }
     std::vector<std::string> connectors;
     for (const auto &slot : m_slots)
         connectors.push_back(slot.connector);
@@ -63,6 +67,8 @@ void CDesktopModel::configure(const SDesktopsConfig &config) {
 }
 
 void CDesktopModel::setOutputs(std::vector<std::string> connectors) {
+    m_fromProfile = false;
+    m_specs.clear();
     std::ranges::sort(connectors, naturalLess);
     m_slots.clear();
     for (size_t i = 0; i < connectors.size(); ++i) {
@@ -74,6 +80,34 @@ void CDesktopModel::setOutputs(std::vector<std::string> connectors) {
             slot.lane = static_cast<int>(i);
             slot.group = std::string(MAIN_GROUP);
         }
+        slot.target = std::to_string(i);
+        m_slots.push_back(std::move(slot));
+    }
+}
+
+void CDesktopModel::setSlots(const std::vector<SSlotSpec> &specs) {
+    m_fromProfile = true;
+    m_specs = specs;
+    m_slots.clear();
+    int slotLanes = 0;
+    for (size_t i = 0; i < specs.size(); ++i) {
+        const auto &spec = specs[i];
+        SSlot slot;
+        slot.index = i;
+        slot.connector = spec.connector;
+        slot.isStatic = spec.isStatic;
+        if (spec.outputLane) {
+            slot.binding = eBinding::Output;
+            slot.lane = *spec.outputLane;
+            slot.managed = true;
+            slot.target = spec.declaration.value_or(spec.connector);
+        } else {
+            slot.lane = slotLanes++;
+            slot.managed = slot.lane < m_config.maxSlots;
+            slot.target = std::to_string(slot.lane);
+        }
+        if (slot.managed && !slot.isStatic)
+            slot.group = spec.group;
         m_slots.push_back(std::move(slot));
     }
 }
@@ -128,7 +162,7 @@ std::string CDesktopModel::workspaceName(int desktop, const SSlot &slot) const {
     std::string name = m_config.nameTemplate;
     replaceAll(name, "{name}", desktopName(desktop));
     replaceAll(name, "{index}", std::to_string(desktop));
-    replaceAll(name, "{target}", std::to_string(slot.index));
+    replaceAll(name, "{target}", slot.target);
     return name;
 }
 
@@ -143,8 +177,14 @@ std::vector<Scheme::WorkspaceId> CDesktopModel::workspacesOf(const SSlot &slot) 
 }
 
 std::vector<SLaneRange> CDesktopModel::reservedRanges() const {
-    std::vector<SLaneRange> ranges;
+    std::vector<int> lanes;
     for (int lane = 0; lane < m_config.maxSlots; ++lane)
+        lanes.push_back(lane);
+    for (const int lane : m_outputLanes)
+        if (std::ranges::find(lanes, lane) == lanes.end())
+            lanes.push_back(lane);
+    std::vector<SLaneRange> ranges;
+    for (const int lane : lanes)
         ranges.push_back(
             {lane, Scheme::workspaceIdFor(1, static_cast<size_t>(lane), m_config.stride),
              Scheme::workspaceIdFor(m_config.count, static_cast<size_t>(lane), m_config.stride)});
@@ -156,7 +196,10 @@ std::optional<SWorkspaceLocation> CDesktopModel::locate(Scheme::WorkspaceId work
         return std::nullopt;
     const auto lane = workspace / m_config.stride;
     const auto desktop = workspace % m_config.stride;
-    if (lane >= m_config.maxSlots || desktop < 1 || desktop > m_config.count)
+    const bool reserved =
+        lane < m_config.maxSlots ||
+        std::ranges::find(m_outputLanes, static_cast<int>(lane)) != m_outputLanes.end();
+    if (!reserved || desktop < 1 || desktop > m_config.count)
         return std::nullopt;
     return SWorkspaceLocation{static_cast<int>(desktop), static_cast<int>(lane)};
 }

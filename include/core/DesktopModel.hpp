@@ -41,8 +41,19 @@ struct SSlot {
     int lane = 0;          ///< Block of workspace ids; meaningful when managed.
     std::string group;     ///< Empty for static or unmanaged slots.
     bool isStatic = false;
+    eBinding binding = eBinding::Slot;
+    std::string target; ///< {target} in workspace names: slot index, or declaration name
 
     bool operator==(const SSlot &) const = default;
+};
+
+/** @brief What the profile says about one slot (see setSlots). */
+struct SSlotSpec {
+    std::string connector;
+    std::string group = "main";             ///< ignored when static
+    bool isStatic = false;
+    std::optional<std::string> declaration; ///< vdm.output name, if known
+    std::optional<int> outputLane;          ///< set: binding = "output" with this lane
 };
 
 /** @brief Workspace ids owned by one lane: from..to inclusive. */
@@ -80,6 +91,16 @@ public:
      */
     void setOutputs(std::vector<std::string> connectors);
 
+    /**
+     * @brief Sets the slots from a profile selection, in slot order. Slot-bound slots use
+     *        lane = their index among slot-bound slots, and only the first max_slots are
+     *        managed; output-bound slots use their declared lane and are always managed.
+     */
+    void setSlots(const std::vector<SSlotSpec> &slots);
+
+    /** @brief Lanes of every output declared with binding = "output" (connected or not). */
+    void setOutputLanes(std::vector<int> lanes) { m_outputLanes = std::move(lanes); }
+
     const SDesktopsConfig &config() const { return m_config; }
     int count() const { return m_config.count; }
 
@@ -114,7 +135,7 @@ public:
     /** @brief Workspaces the slot keeps: desktops 1..count, or only 1 when static. */
     std::vector<Scheme::WorkspaceId> workspacesOf(const SSlot &slot) const;
 
-    /** @brief The reserved range: ids of every slot lane, 0..max_slots-1. */
+    /** @brief The reserved range: slot lanes 0..max_slots-1 and every declared output lane. */
     std::vector<SLaneRange> reservedRanges() const;
 
     /** @brief Desktop and lane of @p workspace, or nullopt if outside the reserved range. */
@@ -157,6 +178,9 @@ private:
     // Kept for groups without slots too: a group keeps its desktop while it has no output.
     std::map<std::string, int, std::less<>> m_active;
     std::map<int, std::string> m_runtimeNames; ///< vdm.rename; cleared by configure().
+    std::vector<int> m_outputLanes;            ///< Lanes of output-bound declarations.
+    std::vector<SSlotSpec> m_specs;            ///< Last setSlots(), re-applied by configure().
+    bool m_fromProfile = false;
 };
 
 } // namespace VDM

@@ -6,6 +6,7 @@
  */
 
 #include "core/DesktopsConfig.hpp"
+#include "core/MonitorConfig.hpp"
 
 #include <optional>
 
@@ -15,6 +16,8 @@ namespace VDM::Lua {
 struct SDeclarations {
     std::optional<SDesktopsConfig> desktops; ///< nullopt: vdm.desktops() not called.
     std::optional<SDefaultsConfig> defaults; ///< nullopt: vdm.defaults() not called.
+    std::vector<SOutputDecl> outputs;        ///< vdm.output, in declaration order.
+    std::vector<SProfileDecl> profiles;      ///< vdm.profile, in declaration order.
     bool hasErrors = false;                  ///< Some declaration was invalid.
 };
 

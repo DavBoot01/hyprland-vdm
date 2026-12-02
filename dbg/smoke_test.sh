@@ -507,6 +507,20 @@ check "error overlay names unknown field 'colour'" grep -q "field 'colour': unkn
 check "previous settings kept on errors" jqok '.vdeskCount == 3' <<<"$(hcj vdlist)"
 check "compositor alive after the invalid declaration" alive
 
+extra_config 'vdm.output("left", { connector = "WAYLAND-1" })
+vdm.output("left", { model = "X" })
+vdm.profile("p", { outputs = { { output = "left" }, { output = "nope" } } })
+vdm.output("tv", { model = "TV", binding = "output", lane = 2 })'
+reload_config
+errors=$(config_errors)
+check "duplicate output reported" grep -q 'vdm.output("left"): an output named' <<<"$errors"
+check "undeclared output in a profile reported" grep -q "vdm.profile(\"p\"): output 'nope' is not declared" <<<"$errors"
+check "lane inside the slot lanes reported" grep -q 'reserved for slots' <<<"$errors"
+extra_config 'vdm.output("left", { connector = "WAYLAND-1" }); vdm.output("right", { connector = "WAYLAND-2" })
+vdm.profile("pair", { outputs = { { output = "left", position = "0x0" }, { output = "right" } } })'
+reload_config
+check "valid outputs and profiles give no errors" test -z "$(config_errors)"
+
 extra_config 'vdm.desktops({}); vdm.desktops({})'
 reload_config
 check "second vdm.desktops call reported" grep -q "called more than once" <<<"$(config_errors)"
@@ -519,7 +533,7 @@ hl.workspace_rule({ workspace = tostring(vdm.workspace(3, 1)), default_name = "f
 reload_config
 check "vdm.workspace(3, 1) in the configuration uses the declared stride (13)" \
     jqok 'any(.[]; .workspaceString == "13" and .defaultName == "from-vdm-workspace")' <<<"$(hcj workspacerules)"
-for call in 'workspace(9, 0)|no desktop 9' 'workspace(1, 7)|outside 0..3' 'workspace(1, "DP-1")|monitor profiles'; do
+for call in 'workspace(9, 0)|no desktop 9' 'workspace(1, 7)|outside 0..3' 'workspace(1, "DP-1")|no output named'; do
     out=$(vdm "${call%%|*}")
     check "vdm.${call%%|*} fails (${out:0:60})" grep -q "${call#*|}" <<<"$out"
 done
@@ -749,6 +763,132 @@ vdm 'switch(1)' >/dev/null
 check_managed_workspaces
 extra_config ''
 reload_config
+
+section "monitor profiles"
+mon_field() { hcj monitors all | jq -r --arg m "$1" ".[] | select(.name == \$m) | $2"; }
+layout_of() { hcj monitors all | jq -c '[sort_by(.name)[] | {name, x, y, scale, disabled}]'; }
+initial_layout=$(layout_of)
+PROFILE_CONFIG='vdm.output("one", { connector = "WAYLAND-1", mode = "1280x720" })
+vdm.output("two", { connector = "WAYLAND-2", mode = "1280x720", scale = 2 })
+vdm.output("three", { connector = "WAYLAND-3" })
+vdm.profile("trio", { outputs = {
+    { output = "one", position = "0x0" },
+    { output = "two" },
+    { output = "three", disabled = true },
+} })'
+extra_config "$PROFILE_CONFIG"
+reload_config
+wait_for "profile applied" '[ "$(mon_field WAYLAND-3 .disabled)" = true ]' 5
+check "profile output WAYLAND-3 disabled" test "$(mon_field WAYLAND-3 .disabled)" = true
+check "WAYLAND-1 mode 1280x720 at 0,0" test "$(mon_field WAYLAND-1 '"\(.width)x\(.height)@\(.x),\(.y)"')" = "1280x720@0,0"
+check "WAYLAND-2 scale 2, auto position right of WAYLAND-1 ($(mon_field WAYLAND-2 '"\(.scale)@\(.x),\(.y)"'))" \
+    test "$(mon_field WAYLAND-2 '"\(.scale)@\(.x),\(.y)"')" = "2@1280,0"
+check "plugin rules follow the two slots ($(plugin_rule_count))" test "$(plugin_rule_count)" -eq $((DESKTOPS * 2))
+log_mark
+reload_config
+check "a reload with the same selection causes no modeset" \
+    test "$(tail -n "+$((LOG_MARK + 1))" "$LOG_CAPTURE" | grep -c 'Applying monitor rule for')" -eq 0
+# Groups, a static output and an output with its own lane.
+extra_config 'vdm.output("one", { connector = "WAYLAND-1", mode = "1920x1080" })
+vdm.output("two", { connector = "WAYLAND-2", mode = "1280x720" })
+vdm.output("three", { connector = "WAYLAND-3", mode = "1920x1080", scale = 1.5, binding = "output", lane = 10 })
+vdm.profile("groups", { outputs = {
+    { output = "one", position = "0x0" },
+    { output = "two", position = "1920x0", group = "side" },
+    { output = "three", position = "3200x0", static = true },
+} })'
+reload_config
+wait_for "groups profile" "hcj vdstatus | jq -e '.profile.name == \"groups\"' >/dev/null" 5
+status=$(hcj vdstatus)
+check "vdstatus validates with groups" schema_ok vdstatus <<<"$status"
+check "groups main [0] and side [1]" jqok '[.groups[] | {name, slots}] == [{"name":"main","slots":[0]},{"name":"side","slots":[1]}]' <<<"$status"
+check "static output-bound slot: lane 10, group null, workspace 1001" \
+    jqok '.slots[2] | .static and .group == null and .binding == "output" and .lane == 10 and .workspace == 1001 and .output == "three"' <<<"$status"
+check "reserved range includes lane 10" jqok 'any(.reserved[]; . == {"lane":10,"from":1001,"to":1005})' <<<"$status"
+vdm 'switch(1, { group = "main" })' >/dev/null
+vdm 'switch(1, { group = "side" })' >/dev/null
+expect_shown "each output on its lane" "1,101,1001"
+vdm 'switch(3, { group = "side" })' >/dev/null
+expect_shown "switching side changes WAYLAND-2 only" "1,103,1001"
+vdm 'switch(2, { output = "WAYLAND-1" })' >/dev/null
+expect_shown "switching main changes WAYLAND-1 only" "2,103,1001"
+check "the static output does not switch" grep -q "does not switch" <<<"$(vdm 'switch(2, { output = "WAYLAND-3" })')"
+check "vdm.workspace of an output with its own lane" test "$(vdm 'workspace(4, "three")')" = "ok "
+extra_config "$PROFILE_CONFIG"
+reload_config
+wait_for "trio again" '[ "$(mon_field WAYLAND-3 .disabled)" = true ]' 5
+
+# A dock: two displays in a burst give one profile change, and so does unplugging them.
+profile_events() { vdm_events | grep -c '^vdm.profile>>'; }
+events_start
+hc --batch "output create wayland ; output create wayland" >/dev/null
+wait_for "partial profile" "vdm_events | grep -q '^vdm.profile>>.*\"partial\"'" 5
+sleep 1
+check "two displays connected in a burst: one vdm.profile ($(profile_events))" test "$(profile_events)" -eq 1
+expect_vdm_event "trio with two extras is a partial match" profile '.name == "trio" and .kind == "partial"'
+docked=$(hcj monitors all | jq -r '.[].name' | grep -vE '^WAYLAND-[123]$' | tr '\n' ' ')
+check "extras extended to the right of the profile" \
+    test "$(hcj monitors | jq '[.[] | select(.name != "WAYLAND-1" and .name != "WAYLAND-2") | .x] | min')" -ge 1920
+events_stop
+events_start
+# shellcheck disable=SC2086
+hc --batch "$(for o in $docked; do printf 'output remove %s ; ' "$o"; done)" >/dev/null
+wait_for "exact again" "vdm_events | grep -q '^vdm.profile>>.*\"exact\"'" 5
+sleep 1
+check "both unplugged: one vdm.profile ($(profile_events))" test "$(profile_events)" -eq 1
+events_stop
+check_events_valid
+
+hc plugin unload "$PLUGIN_SO" >/dev/null
+wait_for "hl.monitor layout back" '[ "$(layout_of)" = "$initial_layout" ]' 5
+check "unload restores the hl.monitor configuration" test "$(layout_of)" = "$initial_layout"
+hc plugin load "$PLUGIN_SO" >/dev/null
+wait_for "profile again" '[ "$(mon_field WAYLAND-3 .disabled)" = true ]' 5
+extra_config ''
+reload_config
+wait_for "no declarations" '[ "$(layout_of)" = "$initial_layout" ]' 5
+check "without declarations the plugin installs no monitor rule" test "$(layout_of)" = "$initial_layout"
+wait_for "rules of three slots" '[ "$(plugin_rule_count)" -eq $((DESKTOPS * 3)) ]'
+
+# vdprofile identify → pasted into the configuration → the profile is selected.
+lines=$(hc vdprofile identify)
+info "identify: $(tr '\n' ' ' <<<"$lines")"
+check "identify prints one vdm.output line per display" test "$(grep -c '^vdm.output(' <<<"$lines")" -eq 3
+names=$(grep -o '^vdm.output("[^"]*"' <<<"$lines" | cut -d'"' -f2 | sort | tr '\n' ' ')
+entries=$(for n in $names; do printf '{ output = "%s" }, ' "$n"; done)
+extra_config "$lines
+vdm.profile(\"identified\", { outputs = { $entries } })"
+reload_config
+check "no configuration errors with the identify lines" test -z "$(config_errors)"
+check "the identified profile is selected exactly" jqok '.profile.name == "identified" and .profile.kind == "exact"' <<<"$(hcj vdprofile)"
+check "vdprofile text names the profile" grep -q '^profile: identified (exact' <<<"$(hc vdprofile)"
+check "vdprofile JSON lists 3 recognised displays" jqok '[.outputs[] | select(.declaration != null)] | length == 3' <<<"$(hcj vdprofile)"
+check "vdprofile nope → bad_argument" jqok '.code == "bad_argument"' <<<"$(hcj vdprofile nope)"
+extra_config ''
+reload_config
+
+# kanshi (a wlr-output-management client) overrides monitor rules: the plugin warns.
+# Last in the section: the override stays for the rest of the nested session.
+if command -v kanshi >/dev/null; then
+    kanshi_conf=$(mktemp -t vdm-kanshi.XXXXXX)
+    printf 'profile {\n  output WAYLAND-1 position 0,100\n  output WAYLAND-2 position 1920,100\n  output WAYLAND-3 position 3200,100\n}\n' >"$kanshi_conf"
+    wl=$(hcj instances | jq -r --arg s "$HYPRLAND_INSTANCE_SIGNATURE" '.[] | select(.instance == $s) | .wl_socket')
+    log_mark
+    # kanshi keeps running, as in a real session, and re-applies its layout after the plugin.
+    WAYLAND_DISPLAY=$wl timeout 5 kanshi -c "$kanshi_conf" >/dev/null 2>&1 &
+    kanshi_pid=$!
+    sleep 1
+    extra_config 'vdm.output("one", { connector = "WAYLAND-1" })'
+    reload_config
+    wait_for "override warning" "log_since_mark | grep -q 'output-management client (kanshi?) overrides'" 4
+    check "kanshi's override is reported" grep -q 'output-management client (kanshi?) overrides' <<<"$(log_since_mark)"
+    wait "$kanshi_pid" 2>/dev/null
+    rm -f "$kanshi_conf"
+    extra_config ''
+    reload_config
+else
+    info "kanshi not installed: override detection not tested"
+fi
 
 section "unload"
 events_start

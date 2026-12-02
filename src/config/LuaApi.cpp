@@ -136,16 +136,89 @@ int declare(lua_State *L, std::string_view fn, std::optional<T> &slot, Reader re
 
 constexpr char DESKTOPS[] = "desktops";
 
-/** @brief hl.plugin.vdm.desktops(spec). */
+/** @brief hl.plugin.vdm.desktops(spec); also re-checks the lanes of outputs declared before. */
 int desktopsImpl(lua_State *L) {
-    return declare(L, DESKTOPS, g_declarations.desktops, readDesktops);
+    const int results = declare(L, DESKTOPS, g_declarations.desktops, readDesktops);
+    if (results == RAISE || !g_declarations.desktops)
+        return results;
+    const auto errors = validateLanes(g_declarations.outputs, *g_declarations.desktops);
+    if (!errors.empty()) {
+        const auto where = callerLocation(L);
+        g_declarations.hasErrors = true;
+        for (const auto &error : errors)
+            CHyprlandUtils::get().reportConfigError(
+                std::format("{} hl.plugin.vdm.{}: {}", where, DESKTOPS, error));
+    }
+    return results;
+}
+
+/**
+ * @brief Body of vdm.output / vdm.profile: (name, spec), read, checked against the earlier
+ *        declarations by @p check, then appended to @p list.
+ */
+template <typename T, typename Reader, typename Check>
+int declareNamed(lua_State *L, std::string_view fn, std::vector<T> &list, Reader read,
+                 Check check) {
+    auto &hypr = CHyprlandUtils::get();
+    if (!hypr.isParsingConfig())
+        return raise(L, fn, "configuration function, call it from the configuration file");
+
+    const auto where = callerLocation(L);
+    std::string name = lua_type(L, 1) == LUA_TSTRING ? lua_tostring(L, 1) : "";
+    const auto report = [&](std::string_view message) {
+        g_declarations.hasErrors = true;
+        hypr.reportConfigError(
+            std::format("{} hl.plugin.vdm.{}(\"{}\"): {}", where, fn, name, message));
+    };
+    if (name.empty()) {
+        report("the first argument must be a non-empty name");
+        return 0;
+    }
+    auto value = read(L, 2);
+    if (!value) {
+        for (const auto &error : value.error())
+            report(error);
+        return 0;
+    }
+    value->name = name;
+    const auto errors = check(*value);
+    for (const auto &error : errors)
+        report(error);
+    if (errors.empty()) {
+        list.push_back(std::move(*value));
+        CVirtualDesktopManager::getInstance().onMonitorDeclarations();
+    }
+    return 0;
+}
+
+constexpr char OUTPUT[] = "output";
+
+/** @brief hl.plugin.vdm.output(name, spec). */
+int outputImpl(lua_State *L) {
+    return declareNamed(L, OUTPUT, g_declarations.outputs, readOutput, [](const SOutputDecl &o) {
+        return validateOutput(o, g_declarations.outputs,
+                              g_declarations.desktops.value_or(SDesktopsConfig{}));
+    });
+}
+
+constexpr char PROFILE[] = "profile";
+
+/** @brief hl.plugin.vdm.profile(name, spec). */
+int profileImpl(lua_State *L) {
+    return declareNamed(
+        L, PROFILE, g_declarations.profiles, readProfile, [](const SProfileDecl &p) {
+            return validateProfile(p, g_declarations.outputs, g_declarations.profiles);
+        });
 }
 
 constexpr char DEFAULTS[] = "defaults";
 
 /** @brief hl.plugin.vdm.defaults(spec). */
 int defaultsImpl(lua_State *L) {
-    return declare(L, DEFAULTS, g_declarations.defaults, readDefaults);
+    const int results = declare(L, DEFAULTS, g_declarations.defaults, readDefaults);
+    if (results != RAISE)
+        CVirtualDesktopManager::getInstance().onMonitorDeclarations();
+    return results;
 }
 
 // ── runtime functions ───────────────────────────────────────────────────────
@@ -375,10 +448,25 @@ int workspaceImpl(lua_State *L) {
     if (desktop < 1 || desktop > config.count)
         return raise(L, WORKSPACE,
                      std::format("no desktop {} (there are {})", desktop, config.count));
-    if (lua_type(L, 2) == LUA_TSTRING)
-        return raise(L, WORKSPACE,
-                     "outputs with their own lane arrive with monitor profiles (v0.2); give a slot "
-                     "index");
+    if (lua_type(L, 2) == LUA_TSTRING) {
+        // An output with its own lane: its ids do not depend on the profile.
+        const std::string name = lua_tostring(L, 2);
+        const auto &decls = CHyprlandUtils::get().isParsingConfig()
+                                ? g_declarations.outputs
+                                : CVirtualDesktopManager::getInstance().getOutputDecls();
+        const auto decl = std::ranges::find(decls, name, &SOutputDecl::name);
+        if (decl == decls.end())
+            return raise(L, WORKSPACE, std::format("no output named '{}'", name));
+        if (decl->binding.value_or(config.binding) != eBinding::Output || !decl->lane)
+            return raise(L, WORKSPACE,
+                         std::format("output '{}' follows its slot, so its workspace ids depend on "
+                                     "the profile; give a slot index, or declare it with binding "
+                                     "= \"output\" and a lane",
+                                     name));
+        lua_pushinteger(L, Scheme::workspaceIdFor(static_cast<int>(desktop),
+                                                  static_cast<size_t>(*decl->lane), config.stride));
+        return 1;
+    }
     if (!lua_isinteger(L, 2))
         return raise(L, WORKSPACE, "target must be a slot index");
     const auto slot = lua_tointeger(L, 2);
@@ -430,6 +518,10 @@ void registerFunctions() {
         AppLog::logError("failed to register hl.plugin.vdm.desktops");
     if (!hypr.addLuaFunction(DEFAULTS, &entry<defaultsImpl, DEFAULTS>))
         AppLog::logError("failed to register hl.plugin.vdm.defaults");
+    if (!hypr.addLuaFunction(OUTPUT, &entry<outputImpl, OUTPUT>))
+        AppLog::logError("failed to register hl.plugin.vdm.output");
+    if (!hypr.addLuaFunction(PROFILE, &entry<profileImpl, PROFILE>))
+        AppLog::logError("failed to register hl.plugin.vdm.profile");
     if (!hypr.addLuaFunction(SWITCH, &entry<switchImpl, SWITCH>))
         AppLog::logError("failed to register hl.plugin.vdm.switch");
     if (!hypr.addLuaFunction(MOVE_WINDOW, &entry<moveWindowImpl, MOVE_WINDOW>))

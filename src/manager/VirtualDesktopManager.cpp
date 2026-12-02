@@ -53,6 +53,22 @@ void CVirtualDesktopManager::initialize() {
             ids.push_back(id);
         Events::post("windows", {{"workspaces", ids}});
     });
+    m_debounceTimer = m_hypr->makeTimer([this] {
+        AppLog::logInfo("outputs settled: selecting a profile");
+        applySelection();
+        syncFromHyprland();
+        checkOutputOverrides();
+        flushQueue();
+    });
+    // Outputs moved by someone else (kanshi re-applying its configuration): check later.
+    m_overrideTimer = m_hypr->makeTimer([this] { checkOutputOverrides(); });
+    m_layoutListener = m_hypr->onOutputLayoutChanged([this] {
+        if (m_selection && !m_hypr->isTimerArmed(m_overrideTimer))
+            m_hypr->armTimer(m_overrideTimer, 300);
+    });
+    m_plugListeners = m_hypr->onOutputsPlugged(
+        [this](const std::string &connector) { onOutputConnected(connector); },
+        [this](const std::string &) { restartDebounce(); });
     m_windowListeners = m_hypr->onWindowsChanged(
         [this](std::vector<Scheme::WorkspaceId> ids) { onWindowsChanged(ids); });
 
@@ -83,7 +99,10 @@ void CVirtualDesktopManager::applyConfig() {
     if (declarations.hasErrors && m_configApplied) {
         AppLog::logWarn("configuration has errors: keeping the previous desktop settings");
     } else {
-        Notices::configure(declarations.defaults.value_or(SDefaultsConfig{}).notifyVia);
+        m_defaults = declarations.defaults.value_or(SDefaultsConfig{});
+        Notices::configure(m_defaults.notifyVia);
+        m_outputDecls = declarations.outputs;
+        m_profileDecls = declarations.profiles;
         const auto next = declarations.desktops.value_or(SDesktopsConfig{});
         if (!m_configApplied || next != m_model.config()) {
             AppLog::logInfo(std::format("desktops: count {}, stride {}, max_slots {}", next.count,
@@ -103,13 +122,153 @@ void CVirtualDesktopManager::applyConfig() {
         m_configApplied = true;
     }
 
+    applySelection();
     syncFromHyprland();
+    checkOutputOverrides();
     for (const auto &group : std::exchange(m_groupsToShow, {}))
         (void)switchDesktop(SDesktopTarget::desktop(m_model.activeDesktop(group)), group,
                             std::nullopt);
     if (!firstSetup && desktopList() != desktopsBefore)
         Events::post("desktops", {{"desktops", desktopList()}});
     Events::post("ready", {{"version", PLUGIN_VERSION}});
+}
+
+void CVirtualDesktopManager::applySelection() {
+    if (m_outputDecls.empty() && m_profileDecls.empty()) {
+        // No monitor configuration: Hyprland's own (hl.monitor) stays in effect.
+        if (m_selection)
+            m_hypr->clearPluginMonitorRules();
+        m_selection.reset();
+        return;
+    }
+    if (auto selection = installSelection(m_outputDecls, m_profileDecls, m_defaults, true)) {
+        const bool changed = !m_selection || m_selection->profile != selection->profile ||
+                             m_selection->kind != selection->kind ||
+                             m_selection->forced != selection->forced ||
+                             m_selection->slotConnectors() != selection->slotConnectors();
+        if (changed) {
+            const auto name = selection->profile.value_or("");
+            const auto kind = std::string(matchKindName(selection->kind));
+            Events::post("profile",
+                         {{"name", name}, {"kind", kind}, {"forced", selection->forced}});
+            m_hypr->emitLuaEvent("vdm.profile.applied", {name, kind});
+            if (m_defaults.notify) {
+                std::string unknown;
+                for (const auto &plan : selection->outputs)
+                    if (!plan.declaration)
+                        unknown += (unknown.empty() ? "" : ", ") + plan.connector;
+                auto message = selection->profile
+                                   ? std::format("Profile {} ({})", name, kind)
+                                   : std::string("No profile matches: displays extended");
+                if (!unknown.empty())
+                    message += std::format(". Unknown display {}: run 'hyprctl vdprofile identify'",
+                                           unknown);
+                Notices::notify(Notices::eLevel::Info, "profile_applied", message);
+            }
+        }
+        AppLog::logInfo(std::format(
+            "profile: {} ({}), slots {}", selection->profile.value_or("none"),
+            matchKindName(selection->kind), nlohmann::json(selection->slotConnectors()).dump()));
+        m_selection = std::move(selection);
+    }
+}
+
+void CVirtualDesktopManager::checkOutputOverrides() {
+    if (!m_selection)
+        return;
+    // The plugin cannot read the output-management state (Hyprland does not export it), so it
+    // compares where the outputs are with where its rules put them, once they are applied.
+    for (const auto &plan : m_selection->outputs) {
+        if (!plan.enabled || plan.mirrorOf)
+            continue;
+        const auto info = m_hypr->getMonitorInfo(plan.connector);
+        if (info && (info->x != plan.position.x || info->y != plan.position.y))
+            Notices::notify(Notices::eLevel::Warn, "output_management_override",
+                            std::format("{} is at {},{} instead of {},{}: an output-management "
+                                        "client (kanshi?) overrides the plugin's profile; stop "
+                                        "that client",
+                                        plan.connector, info->x, info->y, plan.position.x,
+                                        plan.position.y));
+    }
+}
+
+std::vector<CHyprlandUtils::MonitorRuleSpec>
+CVirtualDesktopManager::rulesOf(const SSelection &selection) {
+    std::vector<CHyprlandUtils::MonitorRuleSpec> rules;
+    for (const auto &plan : selection.outputs)
+        rules.push_back({.connector = plan.connector,
+                         .disabled = !plan.enabled,
+                         .mode = plan.mode,
+                         .scale = plan.scale,
+                         .transform = plan.transform,
+                         .vrr = plan.vrr,
+                         .x = plan.position.x,
+                         .y = plan.position.y,
+                         .mirrorOf = plan.mirrorOf});
+    return rules;
+}
+
+void CVirtualDesktopManager::onOutputConnected(const std::string &connector) {
+    restartDebounce();
+    if (!m_configApplied || (m_outputDecls.empty() && m_profileDecls.empty()))
+        return;
+    // Inside Hyprland's newMon handler, before the output is configured: a rule for it now is
+    // used by its first modeset. Only this output changes until the debounce ends.
+    std::vector<SConnectedOutput> connected;
+    for (const auto &o : m_hypr->getConnectedOutputs())
+        connected.push_back(
+            {o.connector, o.make, o.model, o.serial, o.preferredWidth, o.preferredHeight});
+    const auto preview = selectProfile(connected, m_outputDecls, m_profileDecls, m_defaults);
+    const auto plan = std::ranges::find(preview.outputs, connector, &SOutputPlan::connector);
+    if (plan == preview.outputs.end())
+        return;
+    auto rules =
+        m_selection ? rulesOf(*m_selection) : std::vector<CHyprlandUtils::MonitorRuleSpec>{};
+    std::erase_if(rules, [&](const auto &r) { return r.connector == connector; });
+    SSelection single;
+    single.outputs.push_back(*plan);
+    rules.push_back(rulesOf(single).front());
+    (void)m_hypr->setPluginMonitorRules(rules);
+    AppLog::logInfo(
+        std::format("{} connected: provisional rule, profile after the debounce", connector));
+}
+
+void CVirtualDesktopManager::restartDebounce() {
+    if (m_configApplied)
+        m_hypr->armTimer(m_debounceTimer, m_defaults.debounceMs);
+}
+
+void CVirtualDesktopManager::onMonitorDeclarations() {
+    if (!m_hypr)
+        return;
+    const auto &d = Lua::declarations();
+    if (d.hasErrors || (d.outputs.empty() && d.profiles.empty()))
+        return;
+    (void)installSelection(d.outputs, d.profiles, d.defaults.value_or(SDefaultsConfig{}), false);
+}
+
+std::optional<SSelection>
+CVirtualDesktopManager::installSelection(const std::vector<SOutputDecl> &outputs,
+                                         const std::vector<SProfileDecl> &profiles,
+                                         const SDefaultsConfig &defaults, bool report) {
+    std::vector<SConnectedOutput> connected;
+    for (const auto &o : m_hypr->getConnectedOutputs())
+        connected.push_back(
+            {o.connector, o.make, o.model, o.serial, o.preferredWidth, o.preferredHeight});
+    if (connected.empty())
+        return std::nullopt; // selection waits for the first output
+
+    auto selection = selectProfile(connected, outputs, profiles, defaults);
+    if (report)
+        for (const auto &warning : selection.warnings)
+            Notices::notify(Notices::eLevel::Warn, "profile_warning", warning);
+
+    const auto rules = rulesOf(selection);
+    const auto errors = m_hypr->setPluginMonitorRules(rules);
+    if (report)
+        for (const auto &error : errors)
+            Notices::notify(Notices::eLevel::Error, "monitor_rule", error);
+    return selection;
 }
 
 nlohmann::json CVirtualDesktopManager::desktopList() const {
@@ -172,6 +331,10 @@ void CVirtualDesktopManager::shutdown() {
         Events::post("unloading");
     m_windowListeners.clear();
     m_windowsTimer.reset();
+    m_plugListeners.clear();
+    m_debounceTimer.reset();
+    m_layoutListener.reset();
+    m_overrideTimer.reset();
     m_touchedWorkspaces.clear();
     m_lastLayout = nullptr;
     if (m_hypr)
@@ -188,8 +351,11 @@ void CVirtualDesktopManager::shutdown() {
     m_pendingFollow = 0;
     m_queue.clear();
     m_configApplied = false;
-    if (m_hypr)
+    if (m_hypr) {
         m_hypr->releaseManagedWorkspaceRules();
+        m_hypr->clearPluginMonitorRules();
+    }
+    m_selection.reset();
 
     m_initialized = false;
     m_model = {};
@@ -303,10 +469,47 @@ bool CVirtualDesktopManager::syncFromHyprland() {
 
     CApplyingGuard applying(m_applying);
     const auto previous = m_model.slots();
-    std::vector<std::string> connectors;
-    for (const auto &monitor : monitors)
-        connectors.push_back(monitor.name);
-    m_model.setOutputs(std::move(connectors));
+    std::vector<int> outputLanes;
+    for (const auto &decl : m_outputDecls)
+        if (decl.binding.value_or(m_model.config().binding) == eBinding::Output && decl.lane)
+            outputLanes.push_back(*decl.lane);
+    m_model.setOutputLanes(outputLanes);
+
+    if (m_selection) {
+        // Slot order, groups, static slots and lanes come from the selected profile.
+        std::vector<SSlotSpec> specs;
+        const auto present = [&](const std::string &c) {
+            return std::ranges::any_of(monitors, [&](const auto &m) { return m.name == c; });
+        };
+        for (const auto &plan : m_selection->outputs) {
+            if (!plan.enabled || plan.mirrorOf || !present(plan.connector))
+                continue;
+            SSlotSpec spec{.connector = plan.connector,
+                           .group = plan.group,
+                           .isStatic = plan.isStatic,
+                           .declaration = plan.declaration};
+            const auto decl =
+                std::ranges::find(m_outputDecls, plan.declaration.value_or(""), &SOutputDecl::name);
+            if (decl != m_outputDecls.end() &&
+                decl->binding.value_or(m_model.config().binding) == eBinding::Output)
+                spec.outputLane = decl->lane;
+            specs.push_back(std::move(spec));
+        }
+        // Outputs not in the selection yet (connected during the debounce) follow at the end.
+        for (const auto &monitor : monitors)
+            if (std::ranges::none_of(
+                    specs, [&](const auto &sp) { return sp.connector == monitor.name; }) &&
+                std::ranges::none_of(m_selection->outputs, [&](const auto &p) {
+                    return p.connector == monitor.name && (!p.enabled || p.mirrorOf);
+                }))
+                specs.push_back({.connector = monitor.name});
+        m_model.setSlots(specs);
+    } else {
+        std::vector<std::string> connectors;
+        for (const auto &monitor : monitors)
+            connectors.push_back(monitor.name);
+        m_model.setOutputs(std::move(connectors));
+    }
 
     AppLog::logInfo(
         std::format("sync: {} output(s), {} desktop(s)", monitors.size(), m_model.count()));

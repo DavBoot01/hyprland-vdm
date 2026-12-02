@@ -2,7 +2,7 @@
 
 This document explains how hyprland-vdm works: the concepts it is built on, how it reacts to the displays connected to the machine, and why it was designed this way. The configuration options are listed in [configuration.md](configuration.md); the interface for external applications is described in [ipc.md](ipc.md).
 
-> **Status.** This is the target design. v0.1 implements desktops, lanes and workspace names, switching, window operations, native workspace changes, outputs appearing and disappearing, the lifecycle and the client interface; without monitor profiles, slots follow the natural order of connector names and every slot is in group `main`. Monitor profiles, groups and static slots arrive in v0.2; manual profile selection, swipe and window swapping in v0.3.
+> **Status.** This is the target design. v0.2 implements everything except manual profile selection, the swipe gesture and window swapping, which arrive in v0.3, and native placement rules for applications, which are planned.
 
 ## Contents
 
@@ -217,6 +217,18 @@ The selection gives every enabled output its slot: first the enabled profile out
 ### Choosing a profile by hand
 
 A client or a keybind can force a profile, for instance to present with the laptop panel only while an external monitor stays connected (`vdm.use_profile(name)`, `vdctl profile <name>`). It works only when all the profile's outputs are connected; the others are handled as extras. The forcing survives reloads while the profile exists and is still applicable, is dropped when the connected set changes, and `auto` drops it and selects again. Queries and events report it with `forced: true`.
+
+### How Hyprland 0.57 applies monitor rules
+
+What the implementation relies on, checked in Hyprland's sources (v0.57.2):
+
+- **Identity is known at `monitor.newMon`.** The event is emitted when the output is added, before it is configured, and the EDID fields are already in the output object (`m_output->make`, `model`, `serial`). The description strings (`m_description`, `m_shortDescription`) are filled only later, so the plugin reads the three fields, not the descriptions.
+- **A rule installed in the `newMon` handler drives the first modeset.** Right after `newMon`, Hyprland looks up the rule for the output (`monitorRuleMgr()->get()`) and applies it; the lookup sees whatever the handler added.
+- **The last matching rule wins.** The lookup walks the rules from the last one, so a rule the plugin adds after the configuration's `hl.monitor` rules takes precedence. Rules are matched by connector name (or `desc:` prefix).
+- **The plugin appends its rules instead of using `add()`.** `add()` first deletes every rule with the same selector, which would destroy the user's `hl.monitor` rule for that connector, with no way to restore it on unload. The plugin appends to the rule list and removes exactly its own rules, so the user's come back by themselves.
+- **Rules are applied right after the parse.** At the end of a reload Hyprland applies every monitor rule synchronously, before `config.reloaded`, with no hook in between. The plugin therefore installs its rules from its own Lua functions: every `vdm.output`, `vdm.profile` and `vdm.defaults` call recomputes the selection with the declarations so far, so the last one leaves the final rules in place. A later `hl.monitor` rule for the same connector wins, hence the plugin section goes after the user's monitor rules.
+- **One apply per iteration.** Changing rules only schedules a reload; Hyprland applies every rule when it next checks outputs, before rendering. All rules of a selection installed in the same event-loop iteration therefore cause one modeset per output, and installing them on `config.reloaded` is early enough to avoid a second modeset after a configuration reload.
+- **wlr-output-management wins over every rule.** When a client such as kanshi has set an output, the lookup overrides the rule with that client's state. The protocol object (`PROTO::outputManagement`) is not exported by the Hyprland binary, so a plugin cannot query it; the plugin compares where the outputs end up with where its rules put them and warns when they differ.
 
 ### Observability and conflicts
 

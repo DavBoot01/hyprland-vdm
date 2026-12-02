@@ -1,5 +1,6 @@
 #include "ipc/Queries.hpp"
 
+#include "core/Identity.hpp"
 #include "hypr/HyprlandUtils.hpp"
 #include "ipc/Events.hpp"
 #include "manager/VirtualDesktopManager.hpp"
@@ -21,6 +22,16 @@ const CHyprlandUtils::MonitorInfo *
 findMonitor(const std::vector<CHyprlandUtils::MonitorInfo> &monitors, const std::string &name) {
     const auto it = std::ranges::find(monitors, name, &CHyprlandUtils::MonitorInfo::name);
     return it == monitors.end() ? nullptr : &*it;
+}
+
+/** @brief vdm.output name of the display on @p connector, or null. */
+json declarationOf(const CVirtualDesktopManager &manager, const std::string &connector) {
+    if (const auto &selection = manager.getSelection()) {
+        const auto plan = std::ranges::find(selection->outputs, connector, &SOutputPlan::connector);
+        if (plan != selection->outputs.end() && plan->declaration)
+            return *plan->declaration;
+    }
+    return nullptr;
 }
 
 json groupOf(const SSlot &slot) {
@@ -77,8 +88,12 @@ json status() {
     j["count"] = model.count();
     j["stride"] = model.config().stride;
     j["max_slots"] = model.config().maxSlots;
-    // Monitor profiles arrive with v0.2: every selection is a fallback for now.
-    j["profile"] = json{{"name", ""}, {"kind", "fallback"}, {"forced", false}};
+    if (const auto &selection = manager.getSelection())
+        j["profile"] = json{{"name", selection->profile.value_or("")},
+                            {"kind", matchKindName(selection->kind)},
+                            {"forced", selection->forced}};
+    else
+        j["profile"] = json{{"name", ""}, {"kind", "fallback"}, {"forced", false}};
 
     j["desktops"] = json::array();
     for (int d = 1; d <= model.count(); ++d)
@@ -106,10 +121,10 @@ json status() {
                             {"scale", monitor->scale}, {"transform", monitor->transform}};
         j["slots"].push_back({{"slot", slot->index},
                               {"connector", slot->connector},
-                              {"output", nullptr},
+                              {"output", declarationOf(manager, slot->connector)},
                               {"group", groupOf(*slot)},
                               {"static", slot->isStatic},
-                              {"binding", "slot"},
+                              {"binding", slot->binding == eBinding::Output ? "output" : "slot"},
                               {"lane", slot->lane},
                               {"workspace", model.workspaceId(desktop, *slot)},
                               {"geometry", geometry}});
@@ -167,6 +182,90 @@ Result<json> windows(std::optional<int> desktop) {
         j["desktops"].push_back({{"index", d}, {"name", model.desktopName(d)}, {"slots", slots}});
     }
     return j;
+}
+
+json profile() {
+    auto &manager = CVirtualDesktopManager::getInstance();
+    const auto &selection = manager.getSelection();
+    json j = header();
+    j["profile"] = selection ? json{{"name", selection->profile.value_or("")},
+                                    {"kind", matchKindName(selection->kind)},
+                                    {"forced", selection->forced}}
+                             : json(nullptr);
+    j["outputs"] = json::array();
+    for (const auto &o : CHyprlandUtils::get().getConnectedOutputs()) {
+        json entry = {{"connector", o.connector}, {"make", o.make},       {"model", o.model},
+                      {"serial", o.serial},       {"enabled", o.enabled}, {"declaration", nullptr}};
+        if (selection) {
+            const auto plan =
+                std::ranges::find(selection->outputs, o.connector, &SOutputPlan::connector);
+            if (plan != selection->outputs.end()) {
+                entry["declaration"] = plan->declaration ? json(*plan->declaration) : json(nullptr);
+                entry["extra"] = plan->extra;
+                entry["mode"] = plan->mode;
+                entry["scale"] = plan->scale > 0 ? json(plan->scale) : json("auto");
+                entry["position"] = {{"x", plan->position.x}, {"y", plan->position.y}};
+                entry["mirror_of"] = plan->mirrorOf ? json(*plan->mirrorOf) : json(nullptr);
+            }
+        }
+        if (const auto *slot = manager.getModel().slotForConnector(o.connector);
+            slot && slot->managed) {
+            entry["slot"] = slot->index;
+            entry["group"] = slot->group.empty() ? json(nullptr) : json(slot->group);
+            entry["static"] = slot->isStatic;
+        }
+        j["outputs"].push_back(entry);
+    }
+    j["warnings"] = selection ? json(selection->warnings) : json::array();
+    return j;
+}
+
+std::string identify() {
+    const auto &selection = CVirtualDesktopManager::getInstance().getSelection();
+    std::string out;
+    for (const auto &o : CHyprlandUtils::get().getConnectedOutputs()) {
+        std::optional<std::string> name;
+        if (selection) {
+            const auto plan =
+                std::ranges::find(selection->outputs, o.connector, &SOutputPlan::connector);
+            if (plan != selection->outputs.end())
+                name = plan->declaration;
+        }
+        out += identifyLine({o.connector, o.make, o.model, o.serial, 0, 0}, name) + "\n";
+    }
+    return out;
+}
+
+std::string profileText(const json &p) {
+    std::ostringstream out;
+    if (p.at("profile").is_null())
+        out << "no outputs or profiles declared: Hyprland's monitor configuration applies\n";
+    else
+        out << std::format("profile: {} ({}{})\n",
+                           p["profile"]["name"].get<std::string>().empty()
+                               ? std::string("none")
+                               : p["profile"]["name"].get<std::string>(),
+                           p["profile"]["kind"].get<std::string>(),
+                           p["profile"]["forced"].get<bool>() ? ", forced" : "");
+    for (const auto &o : p.at("outputs")) {
+        out << std::format("{}: {} {} {}", o["connector"].get<std::string>(),
+                           o["make"].get<std::string>(), o["model"].get<std::string>(),
+                           o["serial"].get<std::string>());
+        if (o.contains("declaration"))
+            out << std::format(" → {}", o["declaration"].is_null()
+                                            ? std::string("unknown")
+                                            : o["declaration"].get<std::string>());
+        if (o.value("extra", false))
+            out << " (extra)";
+        if (!o["enabled"].get<bool>())
+            out << ", off";
+        if (o.contains("slot"))
+            out << std::format(", slot {}", o["slot"].get<int>());
+        out << "\n";
+    }
+    for (const auto &w : p.at("warnings"))
+        out << "warning: " << w.get<std::string>() << "\n";
+    return out.str();
 }
 
 std::string statusText(const json &s) {

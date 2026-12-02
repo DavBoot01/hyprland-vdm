@@ -2,7 +2,7 @@
 
 This is the reference for applications that talk to hyprland-vdm: shells such as yk-qshell, bars and scripts. It covers commands, queries, events and how to keep a client in sync. The concepts (desktops, slots, groups, lanes) are explained in [design.md](design.md).
 
-> **Status (v0.1).** The interface (API version 1) is complete, with three exceptions until monitor profiles exist (v0.2) and window swapping (v0.3): `vdctl profile` and `vdctl swap` answer `not_applicable`, `vdm.profile` / `vdm.profile.applied` are not emitted, and `vdstatus` always reports a `fallback` profile with every slot in group `main`.
+> **Status (v0.2).** The interface (API version 1) is complete except for two operations that answer `not_applicable` until v0.3: `vdctl profile` (manual profile selection) and `vdctl swap`.
 
 ## Contents
 
@@ -106,7 +106,7 @@ Errors are `error: <message>` in text and `{"error": "<message>", "code": "<code
 
 ### Commands during transitions
 
-While the plugin's state is changing (outputs connected or disconnected and the plugin not caught up yet; from v0.2 also the hot-plug debounce and a profile being applied), commands that change state are queued and run in arrival order as soon as the transition ends, against the new state. The answer is sent at once, after the arguments are checked: `{"ok": true, "queued": true, "seq": N}`. If a queued command then fails, the failure is logged and reported as a `vdm.notice` at error level with the error `code`. The queue holds up to 32 commands; beyond that commands fail with `not_ready`. Lua runtime functions follow the same rule. Queries are never queued: they answer with the last consistent state.
+While the plugin's state is changing (outputs connected or disconnected and the plugin not caught up yet, including the hot-plug debounce), commands that change state are queued and run in arrival order as soon as the transition ends, against the new state. The answer is sent at once, after the arguments are checked: `{"ok": true, "queued": true, "seq": N}`. If a queued command then fails, the failure is logged and reported as a `vdm.notice` at error level with the error `code`. The queue holds up to 32 commands; beyond that commands fail with `not_ready`. Lua runtime functions follow the same rule. Queries are never queued: they answer with the last consistent state.
 
 Before the first setup (no output connected yet), commands that change state fail with `not_ready` and queries answer with an empty state.
 
@@ -138,7 +138,7 @@ State of desktops, groups, slots and profile (also `vdm.status()` in Lua):
 
 - `geometry` is the output's position and size in logical pixels (after scale and transform), in Hyprland's layout coordinates.
 - `count`, `stride` and `max_slots` let a client map any workspace id seen in Hyprland's own events to a desktop (`id mod stride`) and a lane (`id div stride`) without further queries.
-- Until monitor profiles exist (v0.2), every slot is in group `main`, `profile.kind` is `fallback` and `output` is `null`.
+- Without monitor profiles declared, every slot is in group `main`, `profile.kind` is `fallback` and `output` is `null`.
 
 ### vdwindows
 
@@ -175,6 +175,12 @@ For one desktop, or all, the workspace of every slot with its windows (also `vdm
 - `fullscreen` is `none`, `maximized` or `fullscreen`; `group` lists the addresses of the window's group (Hyprland window groups, not desktop groups) or is `null`; `focus` is the position in Hyprland's focus history (0 = most recent).
 - Static slots appear under desktop 1 only. Windows on unmanaged workspaces are not listed.
 - Addresses are the values `hyprctl clients` prints, so clients can match them with Hyprland's own objects. In Quickshell the same window is a `HyprlandToplevel`, which `ScreencopyView` can draw for live previews: images never go through the plugin.
+
+### vdprofile
+
+The connected displays and the selected profile, for checking a monitor configuration. For every display: connector, `make`, `model`, `serial`, `enabled`, the `declaration` it was recognised as (`null` for unknown displays), whether it is an `extra` output, and the planned `mode`, `scale`, `position` and `mirror_of`; managed displays also report their `slot`, `group` (`null` when static) and `static`. `profile` is `null` when no output or profile is declared; `warnings` lists identity ties and twins.
+
+`vdprofile identify` prints one `vdm.output(...)` line per connected display, ready to paste into `hyprland.lua`: EDID fields when the display reports them, its connector otherwise, named after its declaration or its connector. In JSON: `{"lines": [...]}`.
 
 ## Events
 
@@ -220,7 +226,7 @@ Configuration functions (`vdm.output`, `vdm.profile`, `vdm.defaults`, `vdm.deskt
 
 | Function | When | Does |
 |---|---|---|
-| `vdm.workspace(desktop, target)` | always | Workspace id of a desktop on a slot index (or, from v0.2, an output with its own lane); in the configuration it uses the `vdm.desktops` declared before it. |
+| `vdm.workspace(desktop, target)` | always | Workspace id of a desktop on a slot index or an output with its own lane; in the configuration it uses the `vdm.desktops` declared before it. |
 | `vdm.switch(target, opts)` | runtime | `target`: desktop number, `"next"` or `"prev"`; `opts.group` or `opts.output`. |
 | `vdm.move_window(desktop, opts)` | runtime | `opts.window`, `opts.slot` or `opts.output`, `opts.x` and `opts.y`, `opts.follow`. |
 | `vdm.rename(desktop, name)` | runtime | Rename a desktop until the next reload. |

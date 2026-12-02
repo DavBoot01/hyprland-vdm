@@ -10,6 +10,8 @@
 #include "core/DesktopsConfig.hpp"
 #include "core/Geometry.hpp"
 #include "core/Layout.hpp"
+#include "core/MonitorConfig.hpp"
+#include "core/Selection.hpp"
 #include "core/WorkspaceScheme.hpp"
 #include "hypr/HyprlandUtils.hpp"
 
@@ -63,6 +65,12 @@ public:
     /** @brief Returns the number of managed virtual desktops. */
     int getVirtualDesktopCount() const { return m_model.count(); }
 
+    /** @brief vdm.output declarations in effect. */
+    const std::vector<SOutputDecl> &getOutputDecls() const { return m_outputDecls; }
+
+    /** @brief The current profile selection, if outputs or profiles are declared. */
+    const std::optional<SSelection> &getSelection() const { return m_selection; }
+
     /** @brief Settings in effect (vdm.desktops or the defaults). */
     const SDesktopsConfig &getConfig() const { return m_model.config(); }
 
@@ -107,6 +115,13 @@ public:
     /** @brief Renames a desktop and its workspaces on every lane, until the next reload. */
     Result<void> renameDesktop(int desktop, const std::string &name);
 
+    /**
+     * @brief Called by the Lua configuration functions after a valid declaration: installs
+     *        the monitor rules of the declarations so far, so that Hyprland, which applies
+     *        monitor rules right after the parse, already uses the plugin's.
+     */
+    void onMonitorDeclarations();
+
     /** @brief Runs any runtime operation now. */
     Result<void> execute(const SVdctlCommand &command);
 
@@ -144,6 +159,23 @@ private:
     CHyprSignalListener m_configPreReloadListener;
 
     bool m_configApplied = false;
+
+    // Monitor profiles: declarations in effect and the last selection.
+    std::vector<SOutputDecl> m_outputDecls;
+    std::vector<SProfileDecl> m_profileDecls;
+    SDefaultsConfig m_defaults;
+    std::optional<SSelection> m_selection;
+
+    /**
+     * @brief Selects a profile for the connected displays and installs the monitor rules.
+     *        Without any output or profile declared, the plugin installs no monitor rule.
+     */
+    void applySelection();
+
+    /** @brief Selection for the given declarations, with its monitor rules installed. */
+    std::optional<SSelection> installSelection(const std::vector<SOutputDecl> &outputs,
+                                               const std::vector<SProfileDecl> &profiles,
+                                               const SDefaultsConfig &defaults, bool report);
 
     /** @brief Applies the declarations of the parse that just ended, then re-syncs. */
     void applyConfig();
@@ -183,7 +215,28 @@ private:
     std::vector<SVdctlCommand> m_queue; ///< Commands received during a transition.
 
     /** @brief Whether the state is changing and commands must wait. */
-    bool inTransition() const { return m_pendingSync != 0; }
+    bool inTransition() const {
+        return m_pendingSync != 0 || m_hypr->isTimerArmed(m_debounceTimer);
+    }
+
+    // Hot-plug: provisional rule at connection, full selection after the debounce.
+    std::vector<CHyprSignalListener> m_plugListeners;
+    CHyprlandUtils::TimerHandle m_debounceTimer;
+
+    /** @brief A display was connected: provisional rule for it, then restart the debounce. */
+    void onOutputConnected(const std::string &connector);
+
+    /** @brief The connected set changed: (re)start the debounce. */
+    void restartDebounce();
+
+    CHyprSignalListener m_layoutListener;
+    CHyprlandUtils::TimerHandle m_overrideTimer;
+
+    /** @brief Warns when outputs are not where the plugin's rules put them (kanshi…). */
+    void checkOutputOverrides();
+
+    /** @brief Monitor rules of a selection. */
+    static std::vector<CHyprlandUtils::MonitorRuleSpec> rulesOf(const SSelection &selection);
 
     /** @brief Runs the queued commands, in order. */
     void flushQueue();

@@ -199,3 +199,48 @@ TEST(DesktopModelSwitch, SlotsOfGroup) {
     ASSERT_EQ(slots.size(), 2U);
     EXPECT_EQ(slots[1]->connector, "A-2");
 }
+
+TEST(DesktopModelProfiles, SlotsGroupsAndLanesFromAProfile) {
+    CDesktopModel m;
+    m.configure({});
+    m.setOutputLanes({10});
+    m.setSlots({{.connector = "DP-4", .group = "main"},
+                {.connector = "DP-3", .group = "side"},
+                {.connector = "eDP-1", .isStatic = true},
+                {.connector = "HDMI-A-1", .declaration = "tv", .outputLane = 10}});
+    ASSERT_EQ(m.slots().size(), 4U);
+    EXPECT_EQ(m.slots()[0].lane, 0);
+    EXPECT_EQ(m.slots()[1].lane, 1);
+    EXPECT_EQ(m.slots()[1].group, "side");
+    EXPECT_EQ(m.slots()[2].lane, 2);
+    EXPECT_TRUE(m.slots()[2].group.empty()); // static
+    EXPECT_EQ(m.workspaceId(4, m.slots()[2]), 201);
+    EXPECT_EQ(m.slots()[3].binding, eBinding::Output);
+    EXPECT_EQ(m.workspaceId(2, m.slots()[3]), 1002);
+    EXPECT_EQ(m.workspaceName(2, m.slots()[3]), "2:tv");
+    EXPECT_EQ(m.groups(), (std::vector<std::string>{"main", "side"}));
+    EXPECT_EQ(m.locate(1003), (SWorkspaceLocation{3, 10}));
+    EXPECT_EQ(m.reservedRanges().back(), (SLaneRange{10, 1001, 1005}));
+}
+
+TEST(DesktopModelProfiles, OnlyMaxSlotsSlotBoundSlotsAreManaged) {
+    SDesktopsConfig config;
+    config.maxSlots = 1;
+    CDesktopModel m;
+    m.configure(config);
+    m.setSlots({{.connector = "A"}, {.connector = "B"}, {.connector = "C", .outputLane = 5}});
+    EXPECT_TRUE(m.slots()[0].managed);
+    EXPECT_FALSE(m.slots()[1].managed);
+    EXPECT_TRUE(m.slots()[2].managed); // output lanes do not count against max_slots
+}
+
+TEST(DesktopModelProfiles, ConfigureKeepsProfileSlots) {
+    CDesktopModel m;
+    m.configure({});
+    m.setSlots({{.connector = "DP-9"}, {.connector = "DP-1", .group = "side"}});
+    SDesktopsConfig config;
+    config.count = 3;
+    m.configure(config);
+    EXPECT_EQ(m.slots()[0].connector, "DP-9"); // not re-sorted
+    EXPECT_EQ(m.slots()[1].group, "side");
+}
