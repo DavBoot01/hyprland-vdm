@@ -165,6 +165,13 @@ private:
     std::vector<SProfileDecl> m_profileDecls;
     SDefaultsConfig m_defaults;
     std::optional<SSelection> m_selection;
+    std::optional<std::string> m_forcedProfile; ///< vdm.use_profile / vdctl profile
+
+    /** @brief Forces profile @p name ("auto": back to automatic selection). */
+    Result<void> useProfile(const std::string &name);
+
+    /** @brief Connected displays in the form the selection takes. */
+    std::vector<SConnectedOutput> connectedOutputs() const;
 
     /**
      * @brief Selects a profile for the connected displays and installs the monitor rules.

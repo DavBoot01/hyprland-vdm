@@ -68,7 +68,10 @@ void CVirtualDesktopManager::initialize() {
     });
     m_plugListeners = m_hypr->onOutputsPlugged(
         [this](const std::string &connector) { onOutputConnected(connector); },
-        [this](const std::string &) { restartDebounce(); });
+        [this](const std::string &) {
+            m_forcedProfile.reset();
+            restartDebounce();
+        });
     m_windowListeners = m_hypr->onWindowsChanged(
         [this](std::vector<Scheme::WorkspaceId> ids) { onWindowsChanged(ids); });
 
@@ -139,9 +142,13 @@ void CVirtualDesktopManager::applySelection() {
         if (m_selection)
             m_hypr->clearPluginMonitorRules();
         m_selection.reset();
+        m_forcedProfile.reset();
         return;
     }
     if (auto selection = installSelection(m_outputDecls, m_profileDecls, m_defaults, true)) {
+        // A forced profile that no longer applies (removed, or an output missing) is dropped.
+        if (m_forcedProfile && !selection->forced)
+            m_forcedProfile.reset();
         const bool changed = !m_selection || m_selection->profile != selection->profile ||
                              m_selection->kind != selection->kind ||
                              m_selection->forced != selection->forced ||
@@ -208,7 +215,35 @@ CVirtualDesktopManager::rulesOf(const SSelection &selection) {
     return rules;
 }
 
+std::vector<SConnectedOutput> CVirtualDesktopManager::connectedOutputs() const {
+    std::vector<SConnectedOutput> connected;
+    for (const auto &o : m_hypr->getConnectedOutputs())
+        connected.push_back(
+            {o.connector, o.make, o.model, o.serial, o.preferredWidth, o.preferredHeight});
+    return connected;
+}
+
+Result<void> CVirtualDesktopManager::useProfile(const std::string &name) {
+    if (name == "auto") {
+        m_forcedProfile.reset();
+    } else {
+        if (std::ranges::none_of(m_profileDecls, [&](const auto &p) { return p.name == name; }))
+            return fail(eErrorCode::NotFound, std::format("no profile named '{}'", name));
+        const auto preview =
+            selectProfile(connectedOutputs(), m_outputDecls, m_profileDecls, m_defaults, name);
+        if (!preview.forced)
+            return fail(eErrorCode::NotApplicable,
+                        std::format("profile '{}' needs outputs that are not connected", name));
+        m_forcedProfile = name;
+    }
+    applySelection();
+    syncFromHyprland();
+    checkOutputOverrides();
+    return {};
+}
+
 void CVirtualDesktopManager::onOutputConnected(const std::string &connector) {
+    m_forcedProfile.reset(); // a change of the connected displays ends the forcing
     restartDebounce();
     if (!m_configApplied || (m_outputDecls.empty() && m_profileDecls.empty()))
         return;
@@ -251,14 +286,11 @@ std::optional<SSelection>
 CVirtualDesktopManager::installSelection(const std::vector<SOutputDecl> &outputs,
                                          const std::vector<SProfileDecl> &profiles,
                                          const SDefaultsConfig &defaults, bool report) {
-    std::vector<SConnectedOutput> connected;
-    for (const auto &o : m_hypr->getConnectedOutputs())
-        connected.push_back(
-            {o.connector, o.make, o.model, o.serial, o.preferredWidth, o.preferredHeight});
+    const auto connected = connectedOutputs();
     if (connected.empty())
         return std::nullopt; // selection waits for the first output
 
-    auto selection = selectProfile(connected, outputs, profiles, defaults);
+    auto selection = selectProfile(connected, outputs, profiles, defaults, m_forcedProfile);
     if (report)
         for (const auto &warning : selection.warnings)
             Notices::notify(Notices::eLevel::Warn, "profile_warning", warning);
@@ -356,6 +388,7 @@ void CVirtualDesktopManager::shutdown() {
         m_hypr->clearPluginMonitorRules();
     }
     m_selection.reset();
+    m_forcedProfile.reset();
 
     m_initialized = false;
     m_model = {};
@@ -796,8 +829,7 @@ Result<void> CVirtualDesktopManager::execute(const SVdctlCommand &command) {
             } else if constexpr (std::is_same_v<T, SRenameCommand>) {
                 return renameDesktop(c.desktop, c.name);
             } else if constexpr (std::is_same_v<T, SProfileCommand>) {
-                return fail(eErrorCode::NotApplicable,
-                            "monitor profiles are not available yet (planned for v0.2)");
+                return useProfile(c.name);
             } else if constexpr (std::is_same_v<T, SFocusCommand>) {
                 return focusWindow(c.window);
             } else {
