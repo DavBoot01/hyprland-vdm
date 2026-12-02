@@ -1,7 +1,14 @@
 # Changelog
 
-## Unreleased
+## v0.5.0 — unreleased
 
+Dynamic desktops: the number of desktops can change at runtime.
+
+- `vdm.desktops{ min, max }` makes the number of desktops variable, between `min` (default 1) and `max` (default `stride − 1`); `count` keeps fixing it as before, and cannot be combined with them. A reload keeps the current number within the new bounds; loading the plugin with windows on desktops beyond `min` starts with enough desktops to include them.
+- `vdm.create(name?)` and `vdctl create [name]` add a desktop at the end and answer with its number; `vdm.destroy(desktop?)` and `vdctl destroy [n|current]` remove one. The windows of a removed desktop go to the previous one, and the following desktops move down by one with their windows, names and fullscreen state; groups keep showing the same windows.
+- `vdm.desktops{ dynamic = { spare, shrink_delay_ms } }` keeps `spare` empty desktops at the end, as in GNOME: using the last empty desktop adds one at once, and an extra empty desktop goes after the delay unless an output shows it. Requires `max`; `create` is refused, and so is a `destroy` that spare would undo.
+- Application rules, `exec` and `vdm.workspace` accept desktops up to `max`; a rule aimed at a desktop that does not exist yet uses the last one until it does (`desktop_fallback` in `vdrules`).
+- `vdstatus` reports `min`, `max` and `dynamic`; `vdm.desktops` events carry `count`, `cause` and `desktop`; `vdm.desktop` has the new cause `renumber`. A native change to a workspace beyond the current desktops is not followed and raises the warning `beyond_count`.
 - `vdprofile` lists the declared profiles, each with `applicable` (every output it lists is connected), so a client can offer the profiles that can be forced.
 
 ## v0.4.0 — unreleased

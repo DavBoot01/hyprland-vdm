@@ -77,6 +77,8 @@ A request is one line written to socket1; Hyprland answers and closes the connec
 | `vdctl swap window=<address> with=<address>` | Exchange two tiled windows. |
 | `vdctl exec [desktop=<n>] [slot=<i>\|output=<o>\|group=<g>] [follow] [--] <command…>` | Run a command (with `/bin/sh -c`) whose windows open on the desktop; without `desktop`, the one the target's group shows; without a target, the focused output. |
 | `vdctl apply_rules [window=<address>]` | Move open windows (all, or one) to the workspace of the application rule they match. |
+| `vdctl create [<name…>]` | Add a desktop at the end, optionally named (the rest of the line); answers with its number (*from v0.5*). |
+| `vdctl destroy [<n>\|current]` | Remove a desktop, by default the active desktop of the focused output's group; its windows go to the previous desktop and the following desktops are renumbered (*from v0.5*). |
 | `vdctl <json>` | Any of the above as a JSON object. |
 | `vdstatus` | Snapshot of the plugin state. |
 | `vdwindows [n]` | Desktops with their outputs and window geometry. |
@@ -87,7 +89,7 @@ A request is one line written to socket1; Hyprland answers and closes the connec
 
 In `exec`, the command is the rest of the line from its first word that is not an option; put `--` before it when it starts with `follow` or an option-like word. hyprctl reads `--long` options as its own unless they come after `--`: `hyprctl vdctl exec desktop=2 -- kitty --class notes`.
 
-Programs should use the JSON form, which has no quoting issues. The object has an `op` field (`switch`, `move`, `rename`, `profile`, `focus`, `swap`, `exec`, `apply_rules`) and the same parameters as the word form (`exec` takes the command in `command`):
+Programs should use the JSON form, which has no quoting issues. The object has an `op` field (`switch`, `move`, `rename`, `profile`, `focus`, `swap`, `exec`, `apply_rules`, `create`, `destroy`) and the same parameters as the word form (`exec` takes the command in `command`):
 
 ```sh
 hyprctl -j vdctl '{"op":"move","desktop":3,"window":"0x55d1c2a0b3f0","output":"DP-2","follow":false}'
@@ -97,7 +99,7 @@ hyprctl -j vdctl '{"op":"move","desktop":3,"window":"0x55d1c2a0b3f0","output":"D
 
 ### Answers and errors
 
-On success `vdctl` answers `ok`, or in JSON `{"ok": true, "seq": N}`, where `N` is the `seq` of the last event the command produced (or the current one if it produced none).
+On success `vdctl` answers `ok`, or in JSON `{"ok": true, "seq": N}`, where `N` is the `seq` of the last event the command produced (or the current one if it produced none). `create` answers `ok <n>`, or `{"ok": true, "seq": N, "desktop": n}`, with the number of the desktop it added.
 
 Errors are `error: <message>` in text and `{"error": "<message>", "code": "<code>"}` in JSON. A failed command changes nothing.
 
@@ -105,7 +107,7 @@ Errors are `error: <message>` in text and `{"error": "<message>", "code": "<code
 |---|---|
 | `bad_argument` | Malformed or missing argument. |
 | `not_found` | Unknown window, output, desktop or profile; an `exec` target with no managed slot now. |
-| `not_applicable` | The target exists but the operation does not apply: an output that is disabled, mirroring, static or unmanaged; a floating window in `swap`; a profile whose outputs are not all connected; `apply_rules` on a window no rule matches; `exec` without a target while the focused output is not managed. |
+| `not_applicable` | The target exists but the operation does not apply: an output that is disabled, mirroring, static or unmanaged; a floating window in `swap`; a profile whose outputs are not all connected; `apply_rules` on a window no rule matches; `exec` without a target while the focused output is not managed; `create` at `max` or with `dynamic`, `destroy` at `min` or of a spare desktop (v0.5). |
 | `not_ready` | The plugin has not completed its first setup yet (no output connected), or the command queue is full. |
 | `internal` | Unexpected failure inside the plugin. |
 
@@ -128,6 +130,9 @@ State of desktops, groups, slots and profile (also `vdm.status()` in Lua):
   "api": 1,
   "seq": 41,
   "count": 5,
+  "min": 5,
+  "max": 5,
+  "dynamic": null,
   "stride": 100,
   "max_slots": 4,
   "profile": { "name": "work", "kind": "exact", "forced": false },
@@ -142,6 +147,7 @@ State of desktops, groups, slots and profile (also `vdm.status()` in Lua):
 ```
 
 - `geometry` is the output's position and size in logical pixels (after scale and transform), in Hyprland's layout coordinates.
+- `count` is the number of desktops now; `min` and `max` bound it (both equal `count` when the number is fixed), and `dynamic` is `{"spare", "shrink_delay_ms"}` or `null` (*from v0.5*). `reserved` reaches `max`: ids the plugin may use for desktops that do not exist yet.
 - `count`, `stride` and `max_slots` let a client map any workspace id seen in Hyprland's own events to a desktop (`id mod stride`) and a lane (`id div stride`) without further queries.
 - Without monitor profiles declared, every slot is in group `main`, `profile.kind` is `fallback` and `output` is `null`.
 
@@ -189,7 +195,7 @@ The connected displays and the selected profile, for checking a monitor configur
 
 ### vdrules
 
-The application rules declared with `vdm.app_rule`, in declaration order (*from v0.4*). For every rule: `name`, `match` (property → value, as strings), `desktop`, `target` (`kind` `focused`, `slot`, `output` or `group`, with its `value`), `follow`, and where the rule places windows now: `workspace` and `output` (`null` while suspended, when the rule has no target and the focused output is not managed), `fallback` (the target has no managed slot, the first slot of group `main` is used) and `error` (why Hyprland refused the rule, else `null`).
+The application rules declared with `vdm.app_rule`, in declaration order (*from v0.4*). For every rule: `name`, `match` (property → value, as strings), `desktop`, `target` (`kind` `focused`, `slot`, `output` or `group`, with its `value`), `follow`, and where the rule places windows now: `workspace` and `output` (`null` while suspended, when the rule has no target and the focused output is not managed), `fallback` (the target has no managed slot, the first slot of group `main` is used), `desktop_fallback` (*from v0.5*: the rule's desktop does not exist yet, the last desktop is used until it does) and `error` (why Hyprland refused the rule, else `null`).
 
 ## Events
 
@@ -199,8 +205,8 @@ Each event is one line on socket2: `vdm.<topic>>>` followed by a compact JSON ob
 |---|---|---|
 | `vdm.ready` | Setup or configuration reload completed | `version` (plugin version) |
 | `vdm.unloading` | The plugin is about to unload | — |
-| `vdm.desktop` | A group changed desktop | `group`, `desktop`, `previous`, `cause` (`plugin`, or `external` for a [native change](design.md#native-workspace-changes)) |
-| `vdm.desktops` | Desktop names or count changed | `desktops` (`[{index, name}]`) |
+| `vdm.desktop` | A group changed desktop | `group`, `desktop`, `previous`, `cause` (`plugin`; `external` for a [native change](design.md#native-workspace-changes); `renumber` when a `destroy` gave the same windows another number, *from v0.5*). Treat an unknown cause like `plugin`. |
+| `vdm.desktops` | Desktop names or count changed | `desktops` (`[{index, name}]`); *from v0.5* `count`, `cause` (`config`, `rename`, `create`, `destroy`, `spare`) and `desktop` (the desktop created, destroyed or renamed, else `null`) |
 | `vdm.layout` | Slots, groups or output geometry changed | — (query `vdstatus`) |
 | `vdm.profile` | A profile selection was applied | `name`, `kind`, `forced` |
 | `vdm.windows` | Windows on managed workspaces changed | `workspaces` (ids touched) |
@@ -235,10 +241,12 @@ Configuration functions (`vdm.output`, `vdm.profile`, `vdm.defaults`, `vdm.deskt
 
 | Function | When | Does |
 |---|---|---|
-| `vdm.workspace(desktop, target)` | always | Workspace id of a desktop on a slot index or an output with its own lane; in the configuration it uses the `vdm.desktops` declared before it. |
+| `vdm.workspace(desktop, target)` | always | Workspace id of a desktop on a slot index or an output with its own lane; in the configuration it uses the `vdm.desktops` declared before it. Accepts `1 … max`, also desktops that do not exist yet. |
 | `vdm.switch(target, opts)` | runtime | `target`: desktop number, `"next"` or `"prev"`; `opts.group` or `opts.output`. |
 | `vdm.move_window(desktop, opts)` | runtime | `opts.window`, `opts.slot` or `opts.output`, `opts.x` and `opts.y`, `opts.follow`. |
 | `vdm.rename(desktop, name)` | runtime | Rename a desktop until the next reload. |
+| `vdm.create(name)` | runtime | As `vdctl create`; `name` is optional. Returns the new desktop's number (`nil` when queued). *From v0.5.* |
+| `vdm.destroy(desktop)` | runtime | As `vdctl destroy`; `desktop` is a number, `"current"` or omitted. *From v0.5.* |
 | `vdm.use_profile(name)` | runtime | Force a profile; `"auto"` goes back to automatic selection. |
 | `vdm.focus_window(address)` | runtime | As `vdctl focus`. |
 | `vdm.swap_windows(a, b)` | runtime | As `vdctl swap`. |
