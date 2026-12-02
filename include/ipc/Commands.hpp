@@ -14,17 +14,7 @@ inline constexpr const char *CMD_VDSTATUS = "vdstatus";
 inline constexpr const char *CMD_VDWINDOWS = "vdwindows";
 inline constexpr const char *CMD_VDPROFILE = "vdprofile";
 inline constexpr const char *CMD_VDRULES = "vdrules";
-inline constexpr const char *CMD_VDINFO = "vdinfo";
-inline constexpr const char *CMD_VDMINFO = "vdminfo";
-inline constexpr const char *CMD_VDLIST = "vdlist";
-inline constexpr const char *CMD_VDLAYOUT = "vdlayout";
-inline constexpr const char *CMD_PRINTMONITORINFO = "printmonitorinfo";
 
-std::string handleDbgPluginInfo(OutputFormat format, const std::string &args);
-std::string handleVirtualDesktopList(OutputFormat format, const std::string &args);
-std::string handleVirtualDesktopLayout(OutputFormat format, const std::string &args);
-std::string handleVirtualDesktopInfo(OutputFormat format, const std::string &args);
-std::string handleMonitorInfo(OutputFormat format, const std::string &args);
 std::string handleVdctl(OutputFormat format, const std::string &args);
 std::string handleVdstatus(OutputFormat format, const std::string &args);
 std::string handleVdwindows(OutputFormat format, const std::string &args);

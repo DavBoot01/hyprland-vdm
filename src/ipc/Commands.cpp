@@ -9,9 +9,7 @@
 
 #include <nlohmann/json.hpp>
 #include <sstream>
-using json = nlohmann::json;
 
-// #include "core/JsonUtils.hpp"
 #include "log/LoggerFacade.hpp"
 
 #include <array>
@@ -23,183 +21,6 @@ using json = nlohmann::json;
 using namespace Hyprutils::String;
 
 namespace VDM::Commands {
-
-std::string handleDbgPluginInfo(OutputFormat format, const std::string &args) {
-    (void)args;
-    if (format == OutputFormat::FORMAT_JSON) {
-        nlohmann::json j;
-        j["status"] = "ok";
-        j["plugin"] = PLUGIN_NAME;
-        j["version"] = PLUGIN_VERSION;
-        j["author"] = PLUGIN_AUTHOR;
-        return j.dump(4);
-    }
-    std::stringstream ss;
-    ss << PLUGIN_NAME << " v" << PLUGIN_VERSION << " by " << PLUGIN_AUTHOR << "\n";
-    return ss.str();
-}
-
-std::string handleVirtualDesktopList(OutputFormat format, const std::string &args) {
-    (void)args;
-
-    auto &mgr = VDM::CVirtualDesktopManager::getInstance();
-
-    if (format == OutputFormat::FORMAT_JSON) {
-        nlohmann::json j;
-        j["status"] = "ok";
-        j["vdeskCount"] = mgr.getVirtualDesktopCount();
-        j["layout"] = nlohmann::json::parse(mgr.getLayout().toStringDetailed(true));
-        return j.dump(4);
-    }
-
-    return mgr.toString(true) + "\n";
-}
-
-std::string handleVirtualDesktopInfo(OutputFormat format, const std::string &args) {
-    auto &mgr = VDM::CVirtualDesktopManager::getInstance();
-    const int vdeskCount = mgr.getVirtualDesktopCount();
-
-    CVarList vars(args, 0, 's');
-    int vId = -1;
-    if (vars.size() > 1) {
-        try {
-            vId = std::stoi(vars[1]);
-        } catch (const std::exception &) {
-            // Not a number, vId remains -1
-        }
-    }
-
-    if (vId < 1 || vId > vdeskCount) {
-        if (format == OutputFormat::FORMAT_JSON) {
-            nlohmann::json j;
-            j["status"] = "error";
-            std::stringstream ss;
-            ss << "Invalid or missing virtual desktop id: " << vId;
-            j["message"] = ss.str();
-            return j.dump(4);
-        }
-        std::stringstream ss;
-        ss << "Error: Invalid or missing virtual desktop id: " << vId << "\n";
-        return ss.str();
-    }
-
-    const auto *vd = mgr.getLayout().getVirtualDesktopById(vId);
-    if (!vd) {
-        if (format == OutputFormat::FORMAT_JSON) {
-            nlohmann::json j;
-            j["status"] = "error";
-            j["message"] = "Virtual desktop not found";
-            return j.dump(4);
-        }
-        return std::string("Error: Virtual desktop not found\n");
-    }
-
-    const std::string state = vd->toStringDetailed(format == OutputFormat::FORMAT_JSON, true);
-    if (format == OutputFormat::FORMAT_JSON) {
-        nlohmann::json j;
-        j["status"] = "ok";
-        j["vdeskId"] = vId;
-        j["desktop"] = nlohmann::json::parse(state);
-        return j.dump(4);
-    }
-
-    return state + "\n";
-}
-
-std::string handleVirtualDesktopLayout(OutputFormat format, const std::string &args) {
-    auto &mgr = VDM::CVirtualDesktopManager::getInstance();
-    const bool wantJson = format == OutputFormat::FORMAT_JSON;
-
-    CVarList vars(args, 0, 's');
-    bool all = false;
-    for (const auto &v : vars) {
-        if (v == "a" || v == "all") {
-            all = true;
-        }
-    }
-
-    const std::string layout =
-        all ? mgr.getLayout().toStringDetailed(wantJson) : mgr.getLayout().toString(wantJson);
-
-    if (format == OutputFormat::FORMAT_JSON) {
-        nlohmann::json j;
-        j["status"] = "ok";
-        j["detailed"] = all;
-        j["layout"] = nlohmann::json::parse(layout);
-        return j.dump(4);
-    }
-
-    return layout + "\n";
-}
-
-std::string handleMonitorInfo(OutputFormat format, const std::string &args) {
-    CVarList vars(args, 0, 's');
-    std::string monitorId = "0";
-    if (vars.size() > 1)
-        monitorId = std::string(vars[1]);
-
-    auto &hypr = CHyprlandUtils::get();
-    if (!hypr.isInitialized()) {
-        if (format == OutputFormat::FORMAT_JSON) {
-            nlohmann::json j;
-            j["status"] = "error";
-            j["message"] = "Hyprland utils not initialized";
-            return j.dump(4);
-        }
-        return "Error: Hyprland utils not initialized\n";
-    }
-
-    auto monitorOpt = hypr.getMonitorInfo(monitorId);
-    if (!monitorOpt) {
-        if (format == OutputFormat::FORMAT_JSON) {
-            nlohmann::json j;
-            j["status"] = "error";
-            std::stringstream ss;
-            ss << "Monitor " << monitorId << " not found";
-            j["message"] = ss.str();
-            return j.dump(4);
-        }
-        std::stringstream ss;
-        ss << "Monitor " << monitorId << " not found\n";
-        return ss.str();
-    }
-
-    auto monitor = *monitorOpt;
-    if (format == OutputFormat::FORMAT_JSON) {
-        nlohmann::json j;
-        j["status"] = "ok";
-        j["id"] = monitor.id;
-        j["name"] = monitor.name;
-        j["description"] = monitor.description;
-        j["width"] = monitor.width;
-        j["height"] = monitor.height;
-        j["refreshRate"] = monitor.refreshRate;
-        j["x"] = monitor.x;
-        j["y"] = monitor.y;
-        j["activeWorkspaceID"] = monitor.activeWorkspaceID;
-        j["activeWorkspaceName"] = monitor.activeWorkspaceName;
-        j["workspaces"] = monitor.workspaces;
-        return j.dump(4);
-    } else {
-        std::stringstream ss;
-        ss << "Monitor ID: " << monitor.id << "\n";
-        ss << "Name: " << monitor.name << "\n";
-        ss << "Description: " << monitor.description << "\n";
-        ss << "Resolution: " << monitor.width << "x" << monitor.height << "\n";
-        ss << "Refresh Rate: " << monitor.refreshRate << " Hz\n";
-        ss << "Position: (" << monitor.x << ", " << monitor.y << ")\n";
-        ss << "Active Workspace ID: " << monitor.activeWorkspaceID << "\n";
-        ss << "Active Workspace Name: " << monitor.activeWorkspaceName << "\n";
-        ss << "Workspaces: ";
-        for (size_t i = 0; i < monitor.workspaces.size(); ++i) {
-            ss << monitor.workspaces[i];
-            if (i < monitor.workspaces.size() - 1)
-                ss << ", ";
-        }
-        ss << "\n";
-        return ss.str();
-    }
-}
 
 namespace {
 
@@ -279,30 +100,6 @@ std::string handleVdctl(OutputFormat format, const std::string &args) {
 
 namespace {
 
-/** @brief Text answers of the old commands end with a pointer to their replacement. */
-std::string deprecated(OutputFormat format, std::string answer, std::string_view replacement) {
-    if (format != OutputFormat::FORMAT_JSON)
-        answer += std::format("(deprecated: this command will be removed after v0.1, use {})\n",
-                              replacement);
-    return answer;
-}
-
-std::string deprecatedPluginInfo(OutputFormat f, const std::string &a) {
-    return deprecated(f, handleDbgPluginInfo(f, a), "hyprctl plugin list");
-}
-std::string deprecatedList(OutputFormat f, const std::string &a) {
-    return deprecated(f, handleVirtualDesktopList(f, a), "vdstatus");
-}
-std::string deprecatedLayout(OutputFormat f, const std::string &a) {
-    return deprecated(f, handleVirtualDesktopLayout(f, a), "vdstatus");
-}
-std::string deprecatedInfo(OutputFormat f, const std::string &a) {
-    return deprecated(f, handleVirtualDesktopInfo(f, a), "vdwindows");
-}
-std::string deprecatedMonitorInfo(OutputFormat f, const std::string &a) {
-    return deprecated(f, handleMonitorInfo(f, a), "vdstatus or hyprctl monitors");
-}
-
 using Handler = std::string (*)(OutputFormat, const std::string &);
 
 struct SCommandDef {
@@ -311,17 +108,12 @@ struct SCommandDef {
     Handler handler;
 };
 
-constexpr std::array<SCommandDef, 10> COMMAND_DEFS = {{
+constexpr std::array<SCommandDef, 5> COMMAND_DEFS = {{
     {CMD_VDRULES, IPC::Socket1::COMMAND_MATCH_EXACT, &handleVdrules},
     {CMD_VDPROFILE, IPC::Socket1::COMMAND_MATCH_PREFIX, &handleVdprofile},
     {CMD_VDCTL, IPC::Socket1::COMMAND_MATCH_PREFIX, &handleVdctl},
     {CMD_VDSTATUS, IPC::Socket1::COMMAND_MATCH_EXACT, &handleVdstatus},
     {CMD_VDWINDOWS, IPC::Socket1::COMMAND_MATCH_PREFIX, &handleVdwindows},
-    {CMD_VDMINFO, IPC::Socket1::COMMAND_MATCH_EXACT, &deprecatedPluginInfo},
-    {CMD_VDLIST, IPC::Socket1::COMMAND_MATCH_EXACT, &deprecatedList},
-    {CMD_VDLAYOUT, IPC::Socket1::COMMAND_MATCH_PREFIX, &deprecatedLayout},
-    {CMD_VDINFO, IPC::Socket1::COMMAND_MATCH_PREFIX, &deprecatedInfo},
-    {CMD_PRINTMONITORINFO, IPC::Socket1::COMMAND_MATCH_PREFIX, &deprecatedMonitorInfo},
 }};
 
 // Handles returned by Hyprland, required to unregister the commands on unload.

@@ -455,7 +455,6 @@ void CVirtualDesktopManager::shutdown() {
 
     m_initialized = false;
     m_model = {};
-    m_layout.setVirtualDesktopCount(0);
     m_hypr = nullptr;
 }
 
@@ -510,20 +509,6 @@ void CVirtualDesktopManager::retireLane(const SSlot &gone) {
     }
     AppLog::logInfo(std::format("lane {} ({}) gone: windows merged into {}", gone.lane,
                                 gone.connector, target ? target->connector : "nothing"));
-}
-
-void CVirtualDesktopManager::rebuildLayout(
-    const std::vector<CHyprlandUtils::MonitorInfo> &monitors) {
-    m_layout.setVirtualDesktopCount(m_model.count());
-    for (const auto *slot : m_model.managedSlots()) {
-        const auto monitor =
-            std::ranges::find(monitors, slot->connector, &CHyprlandUtils::MonitorInfo::name);
-        if (monitor == monitors.end())
-            continue;
-        for (auto &vd : m_layout.getVirtualDesktops())
-            vd.bindWorkspace(monitor->id, m_model.workspaceId(vd.getID(), *slot));
-    }
-    m_layout.setActiveVirtualDesktop(m_model.activeDesktop(MAIN_GROUP));
 }
 
 void CVirtualDesktopManager::reportRuleConflicts() {
@@ -655,7 +640,6 @@ bool CVirtualDesktopManager::syncFromHyprland() {
     if (!m_lastLayout.is_null() && layout != m_lastLayout)
         Events::post("layout");
     m_lastLayout = std::move(layout);
-    rebuildLayout(monitors);
     refreshAppRules();
     return true;
 }
@@ -695,8 +679,6 @@ Result<bool> CVirtualDesktopManager::switchDesktop(const SDesktopTarget &target,
                                 m_model.activeDesktop(*targetGroup), *desktop));
     const int previous = m_model.activeDesktop(*targetGroup);
     m_model.setActiveDesktop(*targetGroup, *desktop);
-    if (*targetGroup == MAIN_GROUP)
-        m_layout.setActiveVirtualDesktop(*desktop);
     if (previous != *desktop) {
         Events::post("desktop", {{"group", *targetGroup},
                                  {"desktop", *desktop},
@@ -899,8 +881,6 @@ Result<void> CVirtualDesktopManager::renameDesktop(int desktop, const std::strin
         ensureWorkspace(m_model.workspaceId(desktop, *slot), slot->connector,
                         m_model.workspaceName(desktop, *slot));
     }
-    if (desktop >= 1 && desktop <= m_layout.getVirtualDesktopCount())
-        m_layout.getVirtualDesktops()[static_cast<size_t>(desktop - 1)].setName(name);
     AppLog::logInfo(std::format("rename: desktop {} is now '{}'", desktop, name));
     Events::post("desktops", {{"desktops", desktopList()}});
     return {};
@@ -1148,10 +1128,6 @@ Result<void> CVirtualDesktopManager::applyRules(const std::optional<std::string>
                     std::format("no application rule matches {}", addresses.front()));
     AppLog::logInfo(std::format("apply_rules: {} window(s) moved", moved));
     return {};
-}
-
-std::string CVirtualDesktopManager::toString(bool detailed) const {
-    return detailed ? m_layout.toStringDetailed(false) : m_layout.toString(false);
 }
 
 } // namespace VDM

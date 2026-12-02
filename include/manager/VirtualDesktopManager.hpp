@@ -10,7 +10,6 @@
 #include "core/DesktopModel.hpp"
 #include "core/DesktopsConfig.hpp"
 #include "core/Geometry.hpp"
-#include "core/Layout.hpp"
 #include "core/MonitorConfig.hpp"
 #include "core/Selection.hpp"
 #include "core/Swipe.hpp"
@@ -31,7 +30,7 @@ namespace VDM {
  * @brief Main plugin orchestrator.
  *
  * Responsibilities:
- * - Owns the current layout model (CLayout).
+ * - Owns the desktop model (CDesktopModel).
  * - Translates high-level actions (activate virtual desktop N) into Hyprland operations
  *   via the CHyprlandUtils façade.
  * - Keeps the model in sync with Hyprland state when requested.
@@ -58,9 +57,6 @@ public:
 
     /** @brief Resets internal state. */
     void shutdown();
-
-    /** @brief Legacy view of the desktops, for the deprecated commands. */
-    const CLayout &getLayout() const { return m_layout; }
 
     /** @brief Desktops, slots and groups. */
     const CDesktopModel &getModel() const { return m_model; }
@@ -96,11 +92,6 @@ public:
                                const std::optional<std::string> &group,
                                const std::optional<std::string> &output,
                                std::string_view cause = "plugin");
-
-    /**
-     * @brief Debug representation of the current manager state.
-     */
-    std::string toString(bool detailed = false) const;
 
     /**
      * @brief Moves a window to a desktop, on its own slot or the given one.
@@ -185,7 +176,6 @@ private:
     bool m_initialized = false;
     CHyprlandUtils *m_hypr = nullptr;
     CDesktopModel m_model;
-    CLayout m_layout;
 
     // Hyprland wipes workspace rules on config reload; re-sync to re-install ours.
     CHyprSignalListener m_configReloadListener;
@@ -340,9 +330,6 @@ private:
      *        rules and persistence so that Hyprland destroys them once empty.
      */
     void retireLane(const SSlot &gone);
-
-    /** @brief Rebuilds the legacy CLayout bindings from the model. */
-    void rebuildLayout(const std::vector<CHyprlandUtils::MonitorInfo> &monitors);
 
     /** @brief User rules on single managed workspaces already reported since the last reload. */
     std::set<std::string> m_reportedRuleConflicts;

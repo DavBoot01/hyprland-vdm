@@ -192,8 +192,8 @@ hl.bind(mod .. " + SHIFT + S", hl.dsp.window.move({ workspace = "special:scratch
 local function showCommand(cmd)
     return hl.dsp.exec_cmd("hyprctl notify 1 6000 0 \"$(hyprctl " .. cmd .. " 2>&1 | head -c 400)\"")
 end
-hl.bind(mod .. " + I", showCommand("vdminfo"))
-hl.bind(mod .. " + L", showCommand("vdlist"))
+hl.bind(mod .. " + I", showCommand("vdprofile"))
+hl.bind(mod .. " + L", showCommand("vdstatus"))
 
 -- Load/unload del plugin senza uscire dall'istanza.
 if PLUGIN_SO then

@@ -39,8 +39,6 @@ find_package(nlohmann_json 3.11.0 REQUIRED)
 # Pure logic (model, workspace id scheme, settings and their Lua readers): no
 # Hyprland headers, so it can be unit-tested on its own. Linked into the plugin, hence position independent.
 add_library(vdm_core STATIC
-    src/core/VirtualDesktop.cpp
-    src/core/Layout.cpp
     src/core/DesktopsConfig.cpp
     src/core/DesktopModel.cpp
     src/core/Geometry.cpp
@@ -135,7 +133,6 @@ if (VDM_BUILD_TESTS)
         include(GoogleTest)
         add_executable(vdm_unit_tests
             tests/unit/WorkspaceSchemeTest.cpp
-            tests/unit/LayoutTest.cpp
             tests/unit/LuaReaderTest.cpp
             tests/unit/DesktopModelTest.cpp
             tests/unit/GeometryTest.cpp

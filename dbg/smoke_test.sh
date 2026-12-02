@@ -293,19 +293,18 @@ check_windows() {
 }
 
 check_commands() {
-    local out
-    check "vdlayout -j returns JSON with $DESKTOPS desktops" \
-        jqok --argjson n "$DESKTOPS" '.layout.virtualDesktops | length == $n' <<<"$(hcj vdlayout)"
-    check "vdlist -j binds desktop 1 to workspaces 1,101,201" \
-        jqok '.layout.virtualDesktops[0].bindings | map(.workspaceId) == [1, 101, 201]' <<<"$(hcj vdlist)"
-    out=$(hc vdminfo)
-    check "vdminfo answers" test -n "$out" -a "${out#unknown request}" = "$out"
-    for m in "${!MONITOR_NAMES[@]}"; do
-        out=$(hc printmonitorinfo "$m")
-        check "printmonitorinfo $m mentions ${MONITOR_NAMES[$m]}" grep -q "${MONITOR_NAMES[$m]}" <<<"$out"
+    local out cmd
+    check "vdstatus -j lists $DESKTOPS desktops" \
+        jqok --argjson n "$DESKTOPS" '.desktops | length == $n' <<<"$(hcj vdstatus)"
+    check "desktop 1 is workspaces 1,101,201" \
+        jqok '[.slots[] | .lane * 100 + 1] == [1, 101, 201]' <<<"$(hcj vdstatus)"
+    # Removed in v0.4: the old commands are unknown requests.
+    for cmd in vdlist vdlayout vdinfo vdminfo printmonitorinfo; do
+        out=$(hc $cmd)
+        check "$cmd removed" grep -qi "unknown" <<<"$out"
     done
     # Error paths: must answer with an error, not crash or hang.
-    for cmd in "vdinfo abc" "-j vdinfo 99" "printmonitorinfo NOPE" "vdinfo"; do
+    for cmd in "vdwindows abc" "-j vdwindows 99" "vdprofile nope" "vdctl"; do
         # shellcheck disable=SC2086
         out=$(timeout 3 hyprctl $cmd 2>&1 | tr -s '\n ' ' ')
         check "error path '$cmd' answered (${out:0:40})" test -n "$out"
@@ -347,7 +346,7 @@ check_user_rules_untouched
 check_rule_conflicts
 check_windows
 if [ "$AUTOLOAD" -eq 0 ]; then
-    active=$(hcj vdlayout | jq '[.layout.virtualDesktops[] | select(.active) | .id] | first')
+    active=$(hcj vdstatus | jq '.groups[] | select(.name == "main") | .active')
     check "adopted desktop 4 from the first slot ($active)" test "$active" = 4
 fi
 
@@ -401,7 +400,6 @@ out=$(hcj vdctl rename 4 Web and mail)
 check "duplicate name refused ($(code_of "$out"))" test "$(code_of "$out")" = bad_argument
 out=$(vdm 'rename(5, "Five")')
 check "vdm.rename from Lua ($(ws_name 5))" test "$(ws_name 5)" = "Five:0"
-check "old commands print a deprecation notice" grep -q deprecated <<<"$(hc vdlist)"
 vdctl_json '{"op":"switch","desktop":1}' >/dev/null
 
 section "queries"
@@ -496,7 +494,7 @@ removed_left() {
 wait_for "removed workspaces destroyed" '[ "$(removed_left)" -eq 0 ]'
 check "workspaces of removed desktops destroyed ($(removed_left) left)" test "$(removed_left)" -eq 0
 check "no configuration errors" test -z "$(config_errors)"
-check "vdm.desktops count = 3 applied" jqok '.vdeskCount == 3' <<<"$(hcj vdlist)"
+check "vdm.desktops count = 3 applied" jqok '.count == 3' <<<"$(hcj vdstatus)"
 check "rules follow the new count (9)" test "$(plugin_rule_count)" -eq 9
 
 extra_config 'vdm.desktops({ count = "four", colour = 1 })'
@@ -504,7 +502,7 @@ reload_config
 errors=$(config_errors)
 check "error overlay names field 'count'" grep -q "hl.plugin.vdm.desktops: field 'count'" <<<"$errors"
 check "error overlay names unknown field 'colour'" grep -q "field 'colour': unknown field" <<<"$errors"
-check "previous settings kept on errors" jqok '.vdeskCount == 3' <<<"$(hcj vdlist)"
+check "previous settings kept on errors" jqok '.count == 3' <<<"$(hcj vdstatus)"
 check "compositor alive after the invalid declaration" alive
 
 extra_config 'vdm.output("left", { connector = "WAYLAND-1" })
@@ -540,7 +538,7 @@ done
 check "vdm.workspace at runtime" test "$(vdm 'workspace(2, 2)')" = "ok "
 extra_config ''
 reload_config
-check "back to the defaults" jqok --argjson n "$DESKTOPS" '.vdeskCount == $n' <<<"$(hcj vdlist)"
+check "back to the defaults" jqok --argjson n "$DESKTOPS" '.count == $n' <<<"$(hcj vdstatus)"
 check "no configuration errors after the fix" test -z "$(config_errors)"
 
 section "switching"
@@ -1059,7 +1057,7 @@ events_stop
 sleep 0.5
 check "compositor alive after unload" alive
 check "plugin unloaded" not plugin_loaded
-check "commands unregistered" grep -qi "unknown" <<<"$(hc vdminfo)"
+check "commands unregistered" grep -qi "unknown" <<<"$(hc vdstatus)"
 check "plugin rules released" test "$(plugin_rule_count)" -eq 0
 check_user_rules_untouched
 check "plugin .so unmapped" not grep -qF "$PLUGIN_SO" "/proc/$(compositor_pid)/maps"
@@ -1090,6 +1088,38 @@ for ((c = 1; c <= LOAD_CYCLES; c++)); do
     alive || ok=0
     check "cycle $c: load, rules, unload, unmapped" test $ok -eq 1
 done
+
+section "removing a middle output"
+# WAYLAND-2 (slot 1) goes away: WAYLAND-3 moves up to slot 1 and takes lane 1, lane 2 retires.
+extra_config ''
+hc plugin load "$PLUGIN_SO" >/dev/null
+wait_for "plugin rules" '[ "$(plugin_rule_count)" -eq $((DESKTOPS * 3)) ]'
+vdm 'switch(3)' >/dev/null
+expect_shown "desktop 3 before the removal" "3,103,203"
+if [ "$TEST_WINDOWS" -eq 1 ]; then
+    WM=$(hcj clients | jq -r '[.[] | select(.workspace.id == 102)][0].address')
+    vdm "move_window(3, { window = \"$WM\", slot = 2 })" >/dev/null
+    expect_win_ws "a window on lane 2 (WAYLAND-3)" "$WM" 203
+fi
+hc output remove WAYLAND-2 >/dev/null
+wait_for "two monitors" '[ "$(hcj monitors | jq length)" -eq 2 ]'
+wait_for "lane 2 released" '[ "$(plugin_rule_count)" -eq $((DESKTOPS * 2)) ]' 5
+status=$(hcj vdstatus)
+check "slots shift: WAYLAND-1 slot 0 lane 0, WAYLAND-3 slot 1 lane 1" \
+    jqok '[.slots[] | [.slot, .connector, .lane]] == [[0, "WAYLAND-1", 0], [1, "WAYLAND-3", 1]]' <<<"$status"
+check "rules for two lanes ($(plugin_rule_count))" test "$(plugin_rule_count)" -eq $((DESKTOPS * 2))
+wait_for "WAYLAND-3 shows lane 1" "mon_json WAYLAND-3 | jq -e '.activeWorkspace.id == 103' >/dev/null" 3
+check "WAYLAND-3 shows the group's desktop on its new lane (103)" jqok '.activeWorkspace.id == 103' <<<"$(mon_json WAYLAND-3)"
+check "workspaces 101-105 now on WAYLAND-3" jqok \
+    '[.[] | select(.id >= 101 and .id <= 105 and .monitor == "WAYLAND-3")] | length == 5' <<<"$(hcj workspaces)"
+wait_for "lane 2 workspaces destroyed" "hcj workspaces | jq -e '[.[] | select(.id >= 201 and .id <= 205 and .windows == 0)] | length == 0' >/dev/null" 3
+if [ "$TEST_WINDOWS" -eq 1 ]; then
+    expect_win_ws "the window of the retired lane joins slot 0 on the same desktop" "$WM" 3
+fi
+vdm 'switch(1)' >/dev/null
+expect_shown "switching still moves both slots" "1,101"
+check "compositor alive" alive
+hc plugin unload "$PLUGIN_SO" >/dev/null
 
 # ── summary ───────────────────────────────────────────────────────────────────
 printf '\n%s%d passed, %d failed%s\n' "$B" "$PASSES" "$FAILURES" "$N"
