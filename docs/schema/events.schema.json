@@ -33,7 +33,7 @@
         "group": { "type": "string" },
         "desktop": { "type": "integer", "minimum": 1 },
         "previous": { "type": "integer", "minimum": 1 },
-        "cause": { "enum": ["plugin", "external"] }
+        "cause": { "type": "string", "description": "plugin, external, or renumber (v0.5: the same windows under another number after a destroy). Clients treat an unknown cause like plugin." }
       },
       "required": ["v", "seq", "group", "desktop", "previous", "cause"]
     },
@@ -49,7 +49,10 @@
             "properties": { "index": { "type": "integer", "minimum": 1 }, "name": { "type": "string" } },
             "required": ["index", "name"]
           }
-        }
+        },
+        "count": { "type": "integer", "minimum": 1, "description": "Number of desktops (v0.5)." },
+        "cause": { "enum": ["config", "rename", "create", "destroy", "spare"], "description": "What changed the list (v0.5)." },
+        "desktop": { "oneOf": [ { "type": "integer", "minimum": 1 }, { "type": "null" } ], "description": "The desktop created, destroyed or renamed, else null (v0.5)." }
       },
       "required": ["v", "seq", "desktops"]
     },

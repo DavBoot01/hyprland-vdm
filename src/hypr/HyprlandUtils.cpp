@@ -673,6 +673,15 @@ bool CHyprlandUtils::moveWindowToWorkspace(std::string_view address, WorkspaceId
     return Config::Actions::moveToWorkspace(target, /*silent=*/true, window).has_value();
 }
 
+bool CHyprlandUtils::setWindowFullscreen(std::string_view address, int mode) const {
+    const auto window = findWindow(address);
+    if (!window || !Fullscreen::controller() || mode < 0 || mode > 2)
+        return false;
+    const auto fsMode = static_cast<Fullscreen::eFullscreenMode>(mode);
+    Fullscreen::controller()->setFullscreenMode(window, fsMode, fsMode);
+    return true;
+}
+
 bool CHyprlandUtils::setWindowGeometry(std::string_view address, double x, double y, double w,
                                        double h) const {
     const auto window = findWindow(address);

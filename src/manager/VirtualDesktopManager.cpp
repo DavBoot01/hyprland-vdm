@@ -53,6 +53,12 @@ void CVirtualDesktopManager::initialize() {
         for (const auto id : std::exchange(m_touchedWorkspaces, {}))
             ids.push_back(id);
         Events::post("windows", {{"workspaces", ids}});
+        if (!inTransition())
+            evaluateSpare();
+    });
+    m_shrinkTimer = m_hypr->makeTimer([this] {
+        if (!inTransition())
+            evaluateSpare(/*shrinkNow=*/true);
     });
     m_debounceTimer = m_hypr->makeTimer([this] {
         AppLog::logInfo("outputs settled: selecting a profile");
@@ -155,11 +161,13 @@ void CVirtualDesktopManager::applyConfig() {
         m_appRuleDecls = declarations.appRules;
         const auto next = declarations.desktops.value_or(SDesktopsConfig{});
         if (!m_configApplied || next != m_model.config()) {
-            AppLog::logInfo(std::format("desktops: count {}, stride {}, max_slots {}", next.count,
-                                        next.stride, next.maxSlots));
-            if (m_configApplied && next.count < m_model.count() &&
-                next.stride == m_model.config().stride)
-                releaseRemovedDesktops(next.count);
+            AppLog::logInfo(std::format("desktops: {}..{}, stride {}, max_slots {}",
+                                        next.minDesktops(), next.maxDesktops(), next.stride,
+                                        next.maxSlots));
+            // The number of desktops is kept, within the new bounds.
+            const int kept = std::clamp(m_model.count(), next.minDesktops(), next.maxDesktops());
+            if (m_configApplied && kept < m_model.count() && next.stride == m_model.config().stride)
+                releaseRemovedDesktops(kept);
             std::map<std::string, int> before;
             for (const auto &group : m_model.groups())
                 before[group] = m_model.activeDesktop(group);
@@ -182,7 +190,7 @@ void CVirtualDesktopManager::applyConfig() {
         (void)switchDesktop(SDesktopTarget::desktop(m_model.activeDesktop(group)), group,
                             std::nullopt);
     if (!firstSetup && desktopList() != desktopsBefore)
-        Events::post("desktops", {{"desktops", desktopList()}});
+        postDesktops("config", std::nullopt);
     Events::post("ready", {{"version", PLUGIN_VERSION}});
 }
 
@@ -421,6 +429,7 @@ void CVirtualDesktopManager::shutdown() {
         Events::post("unloading");
     m_windowListeners.clear();
     m_windowsTimer.reset();
+    m_shrinkTimer.reset();
     m_plugListeners.clear();
     m_debounceTimer.reset();
     m_layoutListener.reset();
@@ -600,6 +609,17 @@ bool CVirtualDesktopManager::syncFromHyprland() {
         m_model.setOutputs(std::move(connectors));
     }
 
+    // At load, desktops created at runtime before an unload come back with their windows.
+    if (previous.empty() && m_model.config().variable()) {
+        std::vector<Scheme::WorkspaceId> inUse;
+        for (const auto &monitor : monitors)
+            inUse.push_back(monitor.activeWorkspaceID);
+        for (const auto &workspace : m_hypr->getAllWorkspaces())
+            if (workspace.windowCount > 0)
+                inUse.push_back(workspace.id);
+        m_model.setCount(m_model.startingCount(inUse));
+    }
+
     AppLog::logInfo(
         std::format("sync: {} output(s), {} desktop(s)", monitors.size(), m_model.count()));
 
@@ -649,6 +669,7 @@ bool CVirtualDesktopManager::syncFromHyprland() {
         Events::post("layout");
     m_lastLayout = std::move(layout);
     refreshAppRules();
+    evaluateSpare();
     return true;
 }
 
@@ -696,6 +717,8 @@ Result<bool> CVirtualDesktopManager::switchDesktop(const SDesktopTarget &target,
         if (m_model.config().notify)
             Notices::notify(Notices::eLevel::Info, "desktop_changed",
                             std::format("Desktop {}: {}", *desktop, m_model.desktopName(*desktop)));
+        // Leaving an empty last desktop may let it go.
+        evaluateSpare();
     }
     return true;
 }
@@ -715,6 +738,16 @@ void CVirtualDesktopManager::onWorkspaceActivated(Scheme::WorkspaceId workspace,
         return;
     const auto location = m_model.locate(workspace);
     const auto *slot = m_model.slotForConnector(monitor);
+    if (!location && m_model.locateReserved(workspace) && slot && slot->managed &&
+        !slot->group.empty()) {
+        // A desktop that does not exist yet: not followed (switch never creates desktops).
+        const auto message = std::format(
+            "Workspace {} would be desktop {}, but there are {} desktops: group {} does not "
+            "follow it",
+            workspace, m_model.locateReserved(workspace)->desktop, m_model.count(), slot->group);
+        Notices::notify(Notices::eLevel::Warn, "beyond_count", message);
+        return;
+    }
     // Only a managed workspace shown on its own slot counts; static slots never switch.
     if (!location || !slot || !slot->managed || slot->group.empty() || slot->lane != location->lane)
         return;
@@ -890,8 +923,221 @@ Result<void> CVirtualDesktopManager::renameDesktop(int desktop, const std::strin
                         m_model.workspaceName(desktop, *slot));
     }
     AppLog::logInfo(std::format("rename: desktop {} is now '{}'", desktop, name));
-    Events::post("desktops", {{"desktops", desktopList()}});
+    postDesktops("rename", desktop);
     return {};
+}
+
+void CVirtualDesktopManager::postDesktops(std::string_view cause,
+                                          std::optional<int> desktop) const {
+    Events::post("desktops", {{"desktops", desktopList()},
+                              {"count", m_model.count()},
+                              {"cause", cause},
+                              {"desktop", desktop ? nlohmann::json(*desktop) : nullptr}});
+}
+
+Result<int> CVirtualDesktopManager::createDesktop(const std::optional<std::string> &name) {
+    if (!m_hypr || !m_configApplied)
+        return fail(eErrorCode::NotReady, "the plugin has not set up its desktops yet");
+    if (m_model.config().dynamic)
+        return fail(eErrorCode::NotApplicable,
+                    "desktops are dynamic: a desktop is added when the last empty one is used");
+    return addDesktop(name, "create");
+}
+
+Result<int> CVirtualDesktopManager::addDesktop(const std::optional<std::string> &name,
+                                               std::string_view cause) {
+    if (auto checked = m_model.checkCreate(name); !checked)
+        return std::unexpected(checked.error());
+    m_model.create(name);
+    const int desktop = m_model.count();
+    {
+        CApplyingGuard applying(m_applying);
+        for (const auto *slot : m_model.managedSlots())
+            if (!slot->isStatic)
+                ensureWorkspace(m_model.workspaceId(desktop, *slot), slot->connector,
+                                m_model.workspaceName(desktop, *slot));
+    }
+    AppLog::logInfo(
+        std::format("{}: desktop {} ('{}') added", cause, desktop, m_model.desktopName(desktop)));
+    postDesktops(cause, desktop);
+    if (m_model.config().notify)
+        Notices::notify(Notices::eLevel::Info, "desktop_created",
+                        std::format("Desktop {} added", m_model.desktopName(desktop)));
+    refreshAppRules();
+    return desktop;
+}
+
+Result<void> CVirtualDesktopManager::destroyDesktop(std::optional<int> desktop) {
+    if (!m_hypr || !m_configApplied || m_model.slots().empty())
+        return fail(eErrorCode::NotReady, "the plugin has not set up its desktops yet");
+    if (!desktop) {
+        const auto group =
+            m_model.targetGroup(std::nullopt, std::nullopt, m_hypr->getFocusedMonitorName());
+        desktop = m_model.activeDesktop(group ? *group : std::string(MAIN_GROUP));
+    }
+    if (m_model.config().dynamic && m_model.spareWouldUndo(*desktop, desktopEmptiness()))
+        return fail(
+            eErrorCode::NotApplicable,
+            std::format("desktop {} is a spare desktop: it would be added again", *desktop));
+    if (auto removed = removeDesktop(*desktop, "destroy"); !removed)
+        return removed;
+    evaluateSpare();
+    return {};
+}
+
+Result<void> CVirtualDesktopManager::removeDesktop(int desktop, std::string_view cause) {
+    const auto plan = m_model.planDestroy(desktop);
+    if (!plan)
+        return std::unexpected(plan.error());
+    const int k = plan->desktop;
+    const auto name = m_model.desktopName(k);
+
+    // What every slot shows now, and what it shows after the renumbering.
+    std::vector<std::pair<std::string, Scheme::WorkspaceId>> reshow;
+    for (const auto *slot : m_model.managedSlots()) {
+        if (slot->isStatic)
+            continue;
+        const auto info = m_hypr->getMonitorInfo(slot->connector);
+        const auto location = info ? m_model.locate(info->activeWorkspaceID) : std::nullopt;
+        if (location && location->lane == slot->lane && location->desktop >= k)
+            reshow.emplace_back(
+                slot->connector,
+                m_model.workspaceId(CDesktopModel::renumbered(location->desktop, k), *slot));
+    }
+    const auto focused = m_hypr->getFocusedWindow();
+    std::vector<Scheme::WorkspaceId> touched;
+    {
+        CApplyingGuard applying(m_applying);
+        std::vector<std::pair<std::string, int>> fullscreen;
+        for (const auto &move : plan->moves) {
+            // Least recently focused first: the layout places the most recent last.
+            std::vector<CHyprlandUtils::WindowInfo> windows;
+            for (const auto &address : m_hypr->getWindowsOnWorkspace(move.from))
+                if (auto info = m_hypr->getWindow(address))
+                    windows.push_back(std::move(*info));
+            std::ranges::sort(windows, std::greater{}, &CHyprlandUtils::WindowInfo::focus);
+            for (const auto &window : windows) {
+                // A window group moves as one: its other members are already there.
+                const auto now = m_hypr->getWindow(window.address);
+                if (!now || now->workspace != move.from)
+                    continue;
+                if (now->fullscreen != 0) {
+                    fullscreen.emplace_back(now->address, now->fullscreen);
+                    (void)m_hypr->setWindowFullscreen(now->address, 0);
+                }
+                if (!m_hypr->moveWindowToWorkspace(now->address, move.to))
+                    AppLog::logWarn(std::format("destroy: cannot move {} from {} to {}",
+                                                now->address, move.from, move.to));
+            }
+            if (!windows.empty()) {
+                touched.push_back(move.from);
+                touched.push_back(move.to);
+            }
+        }
+        // A workspace has one fullscreen window: on the merge target the first one keeps it.
+        for (const auto &[address, mode] : fullscreen) {
+            const auto window = m_hypr->getWindow(address);
+            const auto workspace =
+                window ? m_hypr->getWorkspaceInfo(window->workspace) : std::nullopt;
+            if (workspace && !workspace->hasFullscreen)
+                (void)m_hypr->setWindowFullscreen(address, mode);
+        }
+        for (const auto &[connector, id] : reshow)
+            if (!m_hypr->switchToWorkspaceOnMonitor(id, connector))
+                AppLog::logError(
+                    std::format("destroy: cannot show workspace {} on {}", id, connector));
+
+        m_model.destroy(*plan);
+        for (const auto id : plan->released)
+            m_hypr->releaseManagedWorkspaceRule(id);
+        for (int d = k; d <= m_model.count(); ++d)
+            for (const auto *slot : m_model.managedSlots())
+                if (!slot->isStatic)
+                    ensureWorkspace(m_model.workspaceId(d, *slot), slot->connector,
+                                    m_model.workspaceName(d, *slot));
+        if (focused) {
+            const auto now = m_hypr->getWindow(focused->address);
+            if (now && now->workspace != focused->workspace)
+                (void)m_hypr->focusWindow(focused->address);
+        }
+    }
+
+    AppLog::logInfo(std::format("{}: desktop {} ('{}') removed, {} workspace move(s), {} left",
+                                cause, k, name, plan->moves.size(), m_model.count()));
+    postDesktops(cause, k);
+    for (const auto &change : plan->groups) {
+        Events::post("desktop", {{"group", change.group},
+                                 {"desktop", change.after},
+                                 {"previous", change.before},
+                                 {"cause", "renumber"}});
+        m_hypr->emitLuaEvent("vdm.desktop.changed", {change.group, change.after});
+    }
+    if (m_model.config().notify)
+        Notices::notify(Notices::eLevel::Info, "desktop_destroyed",
+                        std::format("Desktop {} removed", name));
+    onWindowsChanged(touched);
+    refreshAppRules();
+    return {};
+}
+
+std::vector<bool> CVirtualDesktopManager::desktopEmptiness() const {
+    std::vector<bool> empty;
+    for (int d = 1; d <= m_model.count(); ++d) {
+        bool none = true;
+        for (const auto *slot : m_model.managedSlots()) {
+            if (slot->isStatic || !none)
+                continue;
+            // Pinned windows belong to whatever their output shows: they do not count.
+            for (const auto &address : m_hypr->getWindowsOnWorkspace(m_model.workspaceId(d, *slot)))
+                if (const auto window = m_hypr->getWindow(address); window && !window->pinned) {
+                    none = false;
+                    break;
+                }
+        }
+        empty.push_back(none);
+    }
+    return empty;
+}
+
+std::set<int> CVirtualDesktopManager::shownDesktops() const {
+    std::set<int> shown;
+    for (const auto &group : m_model.groups())
+        shown.insert(m_model.activeDesktop(group));
+    for (const auto *slot : m_model.managedSlots()) {
+        if (slot->isStatic)
+            continue;
+        if (const auto info = m_hypr->getMonitorInfo(slot->connector))
+            if (const auto location = m_model.locate(info->activeWorkspaceID))
+                shown.insert(location->desktop);
+    }
+    return shown;
+}
+
+void CVirtualDesktopManager::evaluateSpare(bool shrinkNow) {
+    const auto &dynamic = m_model.config().dynamic;
+    if (!dynamic || !m_hypr || !m_configApplied || m_model.slots().empty() || m_inSpare)
+        return;
+    m_inSpare = true;
+    // Bounded: each pass adds or removes a desktop, between min and max.
+    for (int pass = 0; pass <= m_model.maxCount(); ++pass) {
+        const auto decision = m_model.evaluateSpare(desktopEmptiness(), shownDesktops());
+        if (decision.add > 0) {
+            if (!addDesktop(std::nullopt, "spare"))
+                break;
+            continue;
+        }
+        if (decision.remove > 0) {
+            if (shrinkNow || dynamic->shrinkDelayMs == 0) {
+                if (!removeDesktop(m_model.count(), "spare"))
+                    break;
+                continue;
+            }
+            // Wait for a quiet moment: every evaluation that would shrink restarts the delay.
+            m_hypr->armTimer(m_shrinkTimer, dynamic->shrinkDelayMs);
+        }
+        break;
+    }
+    m_inSpare = false;
 }
 
 Result<void> CVirtualDesktopManager::execute(const SVdctlCommand &command) {
@@ -915,6 +1161,13 @@ Result<void> CVirtualDesktopManager::execute(const SVdctlCommand &command) {
                 return swapWindows(c.window, c.with);
             } else if constexpr (std::is_same_v<T, SExecCommand>) {
                 return execPlaced(c);
+            } else if constexpr (std::is_same_v<T, SCreateCommand>) {
+                auto created = createDesktop(c.name);
+                if (!created)
+                    return std::unexpected(created.error());
+                return {};
+            } else if constexpr (std::is_same_v<T, SDestroyCommand>) {
+                return destroyDesktop(c.desktop);
             } else {
                 return applyRules(c.window);
             }
@@ -1061,9 +1314,9 @@ void CVirtualDesktopManager::followWorkspace(Scheme::WorkspaceId workspace) {
 Result<void> CVirtualDesktopManager::execPlaced(const SExecCommand &command) {
     if (!m_hypr || !isReady())
         return fail(eErrorCode::NotReady, "the plugin has not set up its desktops yet");
-    if (command.desktop && (*command.desktop < 1 || *command.desktop > m_model.count()))
-        return fail(eErrorCode::NotFound, std::format("no desktop {} (there are {})",
-                                                      *command.desktop, m_model.count()));
+    if (command.desktop && (*command.desktop < 1 || *command.desktop > m_model.maxCount()))
+        return fail(eErrorCode::NotFound, std::format("no desktop {} (at most {})",
+                                                      *command.desktop, m_model.maxCount()));
     const auto declared = declaredConnectors();
     const auto focused = m_hypr->getFocusedMonitorName();
     auto placement =

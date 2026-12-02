@@ -47,7 +47,7 @@ struct SAppRule {
  * @brief Checks a new rule against the earlier ones and the settings declared so far.
  *
  * Match keys are checked by the caller (they are Hyprland's). Problems: a name already used,
- * no match, a desktop outside 1..count, a slot outside 0..max_slots-1, an output that is not
+ * no match, a desktop outside 1..max, a slot outside 0..max_slots-1, an output that is not
  * declared, an empty group name.
  *
  * @param outputs Output declarations so far: an output target must name one of them, or look
@@ -62,8 +62,9 @@ std::vector<std::string> validateAppRule(const SAppRule &rule, const std::vector
 struct SPlacement {
     Scheme::WorkspaceId workspace = 0;
     std::string connector;
-    int desktop = 0;       ///< desktop of the workspace (1 on a static slot)
-    bool fallback = false; ///< the target was missing: first managed slot instead
+    int desktop = 0;              ///< desktop of the workspace (1 on a static slot)
+    bool fallback = false;        ///< the target was missing: first managed slot instead
+    bool desktopFallback = false; ///< the desktop does not exist yet: the last one instead
 };
 
 /**
@@ -71,7 +72,9 @@ struct SPlacement {
  *
  * @param declared declaration name → connector of the outputs of the active profile.
  * @param focused connector of the output with keyboard focus.
- * @return nullopt for a desktop outside 1..count, no managed slot at all, or a Focused target
+ * A desktop between count() and max falls back to the last desktop (desktopFallback).
+ *
+ * @return nullopt for a desktop outside 1..max, no managed slot at all, or a Focused target
  *         whose output is not managed (Hyprland then places the window itself).
  */
 std::optional<SPlacement>

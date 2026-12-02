@@ -95,7 +95,12 @@ std::string handleVdctl(OutputFormat format, const std::string &args) {
     const auto queued = CVirtualDesktopManager::getInstance().submit(*command);
     if (!queued)
         return formatError(json, queued.error());
-    return formatOk(json, Events::currentSeq(), *queued);
+    // create answers with the new desktop's number: the last one.
+    const auto created =
+        !*queued && std::holds_alternative<SCreateCommand>(*command)
+            ? std::optional<int>(CVirtualDesktopManager::getInstance().getVirtualDesktopCount())
+            : std::nullopt;
+    return formatOk(json, Events::currentSeq(), *queued, created);
 }
 
 namespace {

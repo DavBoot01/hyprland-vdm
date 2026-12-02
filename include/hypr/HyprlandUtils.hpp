@@ -279,6 +279,9 @@ public:
     /** @brief Moves a window to a numbered workspace without following it. */
     bool moveWindowToWorkspace(std::string_view address, WorkspaceId workspace) const;
 
+    /** @brief Sets a window's fullscreen mode: 0 none, 1 maximized, 2 fullscreen. */
+    bool setWindowFullscreen(std::string_view address, int mode) const;
+
     /** @brief Sets a floating window's position and size (layout coordinates). */
     bool setWindowGeometry(std::string_view address, double x, double y, double w, double h) const;
 

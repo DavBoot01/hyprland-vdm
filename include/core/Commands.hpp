@@ -56,9 +56,16 @@ struct SExecCommand {
 struct SApplyRulesCommand {
     std::optional<std::string> window; ///< nullopt: every window
 };
+struct SCreateCommand {
+    std::optional<std::string> name; ///< nullopt: configured name of its position, or number
+};
+struct SDestroyCommand {
+    std::optional<int> desktop; ///< nullopt: the active desktop of the focused output's group
+};
 
-using SVdctlCommand = std::variant<SSwitchCommand, SMoveCommand, SRenameCommand, SProfileCommand,
-                                   SFocusCommand, SSwapCommand, SExecCommand, SApplyRulesCommand>;
+using SVdctlCommand =
+    std::variant<SSwitchCommand, SMoveCommand, SRenameCommand, SProfileCommand, SFocusCommand,
+                 SSwapCommand, SExecCommand, SApplyRulesCommand, SCreateCommand, SDestroyCommand>;
 
 /**
  * @brief Parses the arguments of `vdctl` (what follows the command name).
@@ -68,15 +75,17 @@ using SVdctlCommand = std::variant<SSwitchCommand, SMoveCommand, SRenameCommand,
  * `rename <n> <name…>`, `profile <name|auto>`, `focus window=<a>`,
  * `swap window=<a> with=<a>`,
  * `exec [desktop=<n>] [slot=<i>|output=<o>|group=<g>] [follow] [--] <command…>`,
- * `apply_rules [window=<a>]`. JSON form: one object with an "op" field and the same
- * parameters (see docs/schema/vdctl.schema.json).
+ * `apply_rules [window=<a>]`, `create [<name…>]`, `destroy [<n>|current]`. JSON form: one object
+ * with an "op" field and the same parameters (see docs/schema/vdctl.schema.json).
  *
  * Errors are bad_argument; whether desktops, windows and outputs exist is checked later.
  */
 Result<SVdctlCommand> parseVdctl(std::string_view args);
 
 /** @brief Success answer: "ok" in text, {"ok":true,"seq":N[,"queued":true]} in JSON. */
-std::string formatOk(bool json, uint64_t seq, bool queued = false);
+/** @p desktop: the desktop a command created, in the JSON answer. */
+std::string formatOk(bool json, uint64_t seq, bool queued = false,
+                     std::optional<int> desktop = std::nullopt);
 
 /** @brief Error answer: "error: <message>" in text, {"error":…,"code":…} in JSON. */
 std::string formatError(bool json, const SError &error);

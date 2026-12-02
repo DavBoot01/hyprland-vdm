@@ -139,6 +139,32 @@ void readSwipe(CFieldReader &reader, lua_State *L, int index, SDesktopsConfig &c
     config.swipe = swipe;
 }
 
+/** @brief vdm.desktops{ dynamic = { spare, shrink_delay_ms } | false }. */
+void readDynamic(CFieldReader &reader, lua_State *L, int index, SDesktopsConfig &config) {
+    if (lua_isboolean(L, index) && !lua_toboolean(L, index)) {
+        config.dynamic.reset();
+        return;
+    }
+    if (!lua_istable(L, index)) {
+        reader.error("dynamic",
+                     std::format("expected a table or false, got {}", typeName(L, index)));
+        return;
+    }
+    SDynamicConfig dynamic;
+    reader.forEachField("dynamic", index, [&](std::string_view key, int value) {
+        if (key == "spare") {
+            if (auto v = reader.integer("dynamic.spare", value))
+                dynamic.spare = *v;
+        } else if (key == "shrink_delay_ms") {
+            if (auto v = reader.integer("dynamic.shrink_delay_ms", value))
+                dynamic.shrinkDelayMs = *v;
+        } else {
+            reader.error(std::format("dynamic.{}", key), "unknown field");
+        }
+    });
+    config.dynamic = dynamic;
+}
+
 /** @brief An extra-output policy table (vdm.defaults{ extra = … }). */
 void readExtra(CFieldReader &reader, lua_State *L, int index, SExtraPolicy &extra, bool inProfile) {
     if (!lua_istable(L, index)) {
@@ -399,8 +425,18 @@ std::expected<SDesktopsConfig, std::vector<std::string>> readDesktops(lua_State 
 
     reader.forEachField("spec", index, [&](std::string_view key, int value) {
         if (key == "count") {
-            if (auto v = reader.integer(key, value))
+            if (auto v = reader.integer(key, value)) {
                 config.count = *v;
+                config.countGiven = true;
+            }
+        } else if (key == "min") {
+            if (auto v = reader.integer(key, value))
+                config.min = *v;
+        } else if (key == "max") {
+            if (auto v = reader.integer(key, value))
+                config.max = *v;
+        } else if (key == "dynamic") {
+            readDynamic(reader, L, value, config);
         } else if (key == "names") {
             if (auto v = reader.stringArray(key, value))
                 config.names = std::move(*v);
