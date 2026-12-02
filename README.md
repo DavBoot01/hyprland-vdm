@@ -2,7 +2,7 @@
 
 Virtual desktops for Hyprland. A desktop is a set of workspaces, one per monitor, that are shown together: switching to desktop 2 changes every monitor at once. The plugin also recognises the connected displays and applies a matching layout, so the monitor order, and with it the workspaces each monitor shows, stays stable when cables move. External applications such as shells and bars control it and follow its state through Hyprland's sockets.
 
-> **Status: v0.2.** Desktops, switching, window operations, monitor profiles (replacing kanshi), groups and static monitors work, together with the client interface (`vdctl`, `vdstatus`, `vdwindows`, `vdprofile`, `vdm.*` events). Swipe, window swapping and manual profile selection come with v0.3. See [CHANGELOG.md](CHANGELOG.md).
+> **Status: v0.3.** Desktops, switching, window operations (move, focus, swap), monitor profiles (replacing kanshi) with manual selection, groups and static monitors, the touchpad swipe and the client interface (`vdctl`, `vdstatus`, `vdwindows`, `vdprofile`, `vdm.*` events) work. Native placement rules for applications are planned. See [CHANGELOG.md](CHANGELOG.md).
 
 ## Documentation
 

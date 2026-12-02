@@ -2,7 +2,7 @@
 
 This document explains how hyprland-vdm works: the concepts it is built on, how it reacts to the displays connected to the machine, and why it was designed this way. The configuration options are listed in [configuration.md](configuration.md); the interface for external applications is described in [ipc.md](ipc.md).
 
-> **Status.** This is the target design. v0.2 implements everything except manual profile selection, the swipe gesture and window swapping, which arrive in v0.3, and native placement rules for applications, which are planned.
+> **Status.** This is the design as implemented in v0.3, except native placement rules for applications, which are planned.
 
 ## Contents
 
