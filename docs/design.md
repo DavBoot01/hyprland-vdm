@@ -2,7 +2,7 @@
 
 This document explains how hyprland-vdm works: the concepts it is built on, how it reacts to the displays connected to the machine, and why it was designed this way. The configuration options are listed in [configuration.md](configuration.md); the interface for external applications is described in [ipc.md](ipc.md).
 
-> **Status.** This is the design as implemented in v0.3, except native placement rules for applications, which are planned.
+> **Status.** This is the design as implemented in v0.4.
 
 ## Contents
 
@@ -10,6 +10,7 @@ This document explains how hyprland-vdm works: the concepts it is built on, how 
 - [Concepts](#concepts)
 - [Monitor profiles](#monitor-profiles)
 - [Virtual desktops](#virtual-desktops)
+- [Application rules](#application-rules)
 - [Lifecycle](#lifecycle)
 - [Coexistence with the user configuration](#coexistence-with-the-user-configuration)
 - [Errors, logging and compatibility](#errors-logging-and-compatibility)
@@ -305,6 +306,45 @@ Native workspace swipe gestures with the same number of fingers should be remove
 
 How it works with Hyprland 0.57: swipes reach a plugin as the cancellable events `gesture.swipe.begin`, `update` and `end`; a cancelled event reaches neither Hyprland's own gestures (`hl.gesture`) nor the client under the cursor. The beginning only tells the number of fingers, so a candidate swipe (right number of fingers, focused output with a non-static managed slot) is held back until the movement shows a direction: horizontal swipes stay with the plugin and switch on release, vertical ones are handed back to Hyprland by replaying the held events through its input manager. A swipe too short to show a direction does nothing.
 
+## Application rules
+
+*Available from v0.4.*
+
+An application rule opens an application on a desktop and, optionally, on a given slot, output or group: `vdm.app_rule({ match = { class = "thunderbird" }, desktop = 4, output = "laptop" })`. `vdm.workspace` already gives the id of a desktop on a slot or on an output with its own lane, for ordinary window rules; application rules add what an id written in the configuration cannot express: outputs that follow their slot (their ids depend on the profile), groups, and "the output where the application opens".
+
+### Native window rules
+
+The plugin turns every application rule into a real Hyprland window rule with a `workspace` effect: the same rule engine as `hl.window_rule`, so the window appears directly in its place (no flicker) and `match` takes the same properties with the same syntax (`class`, `title`, `initial_class`, `initial_title`, `tag`, `xwayland`, …). The `workspace` effect is `"<id> silent"`, or `"<id>"` with `follow`.
+
+The target is resolved to a workspace id when the rules are installed, and again whenever the answer may change:
+
+| Target | Resolved to | Re-resolved when |
+|---|---|---|
+| `slot = i` | the slot using lane `i` | slots change |
+| `output = "name"` | the slot of that output: a declared name (through the active profile) or a connector | the profile or the slots change |
+| `group = "name"` | the first slot of the group | slots change |
+| none | the slot of the output with keyboard focus, where Hyprland opens new windows | focus moves to another output, slots change |
+
+A static slot has only desktop 1, so a rule that targets it uses its only workspace. When the target does not exist (output not connected, disabled or mirrored, empty group, slot without an output), the rule falls back to the first managed slot, and `vdrules` says so. Without a target and with the focus on an unmanaged output, the rule is suspended: Hyprland places the window as usual.
+
+Hyprland clears its window rules on every configuration reload, so the plugin installs its rules again after each reload. When a rule changes it is removed and added again, at the end of Hyprland's list: the plugin's `workspace` effect therefore wins over a `workspace` or `monitor` set by `hl.window_rule` for the same window, as the plugin's workspace rules win over the user's.
+
+### Follow
+
+With `follow = true` the window opens on its workspace with focus (no `silent`) and, once it is mapped, the group of its slot switches to the rule's desktop, whatever `sync_external` says. Without `follow` the window opens silently and nothing else changes.
+
+### Launching an application on a desktop
+
+`vdm.exec(cmd, { desktop, slot | output | group, follow })` and `vdctl exec` run a command through `/bin/sh -c` and place the windows it opens. The plugin uses Hyprland's exec rules: the process gets a token in `HL_EXEC_RULE_TOKEN` and a window rule matching that token (or the process id) is registered for one minute; exec rules are applied after every other rule, so they win over application rules. The window of an application that hands the launch to an already running instance (most browsers) is not placed, because it does not come from the new process.
+
+### Rules and windows already open
+
+Rules apply when a window opens. `vdctl apply_rules [window=<address>]` and `vdm.apply_rules(address?)` apply them to windows already open: every window (or the given one) that matches an application rule is moved, silently, to the rule's current workspace; when several rules match, the last one wins, as in Hyprland. Windows on special workspaces are left alone.
+
+### Ownership and unload
+
+The rules are built by Hyprland (`CWindowRule::buildFromExecString`) and then given their matches, so their memory belongs to Hyprland even when a window still holds one after the plugin is unloaded. On unload the plugin removes every rule it registered, exec rules included.
+
 ## Lifecycle
 
 ```mermaid
@@ -363,7 +403,7 @@ sequenceDiagram
 
 On unload the plugin removes its hyprctl commands, Lua functions and events, listeners, monitor rules and workspace rules, and drops the persistence of its workspaces. Windows stay where they are and every output keeps showing its current workspace; empty hidden workspaces are destroyed by Hyprland. No plugin code stays mapped, so the same file can be loaded again: GCC builds use `-fno-gnu-unique`, otherwise `dlclose` would be a no-op.
 
-Nothing is persisted across Hyprland restarts in this version: every group starts on desktop 1 and runtime names are lost. Applications can be placed with ordinary window rules and `vdm.workspace`.
+Nothing is persisted across Hyprland restarts in this version: every group starts on desktop 1 and runtime names are lost. Applications are placed again when they open, by [application rules](#application-rules).
 
 ## Coexistence with the user configuration
 
@@ -373,7 +413,7 @@ Nothing is persisted across Hyprland restarts in this version: every group start
 - Native workspace keybinds on managed workspaces keep working and are followed through [native workspace changes](#native-workspace-changes).
 - Monitor rules: see [applying a profile](#applying-a-profile); kanshi cannot be used together with profiles.
 
-Native placement rules for applications (open an application on a given desktop and slot or output) are a planned extension; `vdm.workspace` is the addressing model they will use.
+- Window rules: the plugin's [application rules](#application-rules) come after the user's, so their `workspace` wins for the same window; every other effect of `hl.window_rule` is untouched.
 
 ## Errors, logging and compatibility
 
