@@ -60,6 +60,41 @@ void CVirtualDesktopManager::initialize() {
         checkOutputOverrides();
         flushQueue();
     });
+    m_swipeListeners = m_hypr->onSwipe({
+        .begin =
+            [this](unsigned fingers) {
+                // Eligible: it starts on an output with a non-static managed slot.
+                const auto focused = m_hypr->getFocusedMonitorName();
+                const auto *slot = focused ? m_model.slotForConnector(*focused) : nullptr;
+                const bool eligible = isReady() && slot && slot->managed && !slot->group.empty();
+                m_swipeGroup = eligible ? slot->group : std::string();
+                return m_swipe.begin(fingers, eligible);
+            },
+        .update =
+            [this](double dx, double dy) {
+                const auto answer = m_swipe.update(dx, dy);
+                if (answer.giveBack) {
+                    std::vector<std::pair<double, double>> held;
+                    for (const auto &d : m_swipe.held())
+                        held.emplace_back(d.dx, d.dy);
+                    m_hypr->replaySwipe(m_swipe.fingers(), held);
+                }
+                return answer.cancel;
+            },
+        .end =
+            [this](bool cancelled) {
+                const auto answer = m_swipe.end(cancelled);
+                if (answer.step) {
+                    const auto target =
+                        *answer.step > 0 ? SDesktopTarget::next() : SDesktopTarget::prev();
+                    if (auto result = submit(SSwitchCommand{target, m_swipeGroup, std::nullopt});
+                        !result)
+                        AppLog::logWarn(std::format("swipe: {}", result.error().message));
+                }
+                return answer.cancel;
+            },
+    });
+
     // Outputs moved by someone else (kanshi re-applying its configuration): check later.
     m_overrideTimer = m_hypr->makeTimer([this] { checkOutputOverrides(); });
     m_layoutListener = m_hypr->onOutputLayoutChanged([this] {
@@ -122,6 +157,7 @@ void CVirtualDesktopManager::applyConfig() {
                 if (m_model.activeDesktop(group) != desktop)
                     m_groupsToShow.push_back(group);
         }
+        m_swipe.configure(m_model.config().swipe);
         m_configApplied = true;
     }
 
@@ -366,6 +402,7 @@ void CVirtualDesktopManager::shutdown() {
     m_plugListeners.clear();
     m_debounceTimer.reset();
     m_layoutListener.reset();
+    m_swipeListeners.clear();
     m_overrideTimer.reset();
     m_touchedWorkspaces.clear();
     m_lastLayout = nullptr;

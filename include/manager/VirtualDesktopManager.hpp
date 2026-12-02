@@ -12,6 +12,7 @@
 #include "core/Layout.hpp"
 #include "core/MonitorConfig.hpp"
 #include "core/Selection.hpp"
+#include "core/Swipe.hpp"
 #include "core/WorkspaceScheme.hpp"
 #include "hypr/HyprlandUtils.hpp"
 
@@ -243,6 +244,11 @@ private:
 
     /** @brief The connected set changed: (re)start the debounce. */
     void restartDebounce();
+
+    // Touchpad swipes between desktops (desktops.swipe).
+    CSwipeTracker m_swipe;
+    std::vector<CHyprSignalListener> m_swipeListeners;
+    std::string m_swipeGroup; ///< group of the output the swipe started on
 
     CHyprSignalListener m_layoutListener;
     CHyprlandUtils::TimerHandle m_overrideTimer;

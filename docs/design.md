@@ -303,6 +303,8 @@ With `swipe` enabled, a horizontal swipe with the configured number of fingers t
 
 Native workspace swipe gestures with the same number of fingers should be removed from the configuration: they would move single outputs outside the reserved range.
 
+How it works with Hyprland 0.57: swipes reach a plugin as the cancellable events `gesture.swipe.begin`, `update` and `end`; a cancelled event reaches neither Hyprland's own gestures (`hl.gesture`) nor the client under the cursor. The beginning only tells the number of fingers, so a candidate swipe (right number of fingers, focused output with a non-static managed slot) is held back until the movement shows a direction: horizontal swipes stay with the plugin and switch on release, vertical ones are handed back to Hyprland by replaying the held events through its input manager. A swipe too short to show a direction does nothing.
+
 ## Lifecycle
 
 ```mermaid
