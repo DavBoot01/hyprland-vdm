@@ -8,7 +8,9 @@
     { "$ref": "#/$defs/rename" },
     { "$ref": "#/$defs/profile" },
     { "$ref": "#/$defs/focus" },
-    { "$ref": "#/$defs/swap" }
+    { "$ref": "#/$defs/swap" },
+    { "$ref": "#/$defs/exec" },
+    { "$ref": "#/$defs/apply_rules" }
   ],
   "$defs": {
     "desktop": { "type": "integer", "minimum": 1 },
@@ -79,6 +81,32 @@
         "with": { "$ref": "#/$defs/address" }
       },
       "required": ["op", "window", "with"],
+      "additionalProperties": false
+    },
+    "exec": {
+      "type": "object",
+      "description": "Runs a command with /bin/sh -c; its windows open on the desktop (v0.4).",
+      "properties": {
+        "op": { "const": "exec" },
+        "command": { "type": "string", "minLength": 1 },
+        "desktop": { "$ref": "#/$defs/desktop", "description": "Default: the desktop the target's group shows." },
+        "slot": { "type": "integer", "minimum": 0 },
+        "output": { "$ref": "#/$defs/output" },
+        "group": { "type": "string", "minLength": 1 },
+        "follow": { "type": "boolean" }
+      },
+      "required": ["op", "command"],
+      "not": { "anyOf": [ { "required": ["slot", "output"] }, { "required": ["slot", "group"] }, { "required": ["output", "group"] } ] },
+      "additionalProperties": false
+    },
+    "apply_rules": {
+      "type": "object",
+      "description": "Moves open windows (all, or one) to the workspace of the application rule they match (v0.4).",
+      "properties": {
+        "op": { "const": "apply_rules" },
+        "window": { "$ref": "#/$defs/address" }
+      },
+      "required": ["op"],
       "additionalProperties": false
     }
   }

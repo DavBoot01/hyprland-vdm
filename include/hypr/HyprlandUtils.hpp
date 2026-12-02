@@ -14,6 +14,7 @@
 #include <hyprland/src/plugins/PluginAPI.hpp>
 
 #include <cstdint>
+#include <expected>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -444,6 +445,51 @@ public:
 
     /** @brief Whether the timer is waiting to fire. */
     bool isTimerArmed(const TimerHandle &timer) const;
+
+    // Window rules (application rules)
+
+    /** @brief Handle of a window rule registered by addWindowRule() or spawnPlaced(). */
+    using WindowRuleHandle = std::shared_ptr<void>;
+
+    /** @brief Whether @p key is a match property of hl.window_rule ("class", "title", …). */
+    bool isWindowMatchProperty(std::string_view key) const;
+
+    /**
+     * @brief Registers a window rule with @p match and the effect `workspace <workspace>`
+     *        ("104 silent", "3"), at the end of Hyprland's list (it wins over earlier ones).
+     *
+     * The rule is built by Hyprland, so its memory stays Hyprland's after the plugin unloads.
+     * Hyprland drops every window rule on configuration reload: register again afterwards.
+     * @return The handle, or the reason Hyprland refused the rule.
+     */
+    std::expected<WindowRuleHandle, std::string>
+    addWindowRule(const std::vector<std::pair<std::string, std::string>> &match,
+                  const std::string &workspace) const;
+
+    /** @brief Removes a rule registered by addWindowRule() or spawnPlaced(). */
+    void removeWindowRule(const WindowRuleHandle &rule) const;
+
+    /** @brief Whether the mapped window @p address matches @p rule. */
+    bool windowMatchesRule(const WindowRuleHandle &rule, std::string_view address) const;
+
+    /** @brief Addresses of every mapped window. */
+    std::vector<std::string> getMappedWindows() const;
+
+    /**
+     * @brief Runs @p command with /bin/sh -c and registers an exec rule (one minute) that
+     *        puts the windows of that process on `workspace <workspace>`.
+     * @return The process id and the rule, or nullopt if the process could not be started.
+     */
+    std::optional<std::pair<int64_t, WindowRuleHandle>>
+    spawnPlaced(const std::string &command, const std::string &workspace) const;
+
+    /** @brief Subscribes to the keyboard focus moving to another output (its connector). */
+    [[nodiscard]] CHyprSignalListener
+    onFocusedOutputChanged(std::function<void(const std::string &)> callback) const;
+
+    /** @brief Subscribes to windows being mapped (their address), after window rules ran. */
+    [[nodiscard]] CHyprSignalListener
+    onWindowOpened(std::function<void(const std::string &)> callback) const;
 
     /** @brief Lua event argument: a string or an integer. */
     using LuaEventArg = std::variant<std::string, int>;

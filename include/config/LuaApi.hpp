@@ -5,6 +5,7 @@
  * @brief The hl.plugin.vdm Lua functions and the declarations they collect.
  */
 
+#include "core/AppRules.hpp"
 #include "core/DesktopsConfig.hpp"
 #include "core/MonitorConfig.hpp"
 
@@ -18,6 +19,7 @@ struct SDeclarations {
     std::optional<SDefaultsConfig> defaults; ///< nullopt: vdm.defaults() not called.
     std::vector<SOutputDecl> outputs;        ///< vdm.output, in declaration order.
     std::vector<SProfileDecl> profiles;      ///< vdm.profile, in declaration order.
+    std::vector<SAppRule> appRules;          ///< vdm.app_rule, in declaration order.
     bool hasErrors = false;                  ///< Some declaration was invalid.
 };
 

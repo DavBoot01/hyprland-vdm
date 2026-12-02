@@ -268,6 +268,72 @@ std::string profileText(const json &p) {
     return out.str();
 }
 
+json rules() {
+    json j = header();
+    j["rules"] = json::array();
+    for (const auto &r : CVirtualDesktopManager::getInstance().getAppRules()) {
+        json match = json::object();
+        for (const auto &[key, value] : r.rule.match)
+            match[key] = value;
+        json target = {{"kind", "focused"}, {"value", nullptr}};
+        switch (r.rule.target.kind) {
+        case SAppTarget::eKind::Slot:
+            target = {{"kind", "slot"}, {"value", r.rule.target.slot}};
+            break;
+        case SAppTarget::eKind::Output:
+            target = {{"kind", "output"}, {"value", r.rule.target.name}};
+            break;
+        case SAppTarget::eKind::Group:
+            target = {{"kind", "group"}, {"value", r.rule.target.name}};
+            break;
+        case SAppTarget::eKind::Focused:
+            break;
+        }
+        j["rules"].push_back({
+            {"name", r.rule.name},
+            {"match", match},
+            {"desktop", r.rule.desktop},
+            {"target", target},
+            {"follow", r.rule.follow},
+            {"workspace", r.placement ? json(r.placement->workspace) : json(nullptr)},
+            {"output", r.placement ? json(r.placement->connector) : json(nullptr)},
+            {"fallback", r.placement && r.placement->fallback},
+            {"error", r.error.empty() ? json(nullptr) : json(r.error)},
+        });
+    }
+    return j;
+}
+
+std::string rulesText(const json &r) {
+    std::ostringstream out;
+    for (const auto &rule : r.at("rules")) {
+        std::string match;
+        for (const auto &[key, value] : rule.at("match").items())
+            match += std::format("{}{}={}", match.empty() ? "" : " ", key,
+                                 value.get<std::string>());
+        const auto &target = rule.at("target");
+        std::string where = target.at("kind").get<std::string>();
+        if (!target.at("value").is_null())
+            where += " " + (target.at("value").is_string() ? target.at("value").get<std::string>()
+                                                           : target.at("value").dump());
+        out << std::format("{}: {} -> desktop {} on {}{}\n", rule.at("name").get<std::string>(),
+                           match, rule.at("desktop").get<int>(), where,
+                           rule.at("follow").get<bool>() ? " (follow)" : "");
+        if (!rule.at("error").is_null())
+            out << std::format("  refused: {}\n", rule.at("error").get<std::string>());
+        else if (rule.at("workspace").is_null())
+            out << "  suspended: the focused output is not managed\n";
+        else
+            out << std::format("  now: workspace {} on {}{}\n", rule.at("workspace").get<int64_t>(),
+                               rule.at("output").get<std::string>(),
+                               rule.at("fallback").get<bool>() ? " (target missing: fallback)"
+                                                               : "");
+    }
+    if (r.at("rules").empty())
+        out << "no application rules\n";
+    return out.str();
+}
+
 std::string statusText(const json &s) {
     std::ostringstream out;
     out << std::format("desktops: {} (stride {}, max_slots {})\n", s.at("count").get<int>(),

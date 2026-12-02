@@ -5,17 +5,18 @@
  * @brief Orchestrator singleton for the VDM plugin.
  */
 
+#include "core/AppRules.hpp"
 #include "core/Commands.hpp"
 #include "core/DesktopModel.hpp"
 #include "core/DesktopsConfig.hpp"
 #include "core/Geometry.hpp"
-#include "core/Layout.hpp"
 #include "core/MonitorConfig.hpp"
 #include "core/Selection.hpp"
 #include "core/Swipe.hpp"
 #include "core/WorkspaceScheme.hpp"
 #include "hypr/HyprlandUtils.hpp"
 
+#include <chrono>
 #include <cstddef>
 #include <map>
 #include <nlohmann/json.hpp>
@@ -29,7 +30,7 @@ namespace VDM {
  * @brief Main plugin orchestrator.
  *
  * Responsibilities:
- * - Owns the current layout model (CLayout).
+ * - Owns the desktop model (CDesktopModel).
  * - Translates high-level actions (activate virtual desktop N) into Hyprland operations
  *   via the CHyprlandUtils façade.
  * - Keeps the model in sync with Hyprland state when requested.
@@ -56,9 +57,6 @@ public:
 
     /** @brief Resets internal state. */
     void shutdown();
-
-    /** @brief Legacy view of the desktops, for the deprecated commands. */
-    const CLayout &getLayout() const { return m_layout; }
 
     /** @brief Desktops, slots and groups. */
     const CDesktopModel &getModel() const { return m_model; }
@@ -96,11 +94,6 @@ public:
                                std::string_view cause = "plugin");
 
     /**
-     * @brief Debug representation of the current manager state.
-     */
-    std::string toString(bool detailed = false) const;
-
-    /**
      * @brief Moves a window to a desktop, on its own slot or the given one.
      *
      * Floating windows keep their position relative to the output (scaled), or go to x/y.
@@ -134,6 +127,28 @@ public:
     /** @brief Runs any runtime operation now. */
     Result<void> execute(const SVdctlCommand &command);
 
+    /** @brief An application rule and where it currently places windows. */
+    struct SInstalledRule {
+        SAppRule rule;
+        std::optional<SPlacement> placement; ///< nullopt: suspended (see resolvePlacement)
+        std::string error;                   ///< why Hyprland refused it, if it did
+        CHyprlandUtils::WindowRuleHandle handle;
+    };
+
+    /** @brief Application rules in effect, in declaration order. */
+    const std::vector<SInstalledRule> &getAppRules() const { return m_appRules; }
+
+    /** @brief Runs a command whose windows go to a desktop (vdm.exec, vdctl exec). */
+    Result<void> execPlaced(const SExecCommand &command);
+
+    /**
+     * @brief Moves open windows (all, or @p window) that match an application rule to the
+     *        rule's workspace, silently; the last matching rule wins.
+     *
+     * Errors: unknown window; a given window no rule matches (not_applicable).
+     */
+    Result<void> applyRules(const std::optional<std::string> &window);
+
     /** @brief Commands waiting for a transition to end, at most. */
     static constexpr size_t MAX_QUEUED = 32;
 
@@ -161,7 +176,6 @@ private:
     bool m_initialized = false;
     CHyprlandUtils *m_hypr = nullptr;
     CDesktopModel m_model;
-    CLayout m_layout;
 
     // Hyprland wipes workspace rules on config reload; re-sync to re-install ours.
     CHyprSignalListener m_configReloadListener;
@@ -250,6 +264,40 @@ private:
     std::vector<CHyprSignalListener> m_swipeListeners;
     std::string m_swipeGroup; ///< group of the output the swipe started on
 
+    // Application rules (vdm.app_rule) and windows launched by vdm.exec.
+    std::vector<SAppRule> m_appRuleDecls;
+    std::vector<SInstalledRule> m_appRules;
+    bool m_appRulesStale = true; ///< Hyprland dropped its window rules (reload): install all
+    struct SExecPlacement {
+        CHyprlandUtils::WindowRuleHandle handle;
+        std::string group; ///< switched to `desktop` when a window opens (follow), else empty
+        int desktop = 0;
+        std::chrono::steady_clock::time_point expires;
+    };
+    std::vector<SExecPlacement> m_execPlacements;
+    uint64_t m_pendingRuleFollow = 0;
+    std::string m_ruleFollowGroup;
+    int m_ruleFollowDesktop = 0;
+    CHyprSignalListener m_focusListener;
+    CHyprSignalListener m_windowOpenListener;
+
+    /** @brief Declaration name → connector of the outputs in the current selection. */
+    std::vector<std::pair<std::string, std::string>> declaredConnectors() const;
+
+    /**
+     * @brief Resolves every application rule again and re-registers those whose workspace
+     *        changed (all of them after a reload). Removes them all when @p remove.
+     * @param focusedOutput the output with focus, when Hyprland has not recorded it yet.
+     */
+    void refreshAppRules(bool remove = false,
+                         const std::optional<std::string> &focusedOutput = std::nullopt);
+
+    /** @brief A window was mapped: groups follow rules and launches with follow. */
+    void onWindowOpened(const std::string &address);
+
+    /** @brief Switches the group of @p workspace's slot to its desktop (later, queued). */
+    void followWorkspace(Scheme::WorkspaceId workspace);
+
     CHyprSignalListener m_layoutListener;
     CHyprlandUtils::TimerHandle m_overrideTimer;
 
@@ -282,9 +330,6 @@ private:
      *        rules and persistence so that Hyprland destroys them once empty.
      */
     void retireLane(const SSlot &gone);
-
-    /** @brief Rebuilds the legacy CLayout bindings from the model. */
-    void rebuildLayout(const std::vector<CHyprlandUtils::MonitorInfo> &monitors);
 
     /** @brief User rules on single managed workspaces already reported since the last reload. */
     std::set<std::string> m_reportedRuleConflicts;

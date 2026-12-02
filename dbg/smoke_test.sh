@@ -293,19 +293,18 @@ check_windows() {
 }
 
 check_commands() {
-    local out
-    check "vdlayout -j returns JSON with $DESKTOPS desktops" \
-        jqok --argjson n "$DESKTOPS" '.layout.virtualDesktops | length == $n' <<<"$(hcj vdlayout)"
-    check "vdlist -j binds desktop 1 to workspaces 1,101,201" \
-        jqok '.layout.virtualDesktops[0].bindings | map(.workspaceId) == [1, 101, 201]' <<<"$(hcj vdlist)"
-    out=$(hc vdminfo)
-    check "vdminfo answers" test -n "$out" -a "${out#unknown request}" = "$out"
-    for m in "${!MONITOR_NAMES[@]}"; do
-        out=$(hc printmonitorinfo "$m")
-        check "printmonitorinfo $m mentions ${MONITOR_NAMES[$m]}" grep -q "${MONITOR_NAMES[$m]}" <<<"$out"
+    local out cmd
+    check "vdstatus -j lists $DESKTOPS desktops" \
+        jqok --argjson n "$DESKTOPS" '.desktops | length == $n' <<<"$(hcj vdstatus)"
+    check "desktop 1 is workspaces 1,101,201" \
+        jqok '[.slots[] | .lane * 100 + 1] == [1, 101, 201]' <<<"$(hcj vdstatus)"
+    # Removed in v0.4: the old commands are unknown requests.
+    for cmd in vdlist vdlayout vdinfo vdminfo printmonitorinfo; do
+        out=$(hc $cmd)
+        check "$cmd removed" grep -qi "unknown" <<<"$out"
     done
     # Error paths: must answer with an error, not crash or hang.
-    for cmd in "vdinfo abc" "-j vdinfo 99" "printmonitorinfo NOPE" "vdinfo"; do
+    for cmd in "vdwindows abc" "-j vdwindows 99" "vdprofile nope" "vdctl"; do
         # shellcheck disable=SC2086
         out=$(timeout 3 hyprctl $cmd 2>&1 | tr -s '\n ' ' ')
         check "error path '$cmd' answered (${out:0:40})" test -n "$out"
@@ -347,7 +346,7 @@ check_user_rules_untouched
 check_rule_conflicts
 check_windows
 if [ "$AUTOLOAD" -eq 0 ]; then
-    active=$(hcj vdlayout | jq '[.layout.virtualDesktops[] | select(.active) | .id] | first')
+    active=$(hcj vdstatus | jq '.groups[] | select(.name == "main") | .active')
     check "adopted desktop 4 from the first slot ($active)" test "$active" = 4
 fi
 
@@ -401,7 +400,6 @@ out=$(hcj vdctl rename 4 Web and mail)
 check "duplicate name refused ($(code_of "$out"))" test "$(code_of "$out")" = bad_argument
 out=$(vdm 'rename(5, "Five")')
 check "vdm.rename from Lua ($(ws_name 5))" test "$(ws_name 5)" = "Five:0"
-check "old commands print a deprecation notice" grep -q deprecated <<<"$(hc vdlist)"
 vdctl_json '{"op":"switch","desktop":1}' >/dev/null
 
 section "queries"
@@ -496,7 +494,7 @@ removed_left() {
 wait_for "removed workspaces destroyed" '[ "$(removed_left)" -eq 0 ]'
 check "workspaces of removed desktops destroyed ($(removed_left) left)" test "$(removed_left)" -eq 0
 check "no configuration errors" test -z "$(config_errors)"
-check "vdm.desktops count = 3 applied" jqok '.vdeskCount == 3' <<<"$(hcj vdlist)"
+check "vdm.desktops count = 3 applied" jqok '.count == 3' <<<"$(hcj vdstatus)"
 check "rules follow the new count (9)" test "$(plugin_rule_count)" -eq 9
 
 extra_config 'vdm.desktops({ count = "four", colour = 1 })'
@@ -504,7 +502,7 @@ reload_config
 errors=$(config_errors)
 check "error overlay names field 'count'" grep -q "hl.plugin.vdm.desktops: field 'count'" <<<"$errors"
 check "error overlay names unknown field 'colour'" grep -q "field 'colour': unknown field" <<<"$errors"
-check "previous settings kept on errors" jqok '.vdeskCount == 3' <<<"$(hcj vdlist)"
+check "previous settings kept on errors" jqok '.count == 3' <<<"$(hcj vdstatus)"
 check "compositor alive after the invalid declaration" alive
 
 extra_config 'vdm.output("left", { connector = "WAYLAND-1" })
@@ -540,7 +538,7 @@ done
 check "vdm.workspace at runtime" test "$(vdm 'workspace(2, 2)')" = "ok "
 extra_config ''
 reload_config
-check "back to the defaults" jqok --argjson n "$DESKTOPS" '.vdeskCount == $n' <<<"$(hcj vdlist)"
+check "back to the defaults" jqok --argjson n "$DESKTOPS" '.count == $n' <<<"$(hcj vdstatus)"
 check "no configuration errors after the fix" test -z "$(config_errors)"
 
 section "switching"
@@ -705,6 +703,101 @@ if [ "$TEST_WINDOWS" -eq 1 ]; then
     check "a window with itself is a no-op" test "$(hc vdctl swap window=$A with=$A)" = ok
     vdm "move_window(2, { window = \"$W\", slot = 1 })" >/dev/null
     expect_win_ws "B back home" "$W" 102
+fi
+
+section "application rules"
+win_by_class() { hcj clients | jq -r --arg c "$1" '[.[] | select(.class == $c)] | last | .address // empty'; }
+KITTY_NOCONFIRM="-o confirm_os_window_close=0" # close at once, even while the shell starts
+open_class() { # open_class <class>: kitty with that class, through Hyprland's own exec
+    hc eval "hl.exec_cmd(\"kitty $KITTY_NOCONFIRM --class $1\")" >/dev/null
+    wait_for "window of class $1" "[ -n \"\$(win_by_class $1)\" ]" 10
+}
+close_class() { # closes every window of class $1 (at most 5)
+    local a out tries=0
+    while a=$(win_by_class "$1") && [ -n "$a" ] && [ $tries -lt 5 ]; do
+        tries=$((tries + 1))
+        out=$(hc dispatch "hl.dsp.window.close({ window = \"address:$a\" })")
+        wait_for "class $1 closed" "[ \"\$(win_by_class $1)\" != \"$a\" ]" 5 || info "close $a: $out"
+    done
+}
+if [ "$TEST_WINDOWS" -eq 1 ]; then
+    extra_config 'vdm.app_rule({ name = "slot", match = { class = "vdmtest1" }, desktop = 3, slot = 1 })
+vdm.app_rule({ name = "focused", match = { class = "vdmtest2" }, desktop = 4 })
+vdm.app_rule({ match = { class = "vdmtest3" }, desktop = 2, output = "WAYLAND-3" })
+vdm.app_rule({ name = "follow", match = { class = "vdmtest4" }, desktop = 5, group = "main", follow = true })'
+    reload_config
+    check "no configuration errors ($(config_errors | head -1))" test -z "$(config_errors)"
+    rules=$(hcj vdrules)
+    check "vdrules answers with the schema" schema_ok vdrules <<<"$rules"
+    check "vdrules lists the four rules, the unnamed one as 'rule 3'" \
+        jqok '[.rules[].name] == ["slot", "focused", "rule 3", "follow"]' <<<"$rules"
+    check "slot rule resolved to workspace 103 on WAYLAND-2" \
+        jqok '.rules[0] | .workspace == 103 and .output == "WAYLAND-2" and (.fallback | not)' <<<"$rules"
+    check "output rule resolved to workspace 202 on WAYLAND-3" jqok '.rules[2].workspace == 202' <<<"$rules"
+    check "vdrules text names every rule" grep -q 'rule 3: class=vdmtest3 -> desktop 2 on output WAYLAND-3' <<<"$(hc vdrules)"
+
+    before=$(shown)
+    open_class vdmtest1
+    A=$(win_by_class vdmtest1)
+    expect_win_ws "a window matching the slot rule opens on 103" "$A" 103
+    check "silent: nothing switches ($(shown))" test "$(shown)" = "$before"
+
+    hc dispatch 'hl.dsp.focus({ workspace = "201" })' >/dev/null
+    wait_for "focus on WAYLAND-3" '[ "$(focused_monitor)" = WAYLAND-3 ]' 3
+    wait_for "focused rule follows the focus" "hcj vdrules | jq -e '.rules[1].workspace == 204' >/dev/null" 3
+    check "a rule without target follows the focused output (204)" jqok '.rules[1].workspace == 204' <<<"$(hcj vdrules)"
+    open_class vdmtest2
+    expect_win_ws "and its window opens there" "$(win_by_class vdmtest2)" 204
+
+    vdm 'switch(1)' >/dev/null
+    open_class vdmtest4
+    expect_win_ws "follow rule: window on 5" "$(win_by_class vdmtest4)" 5
+    expect_shown "follow rule: the group switches to desktop 5" "5,105,205"
+    vdm 'switch(1)' >/dev/null
+
+    # Re-apply: a window moved away goes back to its rule's workspace.
+    vdm "move_window(1, { window = \"$A\", slot = 0 })" >/dev/null
+    expect_win_ws "rule window moved away" "$A" 1
+    check "apply_rules on one window answers ok" jqok '.ok' <<<"$(hcj vdctl apply_rules window=$A)"
+    expect_win_ws "apply_rules puts it back" "$A" 103
+    vdm "move_window(2, { window = \"$A\", slot = 2 })" >/dev/null
+    vdm 'apply_rules()' >/dev/null
+    expect_win_ws "apply_rules() on every window" "$A" 103
+    W1=$(hcj clients | jq -r '[.[] | select(.workspace.id == 1)][0].address')
+    check "a window no rule matches: not_applicable" jqok '.code == "not_applicable"' <<<"$(hcj vdctl apply_rules window=$W1)"
+
+    # Launch with a target; exec rules win over application rules.
+    # hyprctl takes --long options as its own unless they come after "--".
+    check "vdctl exec answers ok" test "$(hc vdctl exec desktop=2 slot=2 -- kitty $KITTY_NOCONFIRM --class vdmtest5)" = ok
+    wait_for "launched window" '[ -n "$(win_by_class vdmtest5)" ]' 10
+    expect_win_ws "exec puts the window on desktop 2 of slot 2" "$(win_by_class vdmtest5)" 202
+    close_class vdmtest1
+    vdm "exec(\"kitty $KITTY_NOCONFIRM --class vdmtest1\", { desktop = 4, output = \"WAYLAND-1\" })" >/dev/null
+    wait_for "launched window" '[ -n "$(win_by_class vdmtest1)" ]' 10
+    expect_win_ws "vdm.exec wins over the class rule (4, not 103)" "$(win_by_class vdmtest1)" 4
+    check "exec on a missing output: not_found" jqok '.code == "not_found"' \
+        <<<"$(vdctl_json '{"op":"exec","command":"true","output":"NOPE-1"}')"
+    check "exec with an empty command: bad_argument" jqok '.code == "bad_argument"' \
+        <<<"$(vdctl_json '{"op":"exec","command":" "}')"
+
+    # After a reload the rules are installed again.
+    reload_config
+    open_class vdmtest3
+    expect_win_ws "after a reload, the output rule still applies (202)" "$(win_by_class vdmtest3)" 202
+
+    # Configuration errors are reported where the rule is declared.
+    extra_config 'vdm.app_rule({ match = { colour = "x" }, desktop = 99 })
+vdm.app_rule({ match = { class = "x" }, desktop = 1, slot = 0, group = "g" })'
+    reload_config
+    errors=$(config_errors)
+    for text in "unknown property 'colour'" "no desktop 99" "at most one of slot, output and group"; do
+        check "config error: $text" grep -qF "$text" <<<"$errors"
+    done
+    check "a configuration with errors keeps the previous rules" jqok '.rules | length == 4' <<<"$(hcj vdrules)"
+    extra_config ''
+    reload_config
+    for c in vdmtest1 vdmtest2 vdmtest3 vdmtest4 vdmtest5; do close_class $c; done
+    vdm 'switch(1)' >/dev/null
 fi
 
 section "notifications"
@@ -950,6 +1043,13 @@ else
 fi
 
 section "unload"
+if [ "$TEST_WINDOWS" -eq 1 ]; then
+    # Unload with application rules installed and an exec rule still waiting for its window.
+    extra_config 'vdm.app_rule({ match = { class = "vdmtest6" }, desktop = 3, slot = 1 })'
+    reload_config
+    check "an application rule is installed before the unload" jqok '.rules[0].workspace == 103' <<<"$(hcj vdrules)"
+    vdm 'exec("sleep 30", { desktop = 2, slot = 0 })' >/dev/null
+fi
 events_start
 hc plugin unload "$PLUGIN_SO" >/dev/null
 expect_event "vdm.unloading before the unload" '^vdm\.unloading>>\{'
@@ -957,7 +1057,7 @@ events_stop
 sleep 0.5
 check "compositor alive after unload" alive
 check "plugin unloaded" not plugin_loaded
-check "commands unregistered" grep -qi "unknown" <<<"$(hc vdminfo)"
+check "commands unregistered" grep -qi "unknown" <<<"$(hc vdstatus)"
 check "plugin rules released" test "$(plugin_rule_count)" -eq 0
 check_user_rules_untouched
 check "plugin .so unmapped" not grep -qF "$PLUGIN_SO" "/proc/$(compositor_pid)/maps"
@@ -967,6 +1067,15 @@ if [ "$TEST_RULES" -eq 0 ] && [ "$TEST_WINDOWS" -eq 0 ]; then
     check "only the visible workspaces survive" test "$(jq length <<<"$survivors")" -eq ${#MONITOR_NAMES[@]}
 fi
 check_windows
+if [ "$TEST_WINDOWS" -eq 1 ]; then
+    hc dispatch 'hl.dsp.focus({ workspace = "1" })' >/dev/null
+    open_class vdmtest6
+    W6=$(win_by_class vdmtest6)
+    check "after the unload the application rule is gone (workspace $(win_ws "$W6"), not 103)" \
+        test "$(win_ws "$W6")" != 103
+    close_class vdmtest6
+    check "compositor alive after windows open and close without the plugin" alive
+fi
 
 section "load/unload cycles"
 for ((c = 1; c <= LOAD_CYCLES; c++)); do
@@ -979,6 +1088,38 @@ for ((c = 1; c <= LOAD_CYCLES; c++)); do
     alive || ok=0
     check "cycle $c: load, rules, unload, unmapped" test $ok -eq 1
 done
+
+section "removing a middle output"
+# WAYLAND-2 (slot 1) goes away: WAYLAND-3 moves up to slot 1 and takes lane 1, lane 2 retires.
+extra_config ''
+hc plugin load "$PLUGIN_SO" >/dev/null
+wait_for "plugin rules" '[ "$(plugin_rule_count)" -eq $((DESKTOPS * 3)) ]'
+vdm 'switch(3)' >/dev/null
+expect_shown "desktop 3 before the removal" "3,103,203"
+if [ "$TEST_WINDOWS" -eq 1 ]; then
+    WM=$(hcj clients | jq -r '[.[] | select(.workspace.id == 102)][0].address')
+    vdm "move_window(3, { window = \"$WM\", slot = 2 })" >/dev/null
+    expect_win_ws "a window on lane 2 (WAYLAND-3)" "$WM" 203
+fi
+hc output remove WAYLAND-2 >/dev/null
+wait_for "two monitors" '[ "$(hcj monitors | jq length)" -eq 2 ]'
+wait_for "lane 2 released" '[ "$(plugin_rule_count)" -eq $((DESKTOPS * 2)) ]' 5
+status=$(hcj vdstatus)
+check "slots shift: WAYLAND-1 slot 0 lane 0, WAYLAND-3 slot 1 lane 1" \
+    jqok '[.slots[] | [.slot, .connector, .lane]] == [[0, "WAYLAND-1", 0], [1, "WAYLAND-3", 1]]' <<<"$status"
+check "rules for two lanes ($(plugin_rule_count))" test "$(plugin_rule_count)" -eq $((DESKTOPS * 2))
+wait_for "WAYLAND-3 shows lane 1" "mon_json WAYLAND-3 | jq -e '.activeWorkspace.id == 103' >/dev/null" 3
+check "WAYLAND-3 shows the group's desktop on its new lane (103)" jqok '.activeWorkspace.id == 103' <<<"$(mon_json WAYLAND-3)"
+check "workspaces 101-105 now on WAYLAND-3" jqok \
+    '[.[] | select(.id >= 101 and .id <= 105 and .monitor == "WAYLAND-3")] | length == 5' <<<"$(hcj workspaces)"
+wait_for "lane 2 workspaces destroyed" "hcj workspaces | jq -e '[.[] | select(.id >= 201 and .id <= 205 and .windows == 0)] | length == 0' >/dev/null" 3
+if [ "$TEST_WINDOWS" -eq 1 ]; then
+    expect_win_ws "the window of the retired lane joins slot 0 on the same desktop" "$WM" 3
+fi
+vdm 'switch(1)' >/dev/null
+expect_shown "switching still moves both slots" "1,101"
+check "compositor alive" alive
+hc plugin unload "$PLUGIN_SO" >/dev/null
 
 # ── summary ───────────────────────────────────────────────────────────────────
 printf '\n%s%d passed, %d failed%s\n' "$B" "$PASSES" "$FAILURES" "$N"

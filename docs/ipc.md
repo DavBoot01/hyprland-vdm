@@ -15,7 +15,7 @@ This is the reference for applications that talk to hyprland-vdm: shells such as
 - [Lua functions](#lua-functions)
 - [Versioning and schemas](#versioning-and-schemas)
 - [Examples](#examples)
-- [Deprecated commands](#deprecated-commands)
+- [Removed commands](#removed-commands)
 
 ## Channels
 
@@ -75,20 +75,25 @@ A request is one line written to socket1; Hyprland answers and closes the connec
 | `vdctl profile <name\|auto>` | Force a monitor profile, or go back to automatic selection. |
 | `vdctl focus window=<address>` | Focus a window, switching its group to its desktop if needed. |
 | `vdctl swap window=<address> with=<address>` | Exchange two tiled windows. |
+| `vdctl exec [desktop=<n>] [slot=<i>\|output=<o>\|group=<g>] [follow] [--] <command…>` | Run a command (with `/bin/sh -c`) whose windows open on the desktop; without `desktop`, the one the target's group shows; without a target, the focused output. |
+| `vdctl apply_rules [window=<address>]` | Move open windows (all, or one) to the workspace of the application rule they match. |
 | `vdctl <json>` | Any of the above as a JSON object. |
 | `vdstatus` | Snapshot of the plugin state. |
 | `vdwindows [n]` | Desktops with their outputs and window geometry. |
 | `vdprofile [identify]` | Connected outputs, selected profile and slots; `identify` prints a `vdm.output(...)` line for each display. |
+| `vdrules` | Application rules and where each one places windows now. |
 
 `<o>` is a connector name (`DP-2`) or an output declaration name (`work_1`). `<address>` is a window address as Hyprland prints it (`0x55d1c2a0b3f0`), with or without `0x` (Hyprland's own socket2 events print it without). Without `window=` the focused window is used. The behaviour of each operation is described in [design.md](design.md#switching).
 
-Programs should use the JSON form, which has no quoting issues. The object has an `op` field (`switch`, `move`, `rename`, `profile`, `focus`, `swap`) and the same parameters as the word form:
+In `exec`, the command is the rest of the line from its first word that is not an option; put `--` before it when it starts with `follow` or an option-like word. hyprctl reads `--long` options as its own unless they come after `--`: `hyprctl vdctl exec desktop=2 -- kitty --class notes`.
+
+Programs should use the JSON form, which has no quoting issues. The object has an `op` field (`switch`, `move`, `rename`, `profile`, `focus`, `swap`, `exec`, `apply_rules`) and the same parameters as the word form (`exec` takes the command in `command`):
 
 ```sh
 hyprctl -j vdctl '{"op":"move","desktop":3,"window":"0x55d1c2a0b3f0","output":"DP-2","follow":false}'
 ```
 
-`group` and `output` exclude each other, as do `slot` and `output`; `x` and `y` go together.
+`group` and `output` exclude each other, as do `slot` and `output` (in `exec`, `slot`, `output` and `group`); `x` and `y` go together.
 
 ### Answers and errors
 
@@ -99,8 +104,8 @@ Errors are `error: <message>` in text and `{"error": "<message>", "code": "<code
 | Code | When |
 |---|---|
 | `bad_argument` | Malformed or missing argument. |
-| `not_found` | Unknown window, output, desktop or profile. |
-| `not_applicable` | The target exists but the operation does not apply: an output that is disabled, mirroring, static or unmanaged; a floating window in `swap`; a profile whose outputs are not all connected. |
+| `not_found` | Unknown window, output, desktop or profile; an `exec` target with no managed slot now. |
+| `not_applicable` | The target exists but the operation does not apply: an output that is disabled, mirroring, static or unmanaged; a floating window in `swap`; a profile whose outputs are not all connected; `apply_rules` on a window no rule matches; `exec` without a target while the focused output is not managed. |
 | `not_ready` | The plugin has not completed its first setup yet (no output connected), or the command queue is full. |
 | `internal` | Unexpected failure inside the plugin. |
 
@@ -182,6 +187,10 @@ The connected displays and the selected profile, for checking a monitor configur
 
 `vdprofile identify` prints one `vdm.output(...)` line per connected display, ready to paste into `hyprland.lua`: EDID fields when the display reports them, its connector otherwise, named after its declaration or its connector. In JSON: `{"lines": [...]}`.
 
+### vdrules
+
+The application rules declared with `vdm.app_rule`, in declaration order (*from v0.4*). For every rule: `name`, `match` (property → value, as strings), `desktop`, `target` (`kind` `focused`, `slot`, `output` or `group`, with its `value`), `follow`, and where the rule places windows now: `workspace` and `output` (`null` while suspended, when the rule has no target and the focused output is not managed), `fallback` (the target has no managed slot, the first slot of group `main` is used) and `error` (why Hyprland refused the rule, else `null`).
+
 ## Events
 
 Each event is one line on socket2: `vdm.<topic>>>` followed by a compact JSON object of at most 4 KiB. Every object carries `v` (the API version) and `seq`.
@@ -222,7 +231,7 @@ Notifications have three levels (info, warn, error). Desktop changes are notifie
 
 ## Lua functions
 
-Configuration functions (`vdm.output`, `vdm.profile`, `vdm.defaults`, `vdm.desktops`, see [configuration.md](configuration.md)) work only while the configuration is being parsed; runtime functions only outside it. Calling a function in the wrong phase or with invalid arguments raises a Lua error naming the function.
+Configuration functions (`vdm.output`, `vdm.profile`, `vdm.defaults`, `vdm.desktops`, `vdm.app_rule`, see [configuration.md](configuration.md)) work only while the configuration is being parsed; runtime functions only outside it. Calling a function in the wrong phase or with invalid arguments raises a Lua error naming the function.
 
 | Function | When | Does |
 |---|---|---|
@@ -233,6 +242,9 @@ Configuration functions (`vdm.output`, `vdm.profile`, `vdm.defaults`, `vdm.deskt
 | `vdm.use_profile(name)` | runtime | Force a profile; `"auto"` goes back to automatic selection. |
 | `vdm.focus_window(address)` | runtime | As `vdctl focus`. |
 | `vdm.swap_windows(a, b)` | runtime | As `vdctl swap`. |
+| `vdm.exec(command, opts)` | runtime | As `vdctl exec`: `opts.desktop`, `opts.slot`, `opts.output` or `opts.group`, `opts.follow`. |
+| `vdm.apply_rules(address)` | runtime | As `vdctl apply_rules`; `address` is optional. |
+| `vdm.rules()` | runtime | Same content as `vdrules`. |
 | `vdm.status()` | runtime | Same content as `vdstatus`. |
 | `vdm.windows(desktop)` | runtime | Same content as `vdwindows`; `desktop` is optional. |
 
@@ -259,7 +271,7 @@ The interface (commands, query answers, event names and payloads) has an API ver
 
 - Within one API version only additions happen: new fields, events, operations and error codes. Removing something or changing its meaning means a new version.
 - Clients ignore fields and `vdm.*` events they do not know.
-- The JSON schemas in [`schema/`](schema/) are part of the interface: `vdctl` (the JSON command form), `response` (command answers), `vdstatus`, `vdwindows` and `events`. The smoke test validates the plugin's answers and events against them, and every change to the interface updates them together with this document.
+- The JSON schemas in [`schema/`](schema/) are part of the interface: `vdctl` (the JSON command form), `response` (command answers), `vdstatus`, `vdwindows`, `vdrules` and `events`. The smoke test validates the plugin's answers and events against them, and every change to the interface updates them together with this document.
 
 ## Examples
 
@@ -317,9 +329,9 @@ socat -U - "UNIX-CONNECT:$XDG_RUNTIME_DIR/hypr/$HYPRLAND_INSTANCE_SIGNATURE/.soc
 hyprctl -j vdctl '{"op":"switch","desktop":2,"output":"DP-2"}'
 ```
 
-## Deprecated commands
+## Removed commands
 
-The current debug commands stay for one release after v0.1, print a deprecation notice in text output, and are then removed:
+The debug commands of the old plugin were deprecated in v0.1 and removed in v0.4; Hyprland now answers `unknown request`:
 
 | Command | Replaced by |
 |---|---|

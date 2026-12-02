@@ -109,3 +109,44 @@ TEST(Vdctl, JsonErrors) {
     EXPECT_NE(error(R"({"op":"switch","desktop":1,"group":"a","output":"b"})").find("not both"),
               std::string::npos);
 }
+
+TEST(Vdctl, ExecWords) {
+    const auto e = parsed<SExecCommand>("exec desktop=4 output=laptop follow thunderbird -P work");
+    EXPECT_EQ(e.command, "thunderbird -P work");
+    EXPECT_EQ(e.desktop, 4);
+    EXPECT_TRUE(e.follow);
+    EXPECT_EQ(e.target, (SAppTarget{SAppTarget::eKind::Output, 0, "laptop"}));
+
+    const auto plain = parsed<SExecCommand>("exec  kitty   --class  x");
+    EXPECT_EQ(plain.command, "kitty   --class  x");
+    EXPECT_FALSE(plain.desktop);
+    EXPECT_EQ(plain.target.kind, SAppTarget::eKind::Focused);
+
+    // "--" ends the options: the command may start with an option-like word.
+    EXPECT_EQ(parsed<SExecCommand>("exec slot=1 -- follow --me").command, "follow --me");
+    EXPECT_EQ(parsed<SExecCommand>("exec slot=1 -- follow").target.slot, 1);
+}
+
+TEST(Vdctl, ExecErrors) {
+    EXPECT_NE(error("exec").find("usage"), std::string::npos);
+    EXPECT_NE(error("exec desktop=2 --").find("usage"), std::string::npos);
+    EXPECT_NE(error("exec slot=0 group=work kitty").find("at most one"), std::string::npos);
+    EXPECT_NE(error("exec desktop=x kitty").find("not a desktop number"), std::string::npos);
+}
+
+TEST(Vdctl, ExecAndApplyRulesJson) {
+    const auto e = parsed<SExecCommand>(
+        R"({"op":"exec","command":"kitty","desktop":2,"group":"work","follow":true})");
+    EXPECT_EQ(e.command, "kitty");
+    EXPECT_EQ(e.desktop, 2);
+    EXPECT_EQ(e.target, (SAppTarget{SAppTarget::eKind::Group, 0, "work"}));
+    EXPECT_TRUE(e.follow);
+    EXPECT_EQ(parsed<SExecCommand>(R"({"op":"exec","command":"x","slot":1})").target.slot, 1);
+    EXPECT_NE(error(R"({"op":"exec"})").find("command"), std::string::npos);
+    EXPECT_NE(error(R"({"op":"exec","command":"  "})").find("empty"), std::string::npos);
+
+    EXPECT_FALSE(parsed<SApplyRulesCommand>("apply_rules").window);
+    EXPECT_EQ(parsed<SApplyRulesCommand>("apply_rules window=0x1").window, "0x1");
+    EXPECT_EQ(parsed<SApplyRulesCommand>(R"({"op":"apply_rules","window":"0x2"})").window, "0x2");
+    EXPECT_NE(error("apply_rules 3").find("unexpected"), std::string::npos);
+}

@@ -221,6 +221,41 @@ int defaultsImpl(lua_State *L) {
     return results;
 }
 
+constexpr char APP_RULE[] = "app_rule";
+
+/** @brief hl.plugin.vdm.app_rule(spec). */
+int appRuleImpl(lua_State *L) {
+    auto &hypr = CHyprlandUtils::get();
+    if (!hypr.isParsingConfig())
+        return raise(L, APP_RULE, "configuration function, call it from the configuration file");
+    const auto where = callerLocation(L);
+    auto rule = readAppRule(L, 1);
+    const auto name = rule && !rule->name.empty()
+                          ? rule->name
+                          : std::format("rule {}", g_declarations.appRules.size() + 1);
+    const auto report = [&](std::string_view message) {
+        g_declarations.hasErrors = true;
+        hypr.reportConfigError(
+            std::format("{} hl.plugin.vdm.{}(\"{}\"): {}", where, APP_RULE, name, message));
+    };
+    if (!rule) {
+        for (const auto &error : rule.error())
+            report(error);
+        return 0;
+    }
+    rule->name = name;
+    auto errors = validateAppRule(*rule, g_declarations.appRules, g_declarations.outputs,
+                                  g_declarations.desktops.value_or(SDesktopsConfig{}));
+    for (const auto &[key, _] : rule->match)
+        if (!hypr.isWindowMatchProperty(key))
+            errors.push_back(std::format("field 'match': unknown property '{}'", key));
+    for (const auto &error : errors)
+        report(error);
+    if (errors.empty())
+        g_declarations.appRules.push_back(std::move(*rule));
+    return 0;
+}
+
 // ── runtime functions ───────────────────────────────────────────────────────
 
 constexpr char SWITCH[] = "switch";
@@ -392,6 +427,44 @@ int swapWindowsImpl(lua_State *L) {
     return 0;
 }
 
+constexpr char EXEC[] = "exec";
+
+/** @brief hl.plugin.vdm.exec(command, opts). */
+int execImpl(lua_State *L) {
+    int results = 0;
+    if (!inRuntimePhase(L, EXEC, results))
+        return results;
+    if (lua_type(L, 1) != LUA_TSTRING)
+        return raise(L, EXEC, "usage: exec(command, { desktop, slot | output | group, follow })");
+    auto opts = readPlacement(L, 2);
+    if (!opts)
+        return raise(L, EXEC, opts.error().front());
+    const SExecCommand command{lua_tostring(L, 1), opts->desktop, opts->target, opts->follow};
+    if (command.command.empty())
+        return raise(L, EXEC, "the command must not be empty");
+    if (const auto result = CVirtualDesktopManager::getInstance().submit(command); !result)
+        return raise(L, EXEC, result.error().message);
+    return 0;
+}
+
+constexpr char APPLY_RULES[] = "apply_rules";
+
+/** @brief hl.plugin.vdm.apply_rules(address?). */
+int applyRulesImpl(lua_State *L) {
+    int results = 0;
+    if (!inRuntimePhase(L, APPLY_RULES, results))
+        return results;
+    SApplyRulesCommand command;
+    if (!lua_isnoneornil(L, 1)) {
+        if (lua_type(L, 1) != LUA_TSTRING)
+            return raise(L, APPLY_RULES, "usage: apply_rules() or apply_rules(address)");
+        command.window = lua_tostring(L, 1);
+    }
+    if (const auto result = CVirtualDesktopManager::getInstance().submit(command); !result)
+        return raise(L, APPLY_RULES, result.error().message);
+    return 0;
+}
+
 /** @brief Pushes @p value as a Lua value: objects and arrays become tables, null nil. */
 void pushJson(lua_State *L, const nlohmann::json &value) {
     switch (value.type()) {
@@ -490,6 +563,17 @@ int statusImpl(lua_State *L) {
     return 1;
 }
 
+constexpr char RULES[] = "rules";
+
+/** @brief hl.plugin.vdm.rules(): same content as vdrules. */
+int rulesImpl(lua_State *L) {
+    int results = 0;
+    if (!inRuntimePhase(L, RULES, results))
+        return results;
+    pushJson(L, Queries::rules());
+    return 1;
+}
+
 constexpr char WINDOWS[] = "windows";
 
 /** @brief hl.plugin.vdm.windows(desktop?): same content as vdwindows. */
@@ -538,6 +622,14 @@ void registerFunctions() {
         AppLog::logError("failed to register hl.plugin.vdm.workspace");
     if (!hypr.addLuaFunction(STATUS, &entry<statusImpl, STATUS>))
         AppLog::logError("failed to register hl.plugin.vdm.status");
+    if (!hypr.addLuaFunction(APP_RULE, &entry<appRuleImpl, APP_RULE>))
+        AppLog::logError("failed to register hl.plugin.vdm.app_rule");
+    if (!hypr.addLuaFunction(EXEC, &entry<execImpl, EXEC>))
+        AppLog::logError("failed to register hl.plugin.vdm.exec");
+    if (!hypr.addLuaFunction(APPLY_RULES, &entry<applyRulesImpl, APPLY_RULES>))
+        AppLog::logError("failed to register hl.plugin.vdm.apply_rules");
+    if (!hypr.addLuaFunction(RULES, &entry<rulesImpl, RULES>))
+        AppLog::logError("failed to register hl.plugin.vdm.rules");
     if (!hypr.addLuaFunction(WINDOWS, &entry<windowsImpl, WINDOWS>))
         AppLog::logError("failed to register hl.plugin.vdm.windows");
 }

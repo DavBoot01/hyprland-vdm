@@ -5,6 +5,7 @@
  * @brief Runtime operations as data, and the parser of `vdctl` (words or JSON). Pure.
  */
 
+#include "core/AppRules.hpp"
 #include "core/DesktopModel.hpp"
 #include "core/Result.hpp"
 
@@ -46,8 +47,18 @@ struct SSwapCommand {
     std::string window, with;
 };
 
+struct SExecCommand {
+    std::string command;        ///< run with /bin/sh -c
+    std::optional<int> desktop; ///< nullopt: the desktop the target's group shows
+    SAppTarget target;
+    bool follow = false;
+};
+struct SApplyRulesCommand {
+    std::optional<std::string> window; ///< nullopt: every window
+};
+
 using SVdctlCommand = std::variant<SSwitchCommand, SMoveCommand, SRenameCommand, SProfileCommand,
-                                   SFocusCommand, SSwapCommand>;
+                                   SFocusCommand, SSwapCommand, SExecCommand, SApplyRulesCommand>;
 
 /**
  * @brief Parses the arguments of `vdctl` (what follows the command name).
@@ -55,7 +66,9 @@ using SVdctlCommand = std::variant<SSwitchCommand, SMoveCommand, SRenameCommand,
  * Word form: `switch <n|next|prev> [group=<g>|output=<o>]`,
  * `move <n> [window=<a>] [slot=<i>|output=<o>] [x=<px> y=<px>] [follow]`,
  * `rename <n> <name…>`, `profile <name|auto>`, `focus window=<a>`,
- * `swap window=<a> with=<a>`. JSON form: one object with an "op" field and the same
+ * `swap window=<a> with=<a>`,
+ * `exec [desktop=<n>] [slot=<i>|output=<o>|group=<g>] [follow] [--] <command…>`,
+ * `apply_rules [window=<a>]`. JSON form: one object with an "op" field and the same
  * parameters (see docs/schema/vdctl.schema.json).
  *
  * Errors are bad_argument; whether desktops, windows and outputs exist is checked later.

@@ -11,6 +11,7 @@
  * of the plugin.
  */
 
+#include <hyprland/src/Compositor.hpp>
 #include <hyprland/src/config/ConfigManager.hpp>
 #include <hyprland/src/config/lua/ConfigManager.hpp>
 #include <hyprland/src/config/shared/actions/ConfigActions.hpp>
@@ -18,6 +19,8 @@
 #include <hyprland/src/config/shared/monitor/Parser.hpp>
 #include <hyprland/src/config/shared/workspace/WorkspaceRuleManager.hpp>
 #include <hyprland/src/desktop/history/WindowHistoryTracker.hpp>
+#include <hyprland/src/desktop/rule/Engine.hpp>
+#include <hyprland/src/desktop/rule/windowRule/WindowRule.hpp>
 #include <hyprland/src/desktop/state/FocusState.hpp>
 #include <hyprland/src/desktop/state/ViewQuery.hpp>
 #include <hyprland/src/desktop/state/ViewState.hpp>
@@ -38,6 +41,10 @@
 #include <hyprland/src/workspace/RegularWorkspace.hpp>
 
 #include <algorithm>
+#include <csignal>
+#include <fcntl.h>
+#include <random>
+#include <unistd.h>
 #include <aquamarine/backend/Backend.hpp>
 #include <charconv>
 #include <format>
@@ -1118,6 +1125,136 @@ size_t CHyprlandUtils::getTotalWindowCount() const {
             count += static_cast<size_t>(workspace->getWindowCount());
     }
     return count;
+}
+
+// ── window rules ────────────────────────────────────────────────────────────
+
+namespace {
+
+using WindowRuleSP = SP<Desktop::Rule::CWindowRule>;
+
+/** @brief The Hyprland rule behind a handle. */
+WindowRuleSP ruleOf(const CHyprlandUtils::WindowRuleHandle &handle) {
+    return handle ? *static_cast<WindowRuleSP *>(handle.get()) : WindowRuleSP{};
+}
+
+/** @brief A rule with `workspace <workspace>`, allocated by Hyprland (see addWindowRule). */
+std::expected<WindowRuleSP, std::string> buildWorkspaceRule(const std::string &workspace) {
+    auto rule = Desktop::Rule::CWindowRule::buildFromExecString("workspace " + workspace);
+    if (!rule)
+        return std::unexpected(rule.error());
+    if (!*rule || (*rule)->effects().empty())
+        return std::unexpected(std::format("Hyprland refused 'workspace {}'", workspace));
+    return *rule;
+}
+
+CHyprlandUtils::WindowRuleHandle handleOf(WindowRuleSP rule) {
+    return CHyprlandUtils::WindowRuleHandle(new WindowRuleSP(std::move(rule)),
+                                            [](void *p) { delete static_cast<WindowRuleSP *>(p); });
+}
+
+} // namespace
+
+bool CHyprlandUtils::isWindowMatchProperty(std::string_view key) const {
+    const auto prop = Desktop::Rule::matchPropFromString(key);
+    return prop && *prop != Desktop::Rule::RULE_PROP_EXEC_TOKEN &&
+           *prop != Desktop::Rule::RULE_PROP_EXEC_PID;
+}
+
+std::expected<CHyprlandUtils::WindowRuleHandle, std::string>
+CHyprlandUtils::addWindowRule(const std::vector<std::pair<std::string, std::string>> &match,
+                              const std::string &workspace) const {
+    auto rule = buildWorkspaceRule(workspace);
+    if (!rule)
+        return std::unexpected(rule.error());
+    for (const auto &[key, value] : match) {
+        const auto prop = Desktop::Rule::matchPropFromString(key);
+        if (!prop)
+            return std::unexpected(std::format("unknown match property '{}'", key));
+        (*rule)->registerMatch(*prop, value);
+    }
+    Desktop::Rule::ruleEngine()->registerRule(SP<Desktop::Rule::IRule>(*rule));
+    return handleOf(*rule);
+}
+
+void CHyprlandUtils::removeWindowRule(const WindowRuleHandle &handle) const {
+    if (const auto rule = ruleOf(handle))
+        Desktop::Rule::ruleEngine()->unregisterRule(SP<Desktop::Rule::IRule>(rule));
+}
+
+bool CHyprlandUtils::windowMatchesRule(const WindowRuleHandle &handle,
+                                       std::string_view address) const {
+    const auto rule = ruleOf(handle);
+    const auto window = findWindow(address);
+    return rule && window && rule->matches(window, false);
+}
+
+std::vector<std::string> CHyprlandUtils::getMappedWindows() const {
+    std::vector<std::string> out;
+    auto &views = Desktop::viewState();
+    if (!views)
+        return out;
+    for (const auto &window : views->windows())
+        if (window && window->mapped())
+            out.push_back(windowAddress(window));
+    return out;
+}
+
+std::optional<std::pair<int64_t, CHyprlandUtils::WindowRuleHandle>>
+CHyprlandUtils::spawnPlaced(const std::string &command, const std::string &workspace) const {
+    auto rule = buildWorkspaceRule(workspace);
+    if (!rule || !g_pCompositor)
+        return std::nullopt;
+    static std::mt19937_64 random{std::random_device{}()};
+    const auto token = std::format("vdm-{:016x}", random());
+    const std::string socket = g_pCompositor->m_wlDisplaySocket;
+
+    const pid_t child = fork();
+    if (child < 0)
+        return std::nullopt;
+    if (child == 0) {
+        // As Hyprland's own exec: default limits and signal mask, no output.
+        g_pCompositor->restoreNofile();
+        sigset_t set;
+        sigemptyset(&set);
+        sigprocmask(SIG_SETMASK, &set, nullptr);
+        setenv("WAYLAND_DISPLAY", socket.c_str(), 1);
+        setenv(Desktop::Rule::EXEC_RULE_ENV_NAME, token.c_str(), 1);
+        if (const int devnull = open("/dev/null", O_WRONLY | O_CLOEXEC); devnull != -1) {
+            dup2(devnull, STDOUT_FILENO);
+            dup2(devnull, STDERR_FILENO);
+        }
+        execl("/bin/sh", "/bin/sh", "-c", command.c_str(), nullptr);
+        _exit(127);
+    }
+    // Hyprland reaps its children (SA_NOCLDWAIT).
+    (*rule)->markAsExecRule(token, static_cast<uint64_t>(child), false);
+    (*rule)->registerMatch(Desktop::Rule::RULE_PROP_EXEC_TOKEN, token);
+    (*rule)->registerMatch(Desktop::Rule::RULE_PROP_EXEC_PID, std::to_string(child));
+    Desktop::Rule::ruleEngine()->registerRule(SP<Desktop::Rule::IRule>(*rule));
+    return std::pair{static_cast<int64_t>(child), handleOf(*rule)};
+}
+
+CHyprSignalListener
+CHyprlandUtils::onFocusedOutputChanged(std::function<void(const std::string &)> callback) const {
+    auto &bus = Event::bus();
+    if (!bus || !callback)
+        return nullptr;
+    return bus->m_events.monitor.focused.listen([callback](PHLMONITOR m) {
+        if (m)
+            callback(m->m_name);
+    });
+}
+
+CHyprSignalListener
+CHyprlandUtils::onWindowOpened(std::function<void(const std::string &)> callback) const {
+    auto &bus = Event::bus();
+    if (!bus || !callback)
+        return nullptr;
+    return bus->m_events.window.open.listen([callback](PHLWINDOW w) {
+        if (w)
+            callback(windowAddress(w));
+    });
 }
 
 } // namespace VDM

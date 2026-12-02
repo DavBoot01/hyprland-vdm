@@ -111,13 +111,78 @@ Result<SVdctlCommand> finish(SVdctlCommand command) {
     }
     if (auto *r = std::get_if<SRenameCommand>(&command); r && r->name.empty())
         return bad("the name must not be empty");
+    if (auto *e = std::get_if<SExecCommand>(&command); e && trim(e->command).empty())
+        return bad("exec: the command must not be empty");
     return command;
+}
+
+/** @brief Sets the target of @p command from slot, output or group; at most one. */
+Result<void> setTarget(SAppTarget &target, const std::optional<std::string> &slot,
+                       const std::optional<std::string> &output,
+                       const std::optional<std::string> &group) {
+    if (int(slot.has_value()) + int(output.has_value()) + int(group.has_value()) > 1)
+        return bad("give at most one of slot, output and group");
+    if (slot) {
+        const auto n = number<int>(*slot);
+        if (!n)
+            return bad(std::format("slot '{}' is not a number", *slot));
+        target = {SAppTarget::eKind::Slot, *n, ""};
+    } else if (output) {
+        target = {SAppTarget::eKind::Output, 0, *output};
+    } else if (group) {
+        target = {SAppTarget::eKind::Group, 0, *group};
+    }
+    return {};
+}
+
+/** @brief exec: leading options, then the command (the rest of the line, after "--" if any). */
+Result<SVdctlCommand> parseExecWords(std::string_view text,
+                                     const std::vector<std::string_view> &args) {
+    size_t i = 1;
+    std::vector<std::string_view> optionWords;
+    for (; i < args.size(); ++i) {
+        const auto arg = args[i];
+        if (arg == "--") {
+            ++i;
+            break;
+        }
+        const auto key = arg.substr(0, arg.find('='));
+        const bool isOption =
+            arg == "follow" || (arg.find('=') != std::string_view::npos &&
+                                (key == "desktop" || key == "slot" || key == "output" ||
+                                 key == "group"));
+        if (!isOption)
+            break;
+        optionWords.push_back(arg);
+    }
+    if (i >= args.size())
+        return bad("exec: usage exec [desktop=<n>] [slot=<i>|output=<o>|group=<g>] [follow] "
+                   "[--] <command>");
+    auto o = options(optionWords, 0, {"desktop", "slot", "output", "group"}, {"follow"});
+    if (!o)
+        return std::unexpected(o.error());
+    SExecCommand exec;
+    exec.follow = o->flags.contains("follow");
+    if (const auto d = value(*o, "desktop")) {
+        exec.desktop = number<int>(*d);
+        if (!exec.desktop)
+            return bad(std::format("'{}' is not a desktop number", *d));
+    }
+    if (auto ok = setTarget(exec.target, value(*o, "slot"), value(*o, "output"),
+                            value(*o, "group"));
+        !ok)
+        return std::unexpected(ok.error());
+    // The command is the rest of the line from its first word, spaces included.
+    const auto first = args[i];
+    exec.command = std::string(trim(text.substr(static_cast<size_t>(first.data() - text.data()))));
+    return finish(exec);
 }
 
 Result<SVdctlCommand> parseWords(std::string_view text) {
     const auto args = words(text);
     if (args.empty())
-        return bad("missing operation: switch, move, rename, profile, focus or swap");
+        return bad("missing operation: switch, move, rename, profile, focus, swap, exec or "
+                   "apply_rules");
     const auto op = args[0];
 
     if (op == "switch") {
@@ -192,6 +257,14 @@ Result<SVdctlCommand> parseWords(std::string_view text) {
         if (!window || !with)
             return bad("swap: usage swap window=<address> with=<address>");
         return finish(SSwapCommand{*window, *with});
+    }
+    if (op == "exec")
+        return parseExecWords(text, args);
+    if (op == "apply_rules") {
+        auto o = options(args, 1, {"window"}, {});
+        if (!o)
+            return std::unexpected(o.error());
+        return finish(SApplyRulesCommand{value(*o, "window")});
     }
     return bad(std::format("unknown operation '{}'", op));
 }
@@ -322,6 +395,32 @@ Result<SVdctlCommand> parseJson(std::string_view text) {
         if (!w || !o)
             return std::unexpected(!w ? w.error() : o.error());
         return finish(SSwapCommand{*w, *o});
+    }
+    if (*op == "exec") {
+        if (auto ok = onlyFields(j, {"op", "command", "desktop", "slot", "output", "group",
+                                     "follow"});
+            !ok)
+            return std::unexpected(ok.error());
+        VDM_FIELD(command, std::string, j, "command");
+        VDM_FIELD(desktop, int, j, "desktop");
+        VDM_FIELD(slot, int, j, "slot");
+        VDM_FIELD(output, std::string, j, "output");
+        VDM_FIELD(group, std::string, j, "group");
+        VDM_FIELD(follow, bool, j, "follow");
+        auto c = required(command, "command");
+        if (!c)
+            return std::unexpected(c.error());
+        SExecCommand exec{*c, desktop, {}, follow.value_or(false)};
+        const auto slotText = slot ? std::optional<std::string>(std::to_string(*slot)) : std::nullopt;
+        if (auto ok = setTarget(exec.target, slotText, output, group); !ok)
+            return std::unexpected(ok.error());
+        return finish(exec);
+    }
+    if (*op == "apply_rules") {
+        if (auto ok = onlyFields(j, {"op", "window"}); !ok)
+            return std::unexpected(ok.error());
+        VDM_FIELD(window, std::string, j, "window");
+        return finish(SApplyRulesCommand{window});
     }
     return bad(std::format("unknown operation '{}'", *op));
 }

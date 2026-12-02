@@ -7,6 +7,7 @@ extern "C" {
 #include <lua.h>
 }
 
+#include <algorithm>
 #include <format>
 #include <limits>
 #include <optional>
@@ -444,6 +445,124 @@ std::expected<SDesktopsConfig, std::vector<std::string>> readDesktops(lua_State 
     if (!errors.empty())
         return std::unexpected(std::move(errors));
     return config;
+}
+
+namespace {
+
+/** @brief Match value as Hyprland's hl.window_rule takes it: string, boolean or integer. */
+std::optional<std::string> matchValue(CFieldReader &reader, lua_State *L, std::string_view key,
+                                      int index) {
+    switch (lua_type(L, index)) {
+    case LUA_TSTRING:
+        return std::string(lua_tostring(L, index));
+    case LUA_TBOOLEAN:
+        return lua_toboolean(L, index) ? "true" : "false";
+    case LUA_TNUMBER:
+        if (auto v = reader.integer(std::format("match.{}", key), index))
+            return std::to_string(*v);
+        return std::nullopt;
+    default:
+        reader.error(std::format("match.{}", key),
+                     std::format("expected a string, boolean or integer, got {}",
+                                 typeName(L, index)));
+        return std::nullopt;
+    }
+}
+
+/** @brief Reads a target field (slot, output, group); false if @p key is not one. */
+bool readTargetField(CFieldReader &reader, std::string_view key, int value, SAppTarget &target,
+                     int &targets) {
+    if (key == "slot") {
+        if (auto v = reader.integer(key, value))
+            target = {SAppTarget::eKind::Slot, *v, ""};
+    } else if (key == "output" || key == "group") {
+        if (auto v = reader.string(key, value))
+            target = {key == "output" ? SAppTarget::eKind::Output : SAppTarget::eKind::Group, 0,
+                      std::move(*v)};
+    } else {
+        return false;
+    }
+    ++targets;
+    return true;
+}
+
+} // namespace
+
+std::expected<SAppRule, std::vector<std::string>> readAppRule(lua_State *L, int index) {
+    CFieldReader reader(L);
+    SAppRule rule;
+    if (!lua_istable(L, index)) {
+        reader.error("spec", std::format("expected a table, got {}", typeName(L, index)));
+        return std::unexpected(reader.takeErrors());
+    }
+    bool hasDesktop = false, hasMatch = false;
+    int targets = 0;
+    reader.forEachField("spec", index, [&](std::string_view key, int value) {
+        if (key == "name") {
+            if (auto v = reader.string(key, value))
+                rule.name = std::move(*v);
+        } else if (key == "desktop") {
+            hasDesktop = true;
+            if (auto v = reader.integer(key, value))
+                rule.desktop = *v;
+        } else if (key == "follow") {
+            if (auto v = reader.boolean(key, value))
+                rule.follow = *v;
+        } else if (key == "match") {
+            hasMatch = true;
+            if (!lua_istable(L, value)) {
+                reader.error(key, std::format("expected a table, got {}", typeName(L, value)));
+                return;
+            }
+            reader.forEachField("match", value, [&](std::string_view prop, int v) {
+                if (auto text = matchValue(reader, L, prop, v))
+                    rule.match.emplace_back(std::string(prop), std::move(*text));
+            });
+        } else if (!readTargetField(reader, key, value, rule.target, targets)) {
+            reader.error(key, "unknown field");
+        }
+    });
+    if (!hasMatch)
+        reader.error("match", "required");
+    if (!hasDesktop)
+        reader.error("desktop", "required");
+    if (targets > 1)
+        reader.error("slot", "give at most one of slot, output and group");
+    // Lua tables have no order: sort for a stable rule.
+    std::ranges::sort(rule.match);
+    auto errors = reader.takeErrors();
+    if (!errors.empty())
+        return std::unexpected(std::move(errors));
+    return rule;
+}
+
+std::expected<SPlacementSpec, std::vector<std::string>> readPlacement(lua_State *L, int index) {
+    CFieldReader reader(L);
+    SPlacementSpec spec;
+    if (lua_isnoneornil(L, index))
+        return spec;
+    if (!lua_istable(L, index)) {
+        reader.error("opts", std::format("expected a table, got {}", typeName(L, index)));
+        return std::unexpected(reader.takeErrors());
+    }
+    int targets = 0;
+    reader.forEachField("opts", index, [&](std::string_view key, int value) {
+        if (key == "desktop") {
+            if (auto v = reader.integer(key, value))
+                spec.desktop = *v;
+        } else if (key == "follow") {
+            if (auto v = reader.boolean(key, value))
+                spec.follow = *v;
+        } else if (!readTargetField(reader, key, value, spec.target, targets)) {
+            reader.error(key, "unknown field");
+        }
+    });
+    if (targets > 1)
+        reader.error("slot", "give at most one of slot, output and group");
+    auto errors = reader.takeErrors();
+    if (!errors.empty())
+        return std::unexpected(std::move(errors));
+    return spec;
 }
 
 } // namespace VDM::Lua

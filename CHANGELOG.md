@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.4.0 — unreleased
+
+Application rules: open applications on a desktop and an output.
+
+- `vdm.app_rule{ match, desktop, slot | output | group, follow, name }` turns into a native Hyprland window rule, so the window opens directly in its place. `match` takes the properties of `hl.window_rule`. Without a target the window opens on the focused output; `output` accepts declared outputs that follow their slot, resolved through the active profile; a missing target falls back to the first slot of group `main`.
+- The rules are installed again after every reload and re-resolved when the profile, the slots or the focused output change; their workspace wins over `hl.window_rule`'s for the same window.
+- `follow = true` switches the group to the rule's desktop when the window opens.
+- `vdm.exec(command, opts)` and `vdctl exec` launch a command whose windows open on a desktop (Hyprland exec rules: they win over application rules).
+- `vdm.apply_rules(address?)` and `vdctl apply_rules [window=…]` move windows already open to their rule's workspace.
+- Removed the commands deprecated in v0.1: `vdlist`, `vdlayout`, `vdinfo`, `vdminfo` and `printmonitorinfo` (see "Removed commands" in `docs/ipc.md` for their replacements).
+- `vdrules` and `vdm.rules()` list the rules with the workspace and output each one uses now; JSON schema `docs/schema/vdrules.schema.json`.
+
 ## v0.3.0 — unreleased
 
 - Manual profile selection: `vdctl profile <name|auto>` and `vdm.use_profile`. Only a profile whose outputs are all connected can be forced; the choice survives reloads while it still applies and is dropped when a display is connected or disconnected. Queries and events report `forced`.
