@@ -1,6 +1,6 @@
 # Changelog
 
-## v0.5.0 — unreleased
+## v0.5.0 — 2026-12-02
 
 Dynamic desktops: the number of desktops can change at runtime.
 
@@ -11,7 +11,7 @@ Dynamic desktops: the number of desktops can change at runtime.
 - `vdstatus` reports `min`, `max` and `dynamic`; `vdm.desktops` events carry `count`, `cause` and `desktop`; `vdm.desktop` has the new cause `renumber`. A native change to a workspace beyond the current desktops is not followed and raises the warning `beyond_count`.
 - `vdprofile` lists the declared profiles, each with `applicable` (every output it lists is connected), so a client can offer the profiles that can be forced.
 
-## v0.4.0 — unreleased
+## v0.4.0 — 2026-12-02
 
 Application rules: open applications on a desktop and an output.
 
@@ -23,13 +23,13 @@ Application rules: open applications on a desktop and an output.
 - Removed the commands deprecated in v0.1: `vdlist`, `vdlayout`, `vdinfo`, `vdminfo` and `printmonitorinfo` (see "Removed commands" in `docs/ipc.md` for their replacements).
 - `vdrules` and `vdm.rules()` list the rules with the workspace and output each one uses now; JSON schema `docs/schema/vdrules.schema.json`.
 
-## v0.3.0 — unreleased
+## v0.3.0 — 2026-12-02
 
 - Manual profile selection: `vdctl profile <name|auto>` and `vdm.use_profile`. Only a profile whose outputs are all connected can be forced; the choice survives reloads while it still applies and is dropped when a display is connected or disconnected. Queries and events report `forced`.
 - Swap of tiled windows: `vdctl swap window=… with=…` and `vdm.swap_windows`, on the same or different workspaces, without moving the cursor; floating, fullscreen and maximized windows answer `not_applicable`.
 - Touchpad swipe between desktops (`vdm.desktops{ swipe = { fingers, distance, invert } }`): a horizontal swipe on a managed output switches its group to the next or previous desktop; vertical swipes and other finger counts are left to Hyprland.
 
-## v0.2.0 — unreleased
+## v0.2.0 — 2026-12-02
 
 Monitor profiles: the plugin recognises the connected displays and applies a matching layout, replacing kanshi.
 
