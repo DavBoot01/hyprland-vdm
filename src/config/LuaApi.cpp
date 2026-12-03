@@ -457,6 +457,24 @@ int useProfileImpl(lua_State *L) {
     return 0;
 }
 
+constexpr char LID[] = "lid";
+
+/** @brief hl.plugin.vdm.lid("closed" | "open" | "auto"). */
+int lidImpl(lua_State *L) {
+    int results = 0;
+    if (!inRuntimePhase(L, LID, results))
+        return results;
+    if (lua_type(L, 1) != LUA_TSTRING)
+        return raise(L, LID, "usage: lid(\"closed\"), lid(\"open\") or lid(\"auto\")");
+    const std::string_view state = lua_tostring(L, 1);
+    if (state != "closed" && state != "open" && state != "auto")
+        return raise(L, LID, "usage: lid(\"closed\"), lid(\"open\") or lid(\"auto\")");
+    const SLidCommand command{std::string(state)};
+    if (const auto result = CVirtualDesktopManager::getInstance().submit(command); !result)
+        return raise(L, LID, result.error().message);
+    return 0;
+}
+
 constexpr char SWAP_WINDOWS[] = "swap_windows";
 
 /** @brief hl.plugin.vdm.swap_windows(a, b). */
@@ -666,6 +684,8 @@ void registerFunctions() {
         AppLog::logError("failed to register hl.plugin.vdm.rename");
     if (!hypr.addLuaFunction(USE_PROFILE, &entry<useProfileImpl, USE_PROFILE>))
         AppLog::logError("failed to register hl.plugin.vdm.use_profile");
+    if (!hypr.addLuaFunction(LID, &entry<lidImpl, LID>))
+        AppLog::logError("failed to register hl.plugin.vdm.lid");
     if (!hypr.addLuaFunction(SWAP_WINDOWS, &entry<swapWindowsImpl, SWAP_WINDOWS>))
         AppLog::logError("failed to register hl.plugin.vdm.swap_windows");
     if (!hypr.addLuaFunction(WORKSPACE, &entry<workspaceImpl, WORKSPACE>))

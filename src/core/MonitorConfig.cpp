@@ -85,6 +85,11 @@ std::vector<std::string> validateOutput(const SOutputDecl &output,
         errors.push_back("field 'scale': must be positive or \"auto\"");
     if (output.transform < 0 || output.transform > 7)
         errors.push_back("field 'transform': must be between 0 and 7");
+    if (output.lid)
+        if (const auto other = std::ranges::find_if(earlier, &SOutputDecl::lid);
+            other != earlier.end())
+            errors.push_back(std::format("field 'lid': only one output can have a lid ('{}' has it)",
+                                         other->name));
 
     const auto binding = output.binding.value_or(desktops.binding);
     if (binding == eBinding::Output && !output.lane)

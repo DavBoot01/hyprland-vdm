@@ -35,10 +35,16 @@
 #include <hyprland/src/managers/fullscreen/FullscreenController.hpp>
 #include <hyprland/src/managers/input/InputManager.hpp>
 #include <hyprland/src/output/Monitor.hpp>
+#include <hyprland/src/render/Renderer.hpp>
 #include <hyprland/src/state/MonitorState.hpp>
 #include <hyprland/src/state/workspace/PlacementController.hpp>
 #include <hyprland/src/state/workspace/State.hpp>
 #include <hyprland/src/workspace/RegularWorkspace.hpp>
+
+#include <aquamarine/backend/Backend.hpp>
+#include <aquamarine/input/Input.hpp>
+#include <filesystem>
+#include <fstream>
 
 #include <algorithm>
 #include <csignal>
@@ -763,14 +769,26 @@ CHyprlandUtils::setPluginMonitorRules(const std::vector<MonitorRuleSpec> &specs)
         g_pluginMonitorRules.push_back(parser.rule());
         mgr->allMut().push_back(parser.rule());
     }
-    mgr->scheduleReload();
+    scheduleMonitorReload();
     return errors;
 }
 
 void CHyprlandUtils::clearPluginMonitorRules() const {
     if (removePluginMonitorRules())
-        if (auto &mgr = Config::monitorRuleMgr(); mgr)
-            mgr->scheduleReload();
+        scheduleMonitorReload();
+}
+
+void CHyprlandUtils::scheduleMonitorReload() const {
+    auto &mgr = Config::monitorRuleMgr();
+    if (!mgr)
+        return;
+    mgr->scheduleReload();
+    // The reload runs before the next frame is rendered: with nothing changing on screen
+    // (a display turned on again while the others are still) no frame would come.
+    if (auto *state = monitorState(); state && g_pHyprRenderer)
+        for (const auto &monitor : state->monitors())
+            if (isUsableMonitor(monitor))
+                g_pHyprRenderer->damageMonitor(monitor);
 }
 
 std::vector<CHyprlandUtils::UserWorkspaceRule> CHyprlandUtils::getUserWorkspaceRules() const {
@@ -965,12 +983,20 @@ bool CHyprlandUtils::isTimerArmed(const TimerHandle &timer) const {
 }
 
 bool CHyprlandUtils::addLuaEvent(const std::string &name, std::vector<bool> stringArgs) const {
+    std::vector<eLuaArg> args;
+    for (const bool isString : stringArgs)
+        args.push_back(isString ? eLuaArg::String : eLuaArg::Int);
+    return addLuaEvent(name, args);
+}
+
+bool CHyprlandUtils::addLuaEvent(const std::string &name, const std::vector<eLuaArg> &args) const {
     if (!m_hHandle)
         return false;
     std::vector<Event::CEventBus::CCustomEvent::eType> types;
-    for (const bool isString : stringArgs)
-        types.push_back(isString ? Event::CEventBus::CCustomEvent::TYPE_STRING
-                                 : Event::CEventBus::CCustomEvent::TYPE_INT);
+    for (const auto arg : args)
+        types.push_back(arg == eLuaArg::String ? Event::CEventBus::CCustomEvent::TYPE_STRING
+                        : arg == eLuaArg::Int  ? Event::CEventBus::CCustomEvent::TYPE_INT
+                                               : Event::CEventBus::CCustomEvent::TYPE_BOOL);
     auto event = makeShared<Event::CEventBus::CCustomEvent>(name, types);
     if (!HyprlandAPI::addEvent(m_hHandle, event))
         return false;
@@ -1264,6 +1290,58 @@ CHyprlandUtils::onWindowOpened(std::function<void(const std::string &)> callback
         if (w)
             callback(windowAddress(w));
     });
+}
+
+namespace {
+
+/** @brief Listeners of every lid switch device, present and future. */
+struct SLidWatcher {
+    std::function<void(bool)> callback;
+    std::vector<CHyprSignalListener> listeners;
+
+    void watch(const Hyprutils::Memory::CSharedPointer<Aquamarine::ISwitch> &device) {
+        if (!device)
+            return;
+        listeners.push_back(device->events.fire.listen(
+            [cb = callback](Aquamarine::ISwitch::SFireEvent event) {
+                if (event.type == Aquamarine::ISwitch::AQ_SWITCH_TYPE_LID)
+                    cb(event.enable);
+            }));
+    }
+};
+
+} // namespace
+
+std::shared_ptr<void> CHyprlandUtils::onLidSwitch(std::function<void(bool closed)> callback) const {
+    if (!callback || !g_pInputManager || !g_pCompositor || !g_pCompositor->m_aqBackend)
+        return nullptr;
+    auto watcher = std::make_shared<SLidWatcher>();
+    watcher->callback = std::move(callback);
+    for (const auto &sw : g_pInputManager->m_switches)
+        watcher->watch(sw.pDevice.lock());
+    // Devices added later: Hyprland follows them too, next to this listener.
+    std::weak_ptr<SLidWatcher> weak = watcher;
+    watcher->listeners.push_back(g_pCompositor->m_aqBackend->events.newSwitch.listen(
+        [weak](Hyprutils::Memory::CSharedPointer<Aquamarine::ISwitch> device) {
+            if (const auto w = weak.lock())
+                w->watch(device);
+        }));
+    return watcher;
+}
+
+std::optional<bool> CHyprlandUtils::readLidState() {
+    std::error_code ec;
+    for (const auto &entry : std::filesystem::directory_iterator("/proc/acpi/button/lid", ec)) {
+        std::ifstream file(entry.path() / "state");
+        std::string line;
+        if (file && std::getline(file, line)) {
+            if (line.find("closed") != std::string::npos)
+                return true;
+            if (line.find("open") != std::string::npos)
+                return false;
+        }
+    }
+    return std::nullopt;
 }
 
 CHyprSignalListener CHyprlandUtils::onWindowMoved(

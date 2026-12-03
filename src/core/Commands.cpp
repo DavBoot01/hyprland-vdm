@@ -117,6 +117,9 @@ Result<SVdctlCommand> finish(SVdctlCommand command) {
         return bad("the name must not be empty");
     if (auto *e = std::get_if<SExecCommand>(&command); e && trim(e->command).empty())
         return bad("exec: the command must not be empty");
+    if (auto *l = std::get_if<SLidCommand>(&command);
+        l && l->state != "closed" && l->state != "open" && l->state != "auto")
+        return bad(std::format("lid: '{}' is not closed, open or auto", l->state));
     return command;
 }
 
@@ -186,7 +189,7 @@ Result<SVdctlCommand> parseWords(std::string_view text) {
     const auto args = words(text);
     if (args.empty())
         return bad("missing operation: switch, move, rename, profile, focus, swap, exec, "
-                   "apply_rules, create or destroy");
+                   "apply_rules, create, destroy or lid");
     const auto op = args[0];
 
     if (op == "switch") {
@@ -287,6 +290,11 @@ Result<SVdctlCommand> parseWords(std::string_view text) {
         if (!d)
             return std::unexpected(d.error());
         return finish(SDestroyCommand{*d});
+    }
+    if (op == "lid") {
+        if (args.size() != 2)
+            return bad("lid: usage lid <closed|open|auto>");
+        return finish(SLidCommand{std::string(args[1])});
     }
     return bad(std::format("unknown operation '{}'", op));
 }
@@ -459,6 +467,15 @@ Result<SVdctlCommand> parseJson(std::string_view text) {
         if (!desktop)
             return bad("field 'desktop' must be a number or \"current\"");
         return finish(SDestroyCommand{desktop});
+    }
+    if (*op == "lid") {
+        if (auto ok = onlyFields(j, {"op", "state"}); !ok)
+            return std::unexpected(ok.error());
+        VDM_FIELD(state, std::string, j, "state");
+        auto st = required(state, "state");
+        if (!st)
+            return std::unexpected(st.error());
+        return finish(SLidCommand{*st});
     }
     return bad(std::format("unknown operation '{}'", *op));
 }

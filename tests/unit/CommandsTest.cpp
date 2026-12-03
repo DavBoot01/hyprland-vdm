@@ -40,6 +40,14 @@ TEST(Vdctl, SwitchWords) {
     EXPECT_TRUE(parsed<SSwitchCommand>("switch 3").explicitSwitch);
 }
 
+TEST(Vdctl, Lid) {
+    EXPECT_EQ(parsed<SLidCommand>("lid closed").state, "closed");
+    EXPECT_EQ(parsed<SLidCommand>(R"({"op":"lid","state":"auto"})").state, "auto");
+    EXPECT_NE(error("lid").find("usage"), std::string::npos);
+    EXPECT_NE(error("lid half").find("not closed, open or auto"), std::string::npos);
+    EXPECT_NE(error(R"({"op":"lid"})").find("state"), std::string::npos);
+}
+
 TEST(Vdctl, MoveWords) {
     auto m = parsed<SMoveCommand>("move 3 window=0x55d1 slot=1 x=10 y=20.5 follow").request;
     EXPECT_EQ(m.desktop, 3);

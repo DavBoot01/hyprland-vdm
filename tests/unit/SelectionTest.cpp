@@ -1,5 +1,6 @@
 #include "core/Selection.hpp"
 
+#include <algorithm>
 #include <gtest/gtest.h>
 
 using namespace VDM;
@@ -289,4 +290,77 @@ TEST(Selection, ApplicableProfilesNeedEveryOutputConnected) {
         outputs(), profiles());
     EXPECT_EQ(names, (std::vector<std::string>{"home", "alone"}));
     EXPECT_TRUE(applicableProfiles({}, outputs(), profiles()).empty());
+}
+
+// ── lid (M6) ────────────────────────────────────────────────────────────────
+
+namespace {
+
+std::vector<SOutputDecl> withLid() {
+    auto o = outputs();
+    o.front().lid = true; // embedded
+    return o;
+}
+
+SSelection closed(std::vector<SConnectedOutput> connected) {
+    return selectProfile(connected, withLid(), profiles(), {}, std::nullopt, true);
+}
+
+} // namespace
+
+TEST(SelectionLid, WorkWithoutThePanelIsExact) {
+    const auto s = closed({display("embedded", "eDP-1"), display("work_2", "DP-3"),
+                           {"DP-4", "AOC", "U27B3M", "17ZQ9HA009275", 3840, 2160}});
+    EXPECT_EQ(s.profile, "work");
+    EXPECT_EQ(s.kind, eMatchKind::Exact);
+    EXPECT_EQ(s.slotConnectors(), (std::vector<std::string>{"DP-4", "DP-3"}));
+    EXPECT_FALSE(plan(s, "eDP-1").enabled);
+    EXPECT_EQ(s.lidOff, "eDP-1");
+}
+
+TEST(SelectionLid, HomeStaysHomeAndPortableAloneLosesThePanel) {
+    const auto home = closed(
+        {display("embedded", "eDP-1"), display("home_1", "DP-4"), display("home_2", "DP-3")});
+    EXPECT_EQ(home.profile, "home");
+    EXPECT_EQ(home.kind, eMatchKind::Exact);
+    EXPECT_EQ(home.slotConnectors(), (std::vector<std::string>{"DP-4", "DP-3"}));
+    const auto portable = closed({display("embedded", "eDP-1"), display("portable", "DP-5")});
+    EXPECT_EQ(portable.profile, "home_portable"); // first declared with just portable
+    EXPECT_EQ(portable.kind, eMatchKind::Exact);
+    EXPECT_EQ(portable.slotConnectors(), (std::vector<std::string>{"DP-5"}));
+}
+
+TEST(SelectionLid, ThePanelAloneStaysOn) {
+    const auto s = closed({display("embedded", "eDP-1")});
+    EXPECT_EQ(s.profile, "alone");
+    EXPECT_TRUE(plan(s, "eDP-1").enabled);
+    EXPECT_FALSE(s.lidOff);
+}
+
+TEST(SelectionLid, WithoutALidDeclarationNothingChanges) {
+    const auto s = selectProfile({display("embedded", "eDP-1"), display("portable", "DP-5")},
+                                 outputs(), profiles(), {}, std::nullopt, true);
+    EXPECT_EQ(s.profile, "home_portable");
+    EXPECT_TRUE(plan(s, "eDP-1").enabled);
+    EXPECT_FALSE(s.lidOff);
+}
+
+TEST(SelectionLid, ReductionDropsEmptyProfilesAndMirrorsOfThePanel) {
+    auto profs = profiles();
+    auto mirrored = at("meeting_437");
+    mirrored.mirrorOf = "embedded";
+    profs.push_back({"mirror", {at("embedded"), mirrored}, std::nullopt});
+    const auto r = reduceForClosedLid({display("embedded", "eDP-1"), display("meeting_437", "HDMI-A-1")},
+                                      withLid(), profs);
+    EXPECT_EQ(r.connector, "eDP-1");
+    EXPECT_EQ(r.declaration, "embedded");
+    ASSERT_EQ(r.connected.size(), 1U);
+    EXPECT_TRUE(std::ranges::none_of(r.profiles, [](const auto &p) { return p.name == "alone"; }));
+    const auto m = std::ranges::find(r.profiles, "mirror", &SProfileDecl::name);
+    ASSERT_NE(m, r.profiles.end());
+    ASSERT_EQ(m->outputs.size(), 1U);
+    EXPECT_FALSE(m->outputs.front().mirrorOf);
+    EXPECT_EQ(applicableProfiles({display("embedded", "eDP-1"), display("meeting_437", "HDMI-A-1")},
+                                 withLid(), profiles(), true),
+              (std::vector<std::string>{"meetingroom_437"}));
 }

@@ -431,6 +431,19 @@ public:
      */
     void replaySwipe(unsigned fingers, const std::vector<std::pair<double, double>> &updates) const;
 
+    /**
+     * @brief Follows the lid switch: @p callback(closed) for every change reported by a
+     *        switch device of type lid, including devices added later. Destroying the handle
+     *        stops it.
+     */
+    [[nodiscard]] std::shared_ptr<void> onLidSwitch(std::function<void(bool closed)> callback) const;
+
+    /** @brief Schedules Hyprland's monitor rule reload and a frame on every output for it. */
+    void scheduleMonitorReload() const;
+
+    /** @brief Lid state from ACPI (/proc/acpi/button/lid/<any>/state): nullopt if unknown. */
+    static std::optional<bool> readLidState();
+
     /** @brief Posts "<event>>><data>" on socket2. @p data must be a single line. */
     void postSocket2(const std::string &event, const std::string &data) const;
 
@@ -506,14 +519,20 @@ public:
     [[nodiscard]] CHyprSignalListener
     onWindowClosed(std::function<void(const std::string &)> callback) const;
 
-    /** @brief Lua event argument: a string or an integer. */
-    using LuaEventArg = std::variant<std::string, int>;
+    /** @brief Lua event argument: a string, an integer or a boolean. */
+    using LuaEventArg = std::variant<std::string, int, bool>;
+
+    /** @brief Type of a Lua event argument. */
+    enum class eLuaArg { String, Int, Bool };
 
     /**
      * @brief Registers the Lua event @p name for hl.on(); @p stringArgs[i] says whether
      *        argument i is a string (else an integer). Removed by removeLuaEvents().
      */
     bool addLuaEvent(const std::string &name, std::vector<bool> stringArgs) const;
+
+    /** @brief Registers the Lua event @p name with these argument types. */
+    bool addLuaEvent(const std::string &name, const std::vector<eLuaArg> &args) const;
 
     /** @brief Emits a Lua event registered with addLuaEvent(). */
     void emitLuaEvent(const std::string &name, const std::vector<LuaEventArg> &args) const;

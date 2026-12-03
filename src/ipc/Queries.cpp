@@ -88,7 +88,8 @@ json status() {
                       {"desktops", json::array()},
                       {"groups", json::array()},
                       {"slots", json::array()},
-                      {"reserved", json::array()}});
+                      {"reserved", json::array()},
+                      {"lid", nullptr}});
         return j;
     }
 
@@ -144,6 +145,10 @@ json status() {
     j["reserved"] = json::array();
     for (const auto &range : model.reservedRanges())
         j["reserved"].push_back({{"lane", range.lane}, {"from", range.from}, {"to", range.to}});
+    if (const auto lid = manager.getLid())
+        j["lid"] = {{"output", lid->output}, {"closed", lid->closed}, {"source", lid->source}};
+    else
+        j["lid"] = nullptr;
     return j;
 }
 
@@ -222,6 +227,8 @@ json profile() {
                 entry["scale"] = plan->scale > 0 ? json(plan->scale) : json("auto");
                 entry["position"] = {{"x", plan->position.x}, {"y", plan->position.y}};
                 entry["mirror_of"] = plan->mirrorOf ? json(*plan->mirrorOf) : json(nullptr);
+                if (selection->lidOff == o.connector)
+                    entry["lid_closed"] = true;
             }
         }
         if (const auto *slot = manager.getModel().slotForConnector(o.connector);
@@ -278,6 +285,8 @@ std::string profileText(const json &p) {
             out << " (extra)";
         if (!o["enabled"].get<bool>())
             out << ", off";
+        if (o.value("lid_closed", false))
+            out << " (lid closed)";
         if (o.contains("slot"))
             out << std::format(", slot {}", o["slot"].get<int>());
         out << "\n";
@@ -384,6 +393,10 @@ std::string statusText(const json &s) {
     for (const auto &r : s.at("reserved"))
         out << std::format("reserved: lane {} workspaces {}-{}\n", r.at("lane").get<int>(),
                            r.at("from").get<int64_t>(), r.at("to").get<int64_t>());
+    if (const auto &lid = s.value("lid", json()); lid.is_object())
+        out << std::format("lid: {} {} ({})\n", lid.at("output").get<std::string>(),
+                           lid.at("closed").get<bool>() ? "closed" : "open",
+                           lid.at("source").get<std::string>());
     return out.str();
 }
 

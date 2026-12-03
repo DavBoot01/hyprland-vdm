@@ -12,7 +12,8 @@
     { "$ref": "#/$defs/exec" },
     { "$ref": "#/$defs/apply_rules" },
     { "$ref": "#/$defs/create" },
-    { "$ref": "#/$defs/destroy" }
+    { "$ref": "#/$defs/destroy" },
+    { "$ref": "#/$defs/lid" }
   ],
   "$defs": {
     "desktop": { "type": "integer", "minimum": 1 },
@@ -129,6 +130,16 @@
         "desktop": { "oneOf": [ { "$ref": "#/$defs/desktop" }, { "const": "current" } ] }
       },
       "required": ["op"],
+      "additionalProperties": false
+    },
+    "lid": {
+      "type": "object",
+      "description": "Overrides the lid state, or follows the lid switch again (auto). not_applicable without an output declared with lid = true (v0.6).",
+      "properties": {
+        "op": { "const": "lid" },
+        "state": { "enum": ["closed", "open", "auto"] }
+      },
+      "required": ["op", "state"],
       "additionalProperties": false
     }
   }

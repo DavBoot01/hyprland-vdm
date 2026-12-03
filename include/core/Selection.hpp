@@ -43,6 +43,8 @@ struct SSelection {
     bool forced = false;
     std::vector<SOutputPlan> outputs; ///< slot order first (enabled, non-mirroring), then the rest
     std::vector<std::string> warnings;
+    /// The lid output's connector, turned off because the lid is closed.
+    std::optional<std::string> lidOff;
 
     /** @brief Connectors of the slots, in slot order. */
     std::vector<std::string> slotConnectors() const;
@@ -55,6 +57,24 @@ struct SSize {
 SSize logicalSize(const SConnectedOutput &output, std::string_view mode, double scale,
                   int transform);
 
+/** @brief The connected set and the profiles as selection sees them with the lid closed. */
+struct SLidReduction {
+    std::vector<SConnectedOutput> connected;
+    std::vector<SProfileDecl> profiles;
+    std::optional<std::string> connector;   ///< The lid output's, when it was left out.
+    std::optional<std::string> declaration; ///< Its declaration name.
+};
+
+/**
+ * @brief With the lid closed (docs/design.md, Lid): when the output declared with lid = true
+ *        is connected together with another display, it leaves the connected set and every
+ *        profile; profiles left without outputs are dropped, mirrors of it become normal
+ *        outputs. Otherwise everything stays as it is (connector unset).
+ */
+SLidReduction reduceForClosedLid(const std::vector<SConnectedOutput> &connected,
+                                 const std::vector<SOutputDecl> &outputs,
+                                 const std::vector<SProfileDecl> &profiles);
+
 /**
  * @brief Chooses the profile for the connected displays and plans every output.
  *
@@ -64,11 +84,14 @@ SSize logicalSize(const SConnectedOutput &output, std::string_view mode, double 
  * output not connected is never chosen. Deterministic.
  *
  * @param forced when set and applicable, this profile is used instead of the automatic choice.
+ * @param lidClosed the lid is closed: selection runs on reduceForClosedLid(), and the lid
+ *        output, when left out, is planned disabled at the end (lidOff).
  */
 SSelection selectProfile(const std::vector<SConnectedOutput> &connected,
                          const std::vector<SOutputDecl> &outputs,
                          const std::vector<SProfileDecl> &profiles, const SDefaultsConfig &defaults,
-                         const std::optional<std::string> &forced = std::nullopt);
+                         const std::optional<std::string> &forced = std::nullopt,
+                         bool lidClosed = false);
 
 /**
  * @brief Names of the declared profiles that can be used now: every output they list is
@@ -76,6 +99,7 @@ SSelection selectProfile(const std::vector<SConnectedOutput> &connected,
  */
 std::vector<std::string> applicableProfiles(const std::vector<SConnectedOutput> &connected,
                                             const std::vector<SOutputDecl> &outputs,
-                                            const std::vector<SProfileDecl> &profiles);
+                                            const std::vector<SProfileDecl> &profiles,
+                                            bool lidClosed = false);
 
 } // namespace VDM

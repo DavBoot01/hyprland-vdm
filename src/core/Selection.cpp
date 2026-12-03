@@ -122,9 +122,38 @@ SSize logicalSize(const SConnectedOutput &output, std::string_view mode, double 
     return {w / s, h / s};
 }
 
+SLidReduction reduceForClosedLid(const std::vector<SConnectedOutput> &connected,
+                                 const std::vector<SOutputDecl> &outputs,
+                                 const std::vector<SProfileDecl> &profiles) {
+    SLidReduction r{connected, profiles, std::nullopt, std::nullopt};
+    const auto lid = std::ranges::find_if(outputs, &SOutputDecl::lid);
+    if (lid == outputs.end() || connected.size() < 2)
+        return r;
+    const auto connector = resolveIdentities(connected, outputs).connectorOf(lid->name);
+    if (!connector)
+        return r;
+    r.connector = connector;
+    r.declaration = lid->name;
+    std::erase_if(r.connected, [&](const auto &o) { return o.connector == *connector; });
+    for (auto &p : r.profiles) {
+        std::erase_if(p.outputs, [&](const auto &e) { return e.output == lid->name; });
+        for (auto &e : p.outputs)
+            if (e.mirrorOf == lid->name)
+                e.mirrorOf.reset();
+    }
+    std::erase_if(r.profiles, [](const auto &p) { return p.outputs.empty(); });
+    return r;
+}
+
 std::vector<std::string> applicableProfiles(const std::vector<SConnectedOutput> &connected,
                                             const std::vector<SOutputDecl> &outputs,
-                                            const std::vector<SProfileDecl> &profiles) {
+                                            const std::vector<SProfileDecl> &profiles,
+                                            bool lidClosed) {
+    if (lidClosed) {
+        const auto r = reduceForClosedLid(connected, outputs, profiles);
+        if (r.connector)
+            return applicableProfiles(r.connected, outputs, r.profiles, false);
+    }
     const auto ids = resolveIdentities(connected, outputs);
     std::vector<std::string> names;
     for (const auto &p : profiles)
@@ -137,7 +166,20 @@ std::vector<std::string> applicableProfiles(const std::vector<SConnectedOutput> 
 SSelection selectProfile(const std::vector<SConnectedOutput> &connected,
                          const std::vector<SOutputDecl> &outputs,
                          const std::vector<SProfileDecl> &profiles, const SDefaultsConfig &defaults,
-                         const std::optional<std::string> &forced) {
+                         const std::optional<std::string> &forced, bool lidClosed) {
+    if (lidClosed) {
+        const auto r = reduceForClosedLid(connected, outputs, profiles);
+        if (r.connector) {
+            auto result = selectProfile(r.connected, outputs, r.profiles, defaults, forced, false);
+            SOutputPlan off;
+            off.connector = *r.connector;
+            off.declaration = r.declaration;
+            off.enabled = false;
+            result.outputs.push_back(std::move(off));
+            result.lidOff = r.connector;
+            return result;
+        }
+    }
     SSelection result;
     const auto ids = resolveIdentities(connected, outputs);
     result.warnings = ids.warnings;

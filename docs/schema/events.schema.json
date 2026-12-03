@@ -10,7 +10,8 @@
     { "$ref": "#/$defs/layout" },
     { "$ref": "#/$defs/profile" },
     { "$ref": "#/$defs/windows" },
-    { "$ref": "#/$defs/notice" }
+    { "$ref": "#/$defs/notice" },
+    { "$ref": "#/$defs/lid" }
   ],
   "$defs": {
     "v": { "const": 1 },
@@ -71,6 +72,17 @@
         "forced": { "type": "boolean" }
       },
       "required": ["v", "seq", "name", "kind", "forced"]
+    },
+    "lid": {
+      "type": "object",
+      "description": "The lid state the plugin uses changed; only with an output declared with lid = true (v0.6).",
+      "properties": {
+        "v": { "$ref": "#/$defs/v" },
+        "seq": { "$ref": "#/$defs/seq" },
+        "closed": { "type": "boolean" },
+        "source": { "enum": ["device", "acpi", "manual"] }
+      },
+      "required": ["v", "seq", "closed", "source"]
     },
     "windows": {
       "type": "object",
