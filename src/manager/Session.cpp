@@ -280,6 +280,7 @@ void CVirtualDesktopManager::applyPlaces() {
                                     target->workspace, target->away ? ", its display is away" : ""));
     }
     refreshPlaceRules(false, false);
+    Events::post("session", {{"restored", nullptr}, {"pending", m_places.pending().size()}});
     scheduleSessionWrite();
 }
 
@@ -371,6 +372,8 @@ Result<void> CVirtualDesktopManager::sessionAction(const std::string &action) {
         m_placesTaken.clear();
         refreshPlaceRules(false, false);
         AppLog::logInfo(std::format("session: {} place(s) forgotten", n));
+        if (n != 0)
+            Events::post("session", {{"restored", nullptr}, {"pending", 0}});
     } else if (action != "save") {
         return fail(eErrorCode::BadArgument,
                     std::format("session: '{}' is not save or forget", action));

@@ -784,7 +784,7 @@ All within API version 1:
 | Lua | `vdm.session(action)`, as `vdctl session`. |
 | `vdsession` (new query) | The session: `file`, `writable`, `saved_at`, how the plugin started (`restored`: `restart`, `reload` or `null`), and the pending places with the workspace each would use now. |
 | `vdstatus` | `session`: `{ "file", "saved_at", "pending" }`, or `null` with `persist = false`. |
-| `vdm.session` event | `{ "restored": "restart" \| "reload", "pending": n }` when the plugin restored a session. |
+| `vdm.session` event | `{ "restored": "restart" \| "reload", "pending": n }` when the plugin restored a session; `restored: null` when a place was taken or the places were forgotten. |
 | Notices | `session_restored` (info, follows `defaults.notify`: "session restored: desktop 3, 7 windows waiting for their place"); `session_ignored` (warning); `session_not_written` (error, a write failed). |
 
 Schemas to update together: `vdctl.schema.json` (`session`), `vdstatus.schema.json` (`session`), a new `vdsession.schema.json`, `events.schema.json` (`vdm.session`). Documents: `configuration.md` (`persist`), `ipc.md`, this document ([overview](#overview), [unload and restart](#unload-and-restart)).

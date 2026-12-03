@@ -229,7 +229,7 @@ Each event is one line on socket2: `vdm.<topic>>>` followed by a compact JSON ob
 | `vdm.windows` | Windows on managed workspaces changed | `workspaces` (ids touched) |
 | `vdm.notice` | A notification is issued and `notify_via` includes `events` | `level`, `code`, `message` |
 | `vdm.lid` | The lid state the plugin uses changed, with an output declared with `lid = true` (*from v0.6*) | `closed`, `source` (`device`, `acpi`, `manual`) |
-| `vdm.session` | The plugin restored a session (*from v0.7*) | `restored` (`restart`, `reload`), `pending` (places waiting) |
+| `vdm.session` | The plugin restored a session, or the places waiting for a window changed (*from v0.7*) | `restored` (`restart`, `reload`; `null` when a place was taken or the places were forgotten), `pending` (places waiting) |
 
 Example:
 
