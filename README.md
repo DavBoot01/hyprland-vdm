@@ -2,7 +2,7 @@
 
 Virtual desktops for Hyprland. A desktop is a set of workspaces, one per monitor, that are shown together: switching to desktop 2 changes every monitor at once. The plugin also recognises the connected displays and applies a matching layout, so the monitor order, and with it the workspaces each monitor shows, stays stable when cables move. External applications such as shells and bars control it and follow its state through Hyprland's sockets.
 
-> **Status: v0.4.** Desktops, switching, window operations (move, focus, swap), monitor profiles (replacing kanshi) with manual selection, groups and static monitors, the touchpad swipe, application rules (open an application on a desktop and output, launch with a target) and the client interface (`vdctl`, `vdstatus`, `vdwindows`, `vdprofile`, `vdrules`, `vdm.*` events) work. See [CHANGELOG.md](CHANGELOG.md).
+> **Status: v0.7.** Desktops, switching, window operations (move, focus, swap), monitor profiles (replacing kanshi) with manual selection, groups and static monitors, the touchpad swipe, application rules (open an application on a desktop and output, launch with a target), dynamic desktops (create, destroy, spare), docking (windows back on their display, the laptop lid, back to the previous desktop), sessions (state kept across restarts, reopened applications back in their place) and the client interface (`vdctl`, `vdstatus`, `vdwindows`, `vdprofile`, `vdrules`, `vdsession`, `vdm.*` events) work. See [CHANGELOG.md](CHANGELOG.md).
 
 ## Documentation
 
@@ -49,10 +49,11 @@ Source layout:
 
 | Folder | Contents |
 |---|---|
-| `src/core` | Pure logic: desktop model, workspace id scheme. Built without Hyprland headers, unit-tested. |
+| `src/core` | Pure logic: desktop model, workspace id scheme, profiles, rules, homes, sessions and places. Built without Hyprland headers, unit-tested. |
+| `src/config` | Lua configuration: `vdm.*` functions and their validation. |
 | `src/hypr` | `CHyprlandUtils`, the only code that touches Hyprland internals. |
 | `src/manager` | Applies the model to Hyprland: workspaces, rules, switching. |
-| `src/ipc` | hyprctl commands. |
+| `src/ipc` | hyprctl commands, queries and events. |
 | `src/log` | Logging. |
 | `tests/unit` | GoogleTest unit tests. |
 | `dbg` | Nested test configuration, smoke test and helpers. |
