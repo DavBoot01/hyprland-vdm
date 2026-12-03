@@ -87,11 +87,11 @@
     },
     "session": {
       "type": "object",
-      "description": "The plugin restored a session: after a Hyprland restart or a plugin reload (v0.7).",
+      "description": "The plugin restored a session (restored: restart or reload), or the places waiting for a window changed: one was taken, or they were forgotten (restored: null) (v0.7).",
       "properties": {
         "v": { "$ref": "#/$defs/v" },
         "seq": { "$ref": "#/$defs/seq" },
-        "restored": { "enum": ["restart", "reload"] },
+        "restored": { "enum": ["restart", "reload", null] },
         "pending": { "type": "integer", "minimum": 0, "description": "Places waiting for a window." }
       },
       "required": ["v", "seq", "restored", "pending"]

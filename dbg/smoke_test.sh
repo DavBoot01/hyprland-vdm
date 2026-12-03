@@ -1546,6 +1546,7 @@ if [ "$TEST_WINDOWS" -eq 1 ]; then
         jqok '.session.pending[] | select(.class == "vdmplace" and .title == "alpha") | .workspace == 203' <<<"$(hcj vdsession)"
     # Opened again in another order: each takes its own place, by initial title. A place
     # is a display: WAYLAND-3, slot 1 before the restart, is slot 2 (lane 2) now.
+    events_start
     open_titled vdmplace beta
     open_titled vdmother one
     open_titled vdmplace alpha
@@ -1558,6 +1559,9 @@ if [ "$TEST_WINDOWS" -eq 1 ]; then
         grep -qxE "2|102|202" <<<"$gamma_ws"
     check "every place is taken" wait_for "no pending vdmplace" \
         "jq -e '[.pending[] | select(.class == \"vdmplace\" or .class == \"vdmother\")] | length == 0' \"\$SESSION_FILE\" >/dev/null" 5
+    expect_vdm_event "vdm.session when a place is taken" session '.restored == null'
+    check_events_valid
+    events_stop
 fi
 check "the session now names the new instance" \
     wait_for "the new instance in the session" "jq -e --arg s \"\$HYPRLAND_INSTANCE_SIGNATURE\" '.instance == \$s' \"\$SESSION_FILE\" >/dev/null" 5
