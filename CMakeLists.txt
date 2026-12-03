@@ -66,6 +66,7 @@ add_library(${PROJECT_NAME} MODULE
     src/hypr/HyprlandUtils.cpp
     src/log/LoggerFacade.cpp
     src/manager/VirtualDesktopManager.cpp
+    src/manager/Session.cpp
     src/ipc/Commands.cpp
     src/ipc/Events.cpp
     src/ipc/Queries.cpp

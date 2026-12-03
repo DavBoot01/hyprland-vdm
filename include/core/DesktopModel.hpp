@@ -211,6 +211,10 @@ public:
      */
     Result<void> rename(int desktop, std::string name);
 
+    /** @brief Names given at runtime (rename, create, renumbering); "" names a desktop by its
+     *         number. */
+    const std::map<int, std::string> &runtimeNames() const { return m_runtimeNames; }
+
     const std::vector<SSlot> &slots() const { return m_slots; }
 
     /** @brief Managed slots only, in slot order. */

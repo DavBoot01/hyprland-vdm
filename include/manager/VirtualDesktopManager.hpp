@@ -13,12 +13,14 @@
 #include "core/Homes.hpp"
 #include "core/MonitorConfig.hpp"
 #include "core/Selection.hpp"
+#include "core/Session.hpp"
 #include "core/Swipe.hpp"
 #include "core/WorkspaceScheme.hpp"
 #include "hypr/HyprlandUtils.hpp"
 
 #include <chrono>
 #include <cstddef>
+#include <filesystem>
 #include <map>
 #include <nlohmann/json.hpp>
 #include <set>
@@ -185,6 +187,12 @@ public:
      * Errors: unknown window; a given window no rule matches (not_applicable).
      */
     Result<void> applyRules(const std::optional<std::string> &window);
+
+    /** @brief The session file, empty with persist off or no place to write it. */
+    const std::filesystem::path &getSessionPath() const { return m_sessionPath; }
+
+    /** @brief Writes the session now if it changed (@p force: in any case). */
+    void writeSession(bool force = false);
 
     /** @brief Commands waiting for a transition to end, at most. */
     static constexpr size_t MAX_QUEUED = 32;
@@ -438,6 +446,26 @@ private:
      *        its first slot, or 1. Later syncs keep the model's desktops.
      */
     void adoptActiveDesktops();
+
+    // Sessions (docs/design.md, Sessions).
+    std::filesystem::path m_sessionPath;
+    bool m_sessionChecked = false;  ///< the file was looked at, with a valid configuration
+    bool m_sessionWritable = false; ///< persist on, and no other running instance owns the file
+    std::string m_sessionWritten;   ///< the content last written, saved_at left out
+    CHyprlandUtils::TimerHandle m_sessionTimer;
+    std::optional<SSession> m_loadedSession;          ///< read at load, until restored
+    Session::eOwnership m_sessionOrigin = Session::eOwnership::Restart;
+    std::vector<SPlace> m_pendingPlaces;              ///< places not taken yet (after a restart)
+
+    /** @brief With the first valid configuration: reads the file and decides whether this
+     *         instance may use it (persist off: nothing). */
+    void checkSession();
+
+    /** @brief Something the session holds may have changed: write in a second. */
+    void scheduleSessionWrite();
+
+    /** @brief What the session holds now. */
+    SSession sessionSnapshot() const;
 
     /** @brief Groups to show again after their active desktop was removed by a reload. */
     std::vector<std::string> m_groupsToShow;

@@ -23,6 +23,9 @@ SCHEMA_DIR="$PROJECT_DIR/docs/schema"
 EVENTS_FILE=$(mktemp -t vdm-events.XXXXXX)
 EXTRA_FILE=$(mktemp -t vdm-extra.XXXXXX.lua)
 LOG_CAPTURE=$(mktemp -t vdm-log.XXXXXX)
+# The nested instance keeps its session apart from the user's (docs/design.md, Sessions).
+STATE_DIR=$(mktemp -d -t vdm-state.XXXXXX)
+SESSION_FILE="$STATE_DIR/hyprland-vdm/session.json"
 HYPR_RUNTIME="$XDG_RUNTIME_DIR/hypr"
 
 TEST_RULES=0 TEST_WINDOWS=0 AUTOLOAD=0 KEEP=0
@@ -68,6 +71,7 @@ cleanup() {
     log_stop
     [ -n "${VDM_KEEP_LOG:-}" ] && cp "$LOG_CAPTURE" "$VDM_KEEP_LOG" # the plugin's log, for debugging
     rm -f "$EVENTS_FILE" "$EXTRA_FILE" "$LOG_CAPTURE"
+    [ "$KEEP" -eq 0 ] && rm -rf "$STATE_DIR"
     if [ -n "$HYPR_PID" ] && [ "$KEEP" -eq 0 ]; then
         kill "$HYPR_PID" 2>/dev/null
         wait "$HYPR_PID" 2>/dev/null
@@ -91,6 +95,7 @@ start_nested() {
     before=$(command ls -1 "$HYPR_RUNTIME" 2>/dev/null)
     (
         export VDM_TEST_RULES=$TEST_RULES VDM_TEST_WINDOWS=$TEST_WINDOWS VDM_TEST_EXTRA=$EXTRA_FILE
+        export XDG_STATE_HOME=$STATE_DIR
         if [ "$AUTOLOAD" -eq 1 ]; then export VDM_PLUGIN="$PLUGIN_SO"; else unset VDM_PLUGIN; fi
         unset HYPRLAND_INSTANCE_SIGNATURE
         exec start-hyprland -- --config "$CONFIG_FILE"
@@ -1379,6 +1384,20 @@ if command -v kanshi >/dev/null; then
 else
     info "kanshi not installed: override detection not tested"
 fi
+
+section "session file"
+check "the session is written under XDG_STATE_HOME" wait_for "the session file" '[ -s "$SESSION_FILE" ]'
+session=$(cat "$SESSION_FILE" 2>/dev/null)
+status=$(hcj vdstatus)
+check "the session names this instance" jqok --arg s "$HYPRLAND_INSTANCE_SIGNATURE" '.format == 1 and .instance == $s' <<<"$session"
+check "the session holds the desktops and groups" \
+    jqok --argjson st "$status" '.desktops.count == $st.count and ([.groups[] | {name, active}] == [$st.groups[] | {name, active}])' <<<"$session"
+if [ "$TEST_WINDOWS" -eq 1 ]; then
+    check "the session holds a place for every managed window ($(jq '.places | length' <<<"$session"))" \
+        test "$(jq '.places | length' <<<"$session")" -eq "$(hcj clients | jq '[.[] | select(.workspace.id > 0)] | length')"
+fi
+hc vdctl rename 2 Sess >/dev/null
+check "a rename is written within a second or two" wait_for "the rename in the session" 'jq -e ".desktops.names[\"2\"] == \"Sess\"" "$SESSION_FILE" >/dev/null' 5
 
 section "unload"
 if [ "$TEST_WINDOWS" -eq 1 ]; then

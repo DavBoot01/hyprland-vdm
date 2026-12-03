@@ -314,6 +314,8 @@ CHyprlandUtils::WindowInfo makeWindowInfo(const PHLWINDOW &w) {
     info.address = windowAddress(w);
     info.appClass = w->metadata().appID();
     info.title = w->metadata().title();
+    info.initialClass = w->metadata().initialAppID();
+    info.initialTitle = w->metadata().initialTitle();
     if (w->m_workspace) {
         info.workspace = toPluginID(w->m_workspace);
         info.special = w->m_workspace->type() == Workspace::eWorkspaceType::SPECIAL;
@@ -978,6 +980,10 @@ void CHyprlandUtils::armTimer(const TimerHandle &timer, int ms) const {
             ->updateTimeout(std::chrono::milliseconds(ms));
 }
 
+std::string CHyprlandUtils::instanceSignature() const {
+    return g_pCompositor ? g_pCompositor->m_instanceSignature : std::string();
+}
+
 bool CHyprlandUtils::isTimerArmed(const TimerHandle &timer) const {
     return timer && (*static_cast<SP<CEventLoopTimer> *>(timer.get()))->armed();
 }
@@ -1330,6 +1336,10 @@ std::shared_ptr<void> CHyprlandUtils::onLidSwitch(std::function<void(bool closed
 }
 
 std::optional<bool> CHyprlandUtils::readLidState() {
+    // Only a Hyprland that drives the hardware (DRM, with a session) has this machine's lid:
+    // a nested instance does not, and must not follow it.
+    if (!g_pCompositor || !g_pCompositor->m_aqBackend || !g_pCompositor->m_aqBackend->hasSession())
+        return std::nullopt;
     std::error_code ec;
     for (const auto &entry : std::filesystem::directory_iterator("/proc/acpi/button/lid", ec)) {
         std::ifstream file(entry.path() / "state");
