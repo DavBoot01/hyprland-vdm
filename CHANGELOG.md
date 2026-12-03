@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.6.0 — 2026-12-03
+
+Docking: windows back on their display, the laptop lid, back to the previous desktop.
+
+- Windows back on their display (`vdm.defaults{ restore = true }`, the default): when a display goes away, each window the plugin merges into another slot remembers it (its declaration, else make/model/serial when the serial is known, else its connector), and goes back to it when it gets a slot again, at any desk, on the desktop it is on then, with its floating position and size and its fullscreen mode. Moving the window to another display, or closing it, forgets it; another desktop of the same display does not. `vdwindows` reports each window's `home`; an info notice `windows_restored` follows `defaults.notify`. A display that only changes slot keeps its windows.
+- Lid: `vdm.output{ lid = true }` marks the laptop panel (at most one). With the lid closed and another display connected, the panel leaves the connected set and every profile, profiles left empty are dropped, and selection runs on the rest, so existing profiles keep working; the panel is turned off and its windows come back when the lid opens. With the panel alone nothing changes. The plugin follows the lid switch devices itself and reads `/proc/acpi` at load; `vdctl lid closed|open|auto` and `vdm.lid()` override it. Reported as the `vdm.lid` event, the Lua event `vdm.lid.changed(closed)`, `vdstatus.lid` and `lid_closed` in `vdprofile`. A lid change drops a forced profile and waits for the debounce, like a hot-plug.
+- Previous desktop: `vdm.switch("last")` and `vdctl switch last` go back to the desktop a group showed before; `vdm.desktops{ back_and_forth = true }` makes an explicit switch to the shown desktop do it, as in i3. It follows renumbering; `vdstatus` reports `previous` per group.
+- Fix: a monitor rule change could stay pending until something redrew the screen (Hyprland applies monitor rules before the next frame); the plugin now requests a frame on every output, so a display turned on again by a profile or the lid comes back at once.
+- All additions within API version 1; schemas updated (`vdctl`, `vdstatus`, `vdwindows`, `events`).
+
 ## v0.5.0 — 2026-12-02
 
 Dynamic desktops: the number of desktops can change at runtime.
