@@ -92,6 +92,21 @@
         },
         "required": ["lane", "from", "to"]
       }
+    },
+    "lid": {
+      "description": "The lid as the plugin uses it; null without an output declared with lid = true (v0.6).",
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "properties": {
+            "output": { "type": "string", "description": "Declaration name of the lid output." },
+            "closed": { "type": "boolean" },
+            "source": { "enum": ["device", "acpi", "manual"] }
+          },
+          "required": ["output", "closed", "source"]
+        }
+      ]
     }
   },
   "required": ["api", "seq", "count", "stride", "max_slots", "profile", "desktops", "groups", "slots", "reserved"],

@@ -77,6 +77,17 @@ public:
     /** @brief Homes of the windows merged away from their display (restore). */
     const CHomeBook &getHomes() const { return m_homes; }
 
+    /** @brief The lid as the plugin uses it, when an output is declared with lid = true. */
+    struct SLidState {
+        std::string output; ///< The declaration name.
+        bool closed = false;
+        std::string source; ///< "device", "acpi" or "manual"
+    };
+    std::optional<SLidState> getLid() const;
+
+    /** @brief Whether the plugin counts the lid as closed now (false without a lid output). */
+    bool lidClosed() const;
+
     /** @brief Settings in effect (vdm.desktops or the defaults). */
     const SDesktopsConfig &getConfig() const { return m_model.config(); }
 
@@ -379,6 +390,22 @@ private:
      *        rules and persistence so that Hyprland destroys them once empty.
      */
     void retireLane(const SSlot &gone);
+
+    // Lid (docs/design.md, Lid): device events, ACPI at load, manual override.
+    std::shared_ptr<void> m_lidWatcher;
+    std::optional<bool> m_lidDevice;          ///< nullopt: unknown, counts as open
+    std::string m_lidDeviceSource = "acpi";   ///< where m_lidDevice came from
+    std::optional<bool> m_lidOverride;        ///< vdctl lid closed|open
+    bool m_lidReported = false;               ///< the state last acted upon
+
+    /** @brief Whether an output is declared with lid = true. */
+    bool hasLidOutput() const;
+
+    /** @brief The state may have changed: report it and select again after the debounce. */
+    void onLidChanged();
+
+    /** @brief vdctl lid / vdm.lid: "closed", "open", or "auto" (back to the device). */
+    Result<void> setLid(const std::string &state);
 
     // Windows back on their display (docs/design.md, Docking).
     CHomeBook m_homes;

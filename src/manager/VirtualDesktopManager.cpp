@@ -48,6 +48,18 @@ void CVirtualDesktopManager::initialize() {
     Notices::reset();
     (void)m_hypr->addLuaEvent("vdm.desktop.changed", {true, false});
     (void)m_hypr->addLuaEvent("vdm.profile.applied", {true, true});
+    (void)m_hypr->addLuaEvent("vdm.lid.changed", std::vector{CHyprlandUtils::eLuaArg::Bool});
+    // The lid: ACPI for the state at load (libinput reports changes only), then the device.
+    m_lidDevice = CHyprlandUtils::readLidState();
+    m_lidDeviceSource = "acpi";
+    m_lidOverride.reset();
+    m_lidReported = m_lidDevice.value_or(false);
+    m_lidWatcher = m_hypr->onLidSwitch([this](bool closed) {
+        m_lidDevice = closed;
+        m_lidDeviceSource = "device";
+        AppLog::logInfo(std::format("lid switch: {}", closed ? "closed" : "open"));
+        onLidChanged();
+    });
     m_windowsTimer = m_hypr->makeTimer([this] {
         auto ids = nlohmann::json::array();
         for (const auto id : std::exchange(m_touchedWorkspaces, {}))
@@ -222,6 +234,7 @@ void CVirtualDesktopManager::applySelection() {
         const bool changed = !m_selection || m_selection->profile != selection->profile ||
                              m_selection->kind != selection->kind ||
                              m_selection->forced != selection->forced ||
+                             m_selection->lidOff != selection->lidOff ||
                              m_selection->slotConnectors() != selection->slotConnectors();
         if (changed) {
             const auto name = selection->profile.value_or("");
@@ -237,6 +250,8 @@ void CVirtualDesktopManager::applySelection() {
                 auto message = selection->profile
                                    ? std::format("Profile {} ({})", name, kind)
                                    : std::string("No profile matches: displays extended");
+                if (selection->lidOff)
+                    message += ", lid closed";
                 if (!unknown.empty())
                     message += std::format(". Unknown display {}: run 'hyprctl vdprofile identify'",
                                            unknown);
@@ -294,7 +309,8 @@ std::vector<SConnectedOutput> CVirtualDesktopManager::connectedOutputs() const {
 }
 
 std::vector<std::pair<std::string, bool>> CVirtualDesktopManager::getProfileChoices() const {
-    const auto usable = applicableProfiles(connectedOutputs(), m_outputDecls, m_profileDecls);
+    const auto usable =
+        applicableProfiles(connectedOutputs(), m_outputDecls, m_profileDecls, lidClosed());
     std::vector<std::pair<std::string, bool>> choices;
     for (const auto &p : m_profileDecls)
         choices.emplace_back(p.name, std::ranges::find(usable, p.name) != usable.end());
@@ -307,8 +323,8 @@ Result<void> CVirtualDesktopManager::useProfile(const std::string &name) {
     } else {
         if (std::ranges::none_of(m_profileDecls, [&](const auto &p) { return p.name == name; }))
             return fail(eErrorCode::NotFound, std::format("no profile named '{}'", name));
-        const auto preview =
-            selectProfile(connectedOutputs(), m_outputDecls, m_profileDecls, m_defaults, name);
+        const auto preview = selectProfile(connectedOutputs(), m_outputDecls, m_profileDecls,
+                                           m_defaults, name, lidClosed());
         if (!preview.forced)
             return fail(eErrorCode::NotApplicable,
                         std::format("profile '{}' needs outputs that are not connected", name));
@@ -331,7 +347,8 @@ void CVirtualDesktopManager::onOutputConnected(const std::string &connector) {
     for (const auto &o : m_hypr->getConnectedOutputs())
         connected.push_back(
             {o.connector, o.make, o.model, o.serial, o.preferredWidth, o.preferredHeight});
-    const auto preview = selectProfile(connected, m_outputDecls, m_profileDecls, m_defaults);
+    const auto preview = selectProfile(connected, m_outputDecls, m_profileDecls, m_defaults,
+                                       std::nullopt, lidClosed());
     const auto plan = std::ranges::find(preview.outputs, connector, &SOutputPlan::connector);
     if (plan == preview.outputs.end())
         return;
@@ -344,6 +361,52 @@ void CVirtualDesktopManager::onOutputConnected(const std::string &connector) {
     (void)m_hypr->setPluginMonitorRules(rules);
     AppLog::logInfo(
         std::format("{} connected: provisional rule, profile after the debounce", connector));
+}
+
+bool CVirtualDesktopManager::hasLidOutput() const {
+    return std::ranges::any_of(m_outputDecls, &SOutputDecl::lid);
+}
+
+bool CVirtualDesktopManager::lidClosed() const {
+    return m_lidOverride.value_or(m_lidDevice.value_or(false));
+}
+
+std::optional<CVirtualDesktopManager::SLidState> CVirtualDesktopManager::getLid() const {
+    const auto decl = std::ranges::find_if(m_outputDecls, &SOutputDecl::lid);
+    if (decl == m_outputDecls.end())
+        return std::nullopt;
+    return SLidState{decl->name, lidClosed(), m_lidOverride ? "manual" : m_lidDeviceSource};
+}
+
+void CVirtualDesktopManager::onLidChanged() {
+    const bool closed = lidClosed();
+    if (closed == m_lidReported)
+        return;
+    m_lidReported = closed;
+    const auto lid = getLid();
+    if (!lid)
+        return; // without a lid output the lid changes nothing
+    AppLog::logInfo(std::format("lid {} ({}): selecting a profile after the debounce",
+                                closed ? "closed" : "open", lid->source));
+    Events::post("lid", {{"closed", closed}, {"source", lid->source}});
+    m_hypr->emitLuaEvent("vdm.lid.changed", {closed});
+    // Like a change of the connected displays: the forcing ends, selection after the debounce.
+    m_forcedProfile.reset();
+    restartDebounce();
+}
+
+Result<void> CVirtualDesktopManager::setLid(const std::string &state) {
+    if (!hasLidOutput())
+        return fail(eErrorCode::NotApplicable, "no output is declared with lid = true");
+    if (state == "auto")
+        m_lidOverride.reset();
+    else if (state == "closed" || state == "open")
+        m_lidOverride = state == "closed";
+    else
+        return fail(eErrorCode::BadArgument,
+                    std::format("lid: '{}' is not closed, open or auto", state));
+    onLidChanged();
+    return {};
 }
 
 void CVirtualDesktopManager::restartDebounce() {
@@ -368,7 +431,8 @@ CVirtualDesktopManager::installSelection(const std::vector<SOutputDecl> &outputs
     if (connected.empty())
         return std::nullopt; // selection waits for the first output
 
-    auto selection = selectProfile(connected, outputs, profiles, defaults, m_forcedProfile);
+    auto selection =
+        selectProfile(connected, outputs, profiles, defaults, m_forcedProfile, lidClosed());
     if (report)
         for (const auto &warning : selection.warnings)
             Notices::notify(Notices::eLevel::Warn, "profile_warning", warning);
@@ -451,6 +515,8 @@ void CVirtualDesktopManager::shutdown() {
     m_windowOpenListener.reset();
     m_windowMovedListener.reset();
     m_windowClosedListener.reset();
+    m_lidWatcher.reset();
+    m_lidOverride.reset();
     m_homes.clear();
     m_identities.clear();
     if (m_hypr) {
@@ -1291,6 +1357,8 @@ Result<void> CVirtualDesktopManager::execute(const SVdctlCommand &command) {
                 return {};
             } else if constexpr (std::is_same_v<T, SDestroyCommand>) {
                 return destroyDesktop(c.desktop);
+            } else if constexpr (std::is_same_v<T, SLidCommand>) {
+                return setLid(c.state);
             } else {
                 return applyRules(c.window);
             }
@@ -1301,6 +1369,13 @@ Result<void> CVirtualDesktopManager::execute(const SVdctlCommand &command) {
 Result<bool> CVirtualDesktopManager::submit(const SVdctlCommand &command) {
     if (!isReady())
         return fail(eErrorCode::NotReady, "the plugin has not set up its desktops yet");
+    // The lid only changes state and restarts the debounce: like the switch itself, it is
+    // never queued, so closing and opening within the debounce changes nothing.
+    if (std::holds_alternative<SLidCommand>(command)) {
+        if (auto result = execute(command); !result)
+            return std::unexpected(result.error());
+        return false;
+    }
     if (inTransition()) {
         if (m_queue.size() >= MAX_QUEUED)
             return fail(eErrorCode::NotReady,

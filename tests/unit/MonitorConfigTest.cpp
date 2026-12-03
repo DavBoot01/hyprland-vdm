@@ -73,6 +73,16 @@ TEST(Positions, Parse) {
     EXPECT_FALSE(parsePosition("ax0"));
 }
 
+TEST(OutputValidation, OnlyOneLid) {
+    auto panel = connector("embedded", "eDP-1");
+    panel.lid = true;
+    EXPECT_TRUE(validateOutput(panel, {edid("home_1", "MSI MD271QP")}, {}).empty());
+    auto second = connector("other", "eDP-2");
+    second.lid = true;
+    EXPECT_TRUE(mentions(validateOutput(second, {panel}, {}),
+                         "field 'lid': only one output can have a lid ('embedded' has it)"));
+}
+
 TEST(OutputValidation, Accepted) {
     EXPECT_TRUE(validateOutput(edid("home_1", "MSI MD271QP"), {}, {}).empty());
     EXPECT_TRUE(validateOutput(connector("embedded", "eDP-1"), {}, {}).empty());

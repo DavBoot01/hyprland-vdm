@@ -34,6 +34,7 @@ struct SOutputDecl {
     std::optional<int> vrr;
     std::optional<eBinding> binding; ///< nullopt: desktops.binding
     std::optional<int> lane;         ///< required with binding = output
+    bool lid = false;                ///< The laptop panel: left out while the lid is closed.
 
     bool usesEdid() const { return make || model || serial; }
     bool operator==(const SOutputDecl &) const = default;

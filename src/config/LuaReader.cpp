@@ -273,6 +273,9 @@ std::expected<SOutputDecl, std::vector<std::string>> readOutput(lua_State *L, in
                     reader.error(key, "must not be negative");
                 output.lane = *v;
             }
+        } else if (key == "lid") {
+            if (auto v = reader.boolean(key, value))
+                output.lid = *v;
         } else {
             reader.error(key, "unknown field");
         }

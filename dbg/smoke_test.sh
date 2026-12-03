@@ -66,6 +66,7 @@ check() { # check <description> <command...>
 cleanup() {
     events_stop
     log_stop
+    [ -n "${VDM_KEEP_LOG:-}" ] && cp "$LOG_CAPTURE" "$VDM_KEEP_LOG" # the plugin's log, for debugging
     rm -f "$EVENTS_FILE" "$EXTRA_FILE" "$LOG_CAPTURE"
     if [ -n "$HYPR_PID" ] && [ "$KEEP" -eq 0 ]; then
         kill "$HYPR_PID" 2>/dev/null
@@ -1155,6 +1156,70 @@ $RESTORE_OUTPUTS"
     vdm 'switch(1)' >/dev/null
     check "compositor alive after the restore" alive
 fi
+
+section "lid"
+check "vdctl lid without a lid output → not_applicable" jqok '.code == "not_applicable"' <<<"$(hcj vdctl lid closed)"
+check "vdstatus lid is null without a lid output" jqok '.lid == null' <<<"$(hcj vdstatus)"
+extra_config 'vdm.defaults({ notify_via = "events" })
+vdm.output("panel", { connector = "WAYLAND-1", lid = true })
+vdm.output("two", { connector = "WAYLAND-2" })
+vdm.output("three", { connector = "WAYLAND-3" })
+vdm.profile("desk", { outputs = { { output = "two" }, { output = "three" }, { output = "panel" } } })
+hl.on("vdm.lid.changed", function(closed) print("vdm-lid-event " .. tostring(closed)) end)'
+reload_config
+wait_for "desk" "hcj vdstatus | jq -e '.profile.name == \"desk\"' >/dev/null" 5
+check "vdstatus reports the lid, open" jqok '.lid.output == "panel" and .lid.closed == false' <<<"$(hcj vdstatus)"
+check "vdstatus with a lid validates" schema_ok vdstatus <<<"$(hcj vdstatus)"
+vdm 'switch(1)' >/dev/null
+if [ "$TEST_WINDOWS" -eq 1 ]; then
+    open_class vdmlid
+    WL=$(win_by_class vdmlid)
+    vdm "move_window(3, { window = \"$WL\", output = \"WAYLAND-1\" })" >/dev/null
+    expect_win_ws "a window on the panel (slot 2), desktop 3" "$WL" 203
+fi
+events_start
+log_mark
+out=$(hcj vdctl lid closed)
+check "vdctl lid closed answers ok ($out)" answer_ok "$out"
+expect_vdm_event "vdm.lid closed, manual" lid '.closed == true and .source == "manual"'
+wait_for "panel off" "hcj monitors all | jq -e '.[] | select(.name == \"WAYLAND-1\") | .disabled' >/dev/null" 5
+check "lid closed: the panel is off" jqok '.[] | select(.name == "WAYLAND-1") | .disabled' <<<"$(hcj monitors all)"
+wait_for "two slots" "hcj vdstatus | jq -e '.slots | length == 2' >/dev/null" 5
+check "the profile without the panel, exact" jqok '.profile == {"name":"desk","kind":"exact","forced":false} and ([.slots[].connector] == ["WAYLAND-2","WAYLAND-3"])' <<<"$(hcj vdstatus)"
+check "vdprofile marks the panel lid_closed" jqok '.outputs[] | select(.connector == "WAYLAND-1") | .lid_closed == true' <<<"$(hcj vdprofile)"
+check "vdstatus: lid closed, manual" jqok '.lid.closed == true and .lid.source == "manual"' <<<"$(hcj vdstatus)"
+wait_for "Lua lid event" "lua_prints_since_mark | grep -q 'vdm-lid-event true'" 3
+check "Lua event vdm.lid.changed(true)" grep -q 'vdm-lid-event true' <<<"$(lua_prints_since_mark)"
+if [ "$TEST_WINDOWS" -eq 1 ]; then
+    wait_for "panel window merged" "[ \"\$(win_ws $WL)\" = 3 ]" 5
+    expect_win_ws "the panel's window merged into slot 0" "$WL" 3
+fi
+out=$(vdm 'lid("open")')
+check "vdm.lid(\"open\") answers ok ($out)" test "$out" = "ok "
+expect_vdm_event "vdm.lid open" lid '.closed == false and .source == "manual"'
+wait_for "panel on" "hcj monitors | jq -e 'any(.[]; .name == \"WAYLAND-1\")' >/dev/null" 5
+wait_for "three slots" "hcj vdstatus | jq -e '.slots | length == 3' >/dev/null" 5
+check "lid open: the panel is back in the profile" jqok '[.slots[].connector] == ["WAYLAND-2","WAYLAND-3","WAYLAND-1"]' <<<"$(hcj vdstatus)"
+if [ "$TEST_WINDOWS" -eq 1 ]; then
+    wait_for "panel window back" "[ \"\$(win_ws $WL)\" = 203 ]" 5
+    expect_win_ws "the panel's window back on the panel" "$WL" 203
+    close_class vdmlid
+fi
+# Closed and opened again within the debounce: nothing changes.
+profile_events_now() { vdm_events | grep -c '^vdm.profile>>'; }
+before=$(profile_events_now)
+hc --batch "vdctl lid closed ; vdctl lid open" >/dev/null
+sleep 1
+check "closed and opened within the debounce: no profile change ($(profile_events_now) vs $before)" test "$(profile_events_now)" -eq "$before"
+check "the panel stays on" jqok 'any(.[]; .name == "WAYLAND-1")' <<<"$(hcj monitors)"
+vdm 'lid("auto")' >/dev/null
+check "lid auto: back to the device state (not manual)" jqok '.lid.source != "manual"' <<<"$(hcj vdstatus)"
+check "lid(\"half\") fails" grep -q "usage" <<<"$(vdm 'lid("half")')"
+events_stop
+check_events_valid
+extra_config ''
+reload_config
+vdm 'switch(1)' >/dev/null
 
 section "monitor profiles"
 mon_field() { hcj monitors all | jq -r --arg m "$1" ".[] | select(.name == \$m) | $2"; }
