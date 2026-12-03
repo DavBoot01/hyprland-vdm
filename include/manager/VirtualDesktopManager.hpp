@@ -388,6 +388,12 @@ private:
     CHyprSignalListener m_windowMovedListener;
     CHyprSignalListener m_windowClosedListener;
 
+    /**
+     * @brief Windows whose display has a managed slot again go back to it, on the desktop
+     *        they are on now (restore). Inside a sync, after the lanes are retired.
+     */
+    void restoreHomes();
+
     /** @brief Display identity of @p connector now (declaration, EDID with serial, connector). */
     std::string identityOf(const std::string &connector) const;
 
