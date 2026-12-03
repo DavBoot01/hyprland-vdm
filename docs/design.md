@@ -576,7 +576,7 @@ Today, when a slot disappears its windows are merged into the first remaining sl
 - a Hyprland window group (tabbed) moves as one;
 - the home is then dropped.
 
-A display that comes back disabled (a profile that turns it off, a closed lid) has no slot: its windows stay where they are and keep their home until it gets one. Windows opened while the display was away have no home and never move.
+A display that comes back disabled (a profile that turns it off, a closed lid) has no slot: its windows stay where they are and keep their home until it gets one. A display that stays connected but changes slot (the output before it in slot order went away) loses its lane, so its windows are merged and, in the same sync, go back to it on its new lane: they stay on their display, on the same desktop. Windows opened while the display was away have no home and never move.
 
 ```mermaid
 flowchart TD

@@ -61,7 +61,8 @@ json windowJson(const CHyprlandUtils::WindowInfo &w, const CHyprlandUtils::Monit
                 {"fullscreen", fullscreenName(w.fullscreen)},
                 {"pinned", w.pinned},
                 {"group", w.group.empty() ? json(nullptr) : json(w.group)},
-                {"focus", w.focus}};
+                {"focus", w.focus},
+                {"home", nullptr}};
 }
 
 } // namespace
@@ -171,7 +172,12 @@ Result<json> windows(std::optional<int> desktop) {
             json windowList = json::array();
             for (const auto &address : hypr.getWindowsOnWorkspace(id))
                 if (const auto window = hypr.getWindow(address))
-                    windowList.push_back(windowJson(*window, *monitor));
+                {
+                    auto entry = windowJson(*window, *monitor);
+                    if (const auto *home = manager.getHomes().find(window->address))
+                        entry["home"] = home->identity;
+                    windowList.push_back(std::move(entry));
+                }
             slots.push_back({{"slot", slot->index},
                              {"connector", slot->connector},
                              {"group", groupOf(*slot)},

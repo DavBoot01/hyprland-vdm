@@ -558,6 +558,80 @@ void CVirtualDesktopManager::retireLane(const SSlot &gone) {
                                 gone.connector, target ? target->connector : "nothing"));
 }
 
+void CVirtualDesktopManager::restoreHomes() {
+    std::vector<SSlotIdentity> slots;
+    for (const auto *slot : m_model.managedSlots())
+        if (const auto it = m_identities.find(slot->connector); it != m_identities.end())
+            slots.push_back({slot, it->second});
+    std::vector<std::pair<std::string, Scheme::WorkspaceId>> windows;
+    std::vector<std::string> closed;
+    std::map<std::string, CHyprlandUtils::WindowInfo> infos;
+    for (const auto &[address, home] : m_homes.entries()) {
+        auto info = m_hypr->getWindow(address);
+        if (!info) {
+            closed.push_back(address);
+            continue;
+        }
+        windows.emplace_back(address, info->special ? -1 : info->workspace);
+        infos.emplace(address, std::move(*info));
+    }
+    for (const auto &address : closed)
+        m_homes.forget(address);
+    auto plan = planRestore(m_homes, m_model, slots, windows);
+    for (const auto &address : plan.dropped)
+        m_homes.forget(address);
+    if (plan.moves.empty())
+        return;
+
+    // Least recently focused first: the layout places the most recent last.
+    std::ranges::sort(plan.moves, std::greater{},
+                      [&](const SRestoreMove &m) { return infos.at(m.address).focus; });
+    CApplyingGuard applying(m_applying);
+    std::map<std::string, int> back; // identity → windows
+    std::vector<std::pair<std::string, int>> fullscreen;
+    for (const auto &move : plan.moves) {
+        m_homes.forget(move.address);
+        const auto now = m_hypr->getWindow(move.address);
+        if (!now)
+            continue;
+        // A window group moves as one: its other members are already there.
+        if (now->workspace != move.workspace) {
+            if (now->fullscreen != 0)
+                (void)m_hypr->setWindowFullscreen(now->address, 0);
+            if (!m_hypr->moveWindowToWorkspace(now->address, move.workspace)) {
+                AppLog::logWarn(std::format("restore: cannot move {} to {}", now->address,
+                                            move.workspace));
+                continue;
+            }
+        }
+        if (move.home.floating && now->floating)
+            if (const auto to = outputRect(move.connector)) {
+                const auto &f = *move.home.floating;
+                const auto placed = placeOnOutput({0, 0, f.w, f.h}, *to, f.x, f.y);
+                if (!m_hypr->setWindowGeometry(now->address, placed.x, placed.y, placed.w,
+                                               placed.h))
+                    AppLog::logWarn(std::format("restore: cannot place {}", now->address));
+            }
+        if (move.home.fullscreen != 0)
+            fullscreen.emplace_back(now->address, move.home.fullscreen);
+        ++back[move.home.identity];
+    }
+    // A workspace has one fullscreen window: the first one back keeps it.
+    for (const auto &[address, mode] : fullscreen) {
+        const auto window = m_hypr->getWindow(address);
+        const auto workspace = window ? m_hypr->getWorkspaceInfo(window->workspace) : std::nullopt;
+        if (workspace && (!workspace->hasFullscreen || window->fullscreen != 0))
+            (void)m_hypr->setWindowFullscreen(address, mode);
+    }
+    for (const auto &[identity, n] : back) {
+        const auto message =
+            std::format("{} window{} back on {}", n, n == 1 ? "" : "s", identity);
+        AppLog::logInfo("restore: " + message);
+        if (m_defaults.notify)
+            Notices::notify(Notices::eLevel::Info, "windows_restored", message);
+    }
+}
+
 std::string CVirtualDesktopManager::identityOf(const std::string &connector) const {
     // The declarations themselves, not the selection: a display connected during the
     // debounce is not in the selection yet.
@@ -685,6 +759,8 @@ bool CVirtualDesktopManager::syncFromHyprland() {
     m_identities.clear();
     for (const auto *slot : m_model.managedSlots())
         m_identities.emplace(slot->connector, identityOf(slot->connector));
+    if (m_defaults.restore && !m_homes.empty())
+        restoreHomes();
 
     // A new slot, or a slot now on another output, shows its group's desktop. Not on the
     // first sync: what the outputs show at load is adopted as it is.

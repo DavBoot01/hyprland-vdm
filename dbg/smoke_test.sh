@@ -1080,6 +1080,82 @@ check_managed_workspaces
 extra_config ''
 reload_config
 
+section "windows back on their display"
+if [ "$TEST_WINDOWS" -eq 1 ]; then
+    win_home() { hcj vdwindows | jq -r --arg a "$1" '[.. | objects | select(.address? == $a)][0].home'; }
+    win_rel() { hcj vdwindows | jq -r --arg a "$1" '[.. | objects | select(.address? == $a)][0] | "\(.x),\(.y) \(.w)x\(.h)"'; }
+    RESTORE_OUTPUTS='vdm.output("one", { connector = "WAYLAND-1" })
+vdm.output("two", { connector = "WAYLAND-2" })
+vdm.output("three", { connector = "WAYLAND-3" })
+vdm.profile("trio", { outputs = { { output = "one" }, { output = "two" }, { output = "three" } } })
+vdm.profile("pair", { outputs = { { output = "one" }, { output = "two" }, { output = "three", disabled = true } } })'
+    extra_config "vdm.defaults({ notify_via = \"events\" })
+$RESTORE_OUTPUTS"
+    reload_config
+    wait_for "trio" "hcj vdstatus | jq -e '.profile.name == \"trio\"' >/dev/null" 5
+    vdm 'switch(1)' >/dev/null
+    for c in 1 2 3 4; do open_class vdmhome$c; done
+    H1=$(win_by_class vdmhome1) H2=$(win_by_class vdmhome2) H3=$(win_by_class vdmhome3) H4=$(win_by_class vdmhome4)
+    vdm "move_window(2, { window = \"$H1\", slot = 2 })" >/dev/null
+    vdm "move_window(2, { window = \"$H4\", slot = 2 })" >/dev/null
+    hc dispatch "hl.dsp.window.float({ action = \"set\", window = \"address:$H2\" })" >/dev/null
+    wait_for "H2 floating" "win_json $H2 | jq -e .floating >/dev/null"
+    vdm "move_window(3, { window = \"$H2\", slot = 2, x = 100, y = 50 })" >/dev/null
+    vdm "move_window(4, { window = \"$H3\", slot = 2 })" >/dev/null
+    hc dispatch "hl.dsp.window.fullscreen({ action = \"set\", window = \"address:$H3\" })" >/dev/null
+    wait_for "H3 fullscreen" "win_json $H3 | jq -e '.fullscreen != 0' >/dev/null"
+    expect_win_ws "a tiled window on WAYLAND-3, desktop 2" "$H1" 202
+    expect_win_ws "a floating window on WAYLAND-3, desktop 3" "$H2" 203
+    expect_win_ws "a fullscreen window on WAYLAND-3, desktop 4" "$H3" 204
+    h2_before=$(win_rel "$H2")
+    info "H2 floating at $h2_before"
+
+    # WAYLAND-3 turned off by a profile: its windows join slot 0 and remember it.
+    hc vdctl profile pair >/dev/null
+    wait_for "WAYLAND-3 disabled" "hcj monitors all | jq -e '.[] | select(.name == \"WAYLAND-3\") | .disabled' >/dev/null" 5
+    wait_for "H1 merged" "[ \"\$(win_ws $H1)\" = 2 ]" 5
+    expect_win_ws "merged into slot 0 on the same desktop (tiled)" "$H1" 2
+    expect_win_ws "merged (floating)" "$H2" 3
+    expect_win_ws "merged (fullscreen)" "$H3" 4
+    check "vdwindows: the merged window remembers WAYLAND-3 ($(win_home "$H1"))" test "$(win_home "$H1")" = three
+    check "vdwindows with homes validates" schema_ok vdwindows <<<"$(hcj vdwindows)"
+    vdm "move_window(2, { window = \"$H4\", slot = 1 })" >/dev/null
+    check "a window moved to another display by hand forgets its home ($(win_home "$H4"))" test "$(win_home "$H4")" = null
+    vdm "move_window(5, { window = \"$H1\" })" >/dev/null
+    check "another desktop of the same display keeps it ($(win_home "$H1"))" test "$(win_home "$H1")" = three
+
+    # Back on: the windows return, each to the desktop it is on now.
+    events_start
+    hc vdctl profile auto >/dev/null
+    wait_for "H1 back" "[ \"\$(win_ws $H1)\" = 205 ]" 5
+    expect_win_ws "back on WAYLAND-3, on the desktop it is on now (5)" "$H1" 205
+    expect_win_ws "the floating window back" "$H2" 203
+    expect_win_ws "the fullscreen window back" "$H3" 204
+    expect_win_ws "the window moved by hand stays" "$H4" 102
+    check "floating geometry back ($(win_rel "$H2"), was $h2_before)" test "$(win_rel "$H2")" = "$h2_before"
+    check "fullscreen back" jqok '.fullscreen != 0' <<<"$(win_json "$H3")"
+    check "homes dropped once back" test "$(win_home "$H1")|$(win_home "$H2")|$(win_home "$H3")" = "null|null|null"
+    expect_vdm_event "windows_restored notice" notice '.code == "windows_restored" and (.message | test("3 windows back on three"))'
+    events_stop
+
+    # restore = false: windows stay where they were merged.
+    extra_config "vdm.defaults({ notify_via = \"events\", restore = false })
+$RESTORE_OUTPUTS"
+    reload_config
+    hc vdctl profile pair >/dev/null
+    wait_for "H1 merged again" "[ \"\$(win_ws $H1)\" = 5 ]" 5
+    check "restore = false records no home ($(win_home "$H1"))" test "$(win_home "$H1")" = null
+    hc vdctl profile auto >/dev/null
+    wait_for "WAYLAND-3 back" "hcj monitors | jq -e 'any(.[]; .name == \"WAYLAND-3\")' >/dev/null" 5
+    sleep 1
+    expect_win_ws "restore = false: the window stays on slot 0" "$H1" 5
+    for c in 1 2 3 4; do close_class vdmhome$c; done
+    extra_config ''
+    reload_config
+    vdm 'switch(1)' >/dev/null
+    check "compositor alive after the restore" alive
+fi
+
 section "monitor profiles"
 mon_field() { hcj monitors all | jq -r --arg m "$1" ".[] | select(.name == \$m) | $2"; }
 layout_of() { hcj monitors all | jq -c '[sort_by(.name)[] | {name, x, y, scale, disabled}]'; }
@@ -1311,7 +1387,8 @@ check "workspaces 101-105 now on WAYLAND-3" jqok \
     '[.[] | select(.id >= 101 and .id <= 105 and .monitor == "WAYLAND-3")] | length == 5' <<<"$(hcj workspaces)"
 wait_for "lane 2 workspaces destroyed" "hcj workspaces | jq -e '[.[] | select(.id >= 201 and .id <= 205 and .windows == 0)] | length == 0' >/dev/null" 3
 if [ "$TEST_WINDOWS" -eq 1 ]; then
-    expect_win_ws "the window of the retired lane joins slot 0 on the same desktop" "$WM" 3
+    # Merged into slot 0, then back on its display (restore): WAYLAND-3 now has lane 1.
+    expect_win_ws "the window of the retired lane stays on its display, same desktop" "$WM" 103
 fi
 vdm 'switch(1)' >/dev/null
 expect_shown "switching still moves both slots" "1,101"
