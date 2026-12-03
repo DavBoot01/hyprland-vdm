@@ -2,7 +2,7 @@
 
 This document explains how hyprland-vdm works: the concepts it is built on, how it reacts to the displays connected to the machine, and why it was designed this way. The configuration options are listed in [configuration.md](configuration.md); the interface for external applications is described in [ipc.md](ipc.md).
 
-> **Status.** This is the design as implemented in v0.5.
+> **Status.** This is the design as implemented in v0.5. [Docking](#docking) is planned for v0.6.
 
 ## Contents
 
@@ -12,6 +12,7 @@ This document explains how hyprland-vdm works: the concepts it is built on, how 
 - [Virtual desktops](#virtual-desktops)
 - [Application rules](#application-rules)
 - [Dynamic desktops](#dynamic-desktops)
+- [Docking](#docking) (planned for v0.6)
 - [Lifecycle](#lifecycle)
 - [Coexistence with the user configuration](#coexistence-with-the-user-configuration)
 - [Errors, logging and compatibility](#errors-logging-and-compatibility)
@@ -107,7 +108,7 @@ Goals:
 - behave predictably when the connected displays match no profile exactly, including displays never seen before;
 - define the slot order used by the desktops.
 
-Not in the first version: lid switch handling (a closed laptop panel is still a connected output), acting as a wlr-output-management client or server for other tools, and remembering manual changes across restarts.
+Not in the first version: lid switch handling (a closed laptop panel is still a connected output; planned for v0.6, see [lid](#lid)), acting as a wlr-output-management client or server for other tools, and remembering manual changes across restarts.
 
 ### Recognising outputs
 
@@ -550,6 +551,139 @@ Smoke tests (nested instance, three outputs):
 | M5-05 | Interface and documentation: `vdstatus` fields, `vdm.desktops` and `vdm.desktop` additions, the application-rule fallback and `vdrules` field, schemas, `configuration.md`, `ipc.md`, the parts of this document that still say `count`; the full smoke scenarios. |
 | M5-06 | Release v0.5: changelog, status notes, version. |
 
+## Docking
+
+*Planned for v0.6. Decided 2026-12-03 with the owner.*
+
+A laptop that moves between a desk, a dock and a meeting room changes its displays several times a day. Three things make that smoother: windows that were moved off a display because it went away go back to it when it returns; closing the lid with external displays connected turns the laptop panel off and picks the layout without it; and one key goes back to the desktop shown before. The workspace id scheme, profile selection and the existing interface do not change; everything below is added to them.
+
+### Windows back on their display
+
+Today, when a slot disappears its windows are merged into the first remaining slot of its group, on the same desktop ([outputs appearing and disappearing](#outputs-appearing-and-disappearing)), and they stay there: after undocking and docking again, the windows of the second monitor are all on the first one. With **restore** (on by default, `vdm.defaults{ restore = false }` turns it off) the plugin remembers, for every window it merges, the display it came from (its **home**), and puts it back when that display gets a slot again.
+
+**Home.** The home is the physical display, not the slot position (decided): a window from `home_2` goes back to `home_2` whatever slot it gets in the new profile, and a different monitor taking the same slot at another desk does not receive it. The display is identified as profiles identify it: by its output declaration when it has one, otherwise by its EDID fields (make, model, serial), otherwise by its connector. Every slot carries that identity from the moment it is created, because when a slot disappears its display may already be gone.
+
+**Recording.** When `retireLane` merges a lane, every window it moves gets a home: the identity of the slot that disappeared, whether that slot was static, the lane the window was merged into, and, for a floating window, its position and size relative to its output. A window that already has a home keeps it when it is merged again (a second display unplugged afterwards): only its lane is updated. A lane that changes output with its windows (slot binding, a profile giving slot 0 to another display) is not a merge and records nothing: those windows follow their slot, as today.
+
+**Forgetting.** A home lasts while the window stays on the lane it was merged into, on any desktop: moving it to another desktop on the same display keeps it, and restore then uses the desktop it is on. It is dropped when the window closes, and when the window goes to another lane, to an unmanaged workspace or to a special workspace, whoever moves it (a native command, `move`, an application rule): the user put it somewhere else on purpose. Renumbering (`destroy`) moves windows within their lane, so homes survive it. Homes are kept in memory only: like everything else in the plugin, they do not survive a Hyprland restart.
+
+**Restoring.** At the end of a slot change (`syncFromHyprland`), after the new slots have their workspaces and before they show their group's desktop, every window whose home is the identity of a new slot moves there, silently:
+
+- to the desktop it is on now, on the new slot's lane; a static slot takes it on its only workspace, as `move` does;
+- floating windows get back their position and size relative to the output, kept inside it;
+- tiled windows are placed by the layout, in focus-history order, as in renumbering;
+- fullscreen and maximized windows get their mode back, unless the destination workspace already has a fullscreen window;
+- a Hyprland window group (tabbed) moves as one;
+- the home is then dropped.
+
+A display that comes back disabled (a profile that turns it off, a closed lid) has no slot: its windows stay where they are and keep their home until it gets one. Windows opened while the display was away have no home and never move.
+
+```mermaid
+flowchart TD
+    gone(["slot of home_2 disappears"]) --> merge["windows merged into the first slot of the group<br/>each remembers: home_2, merged into lane L"]
+    merge --> live{"window moved<br/>off lane L?"}
+    live -- "yes, or closed" --> forget["home dropped"]
+    live -- "no (another desktop on L is fine)" --> back{"home_2 gets<br/>a slot again?"}
+    back -- no --> live
+    back -- yes --> restore["move to the same desktop on home_2's slot<br/>floating geometry, fullscreen back"]
+    restore --> drop["home dropped"]
+```
+
+*The life of a home.*
+
+With the owner's configuration: docked at home (`home`: slot 0 `home_1`, slot 1 `home_2`), undocking selects `alone`; slot 1 disappears, its windows are merged into slot 0 (now the laptop panel) and remember `home_2`, while slot 0's own windows move to the panel with their lane. Docking again selects `home`: lane 0 goes back to `home_1` with its windows, and the windows that remember `home_2` go back to slot 1, each on the desktop it is on now.
+
+The `vdm.windows` event follows as for any window move, and when windows go back the plugin issues an info notice (`windows_restored`, "3 windows back on home_2"), with `defaults.notify` like profile changes.
+
+Rejected: keying the home by slot index. At another desk the second slot is a different monitor, and sending windows there was not what "back on their display" means. Also rejected: remembering the placement of every window all the time and re-applying it on every profile change; it would fight the user's own moves, while homes only undo what the plugin itself did.
+
+### Lid
+
+A closed laptop is still a connected display for Hyprland. With the lid closed and external displays connected, the panel should be off and the layout should be the one without it.
+
+**Configuration.** The output declaration of the panel says it has a lid: `vdm.output("embedded", { connector = "eDP-1", lid = true })`. At most one declaration may have `lid = true` (otherwise `field 'lid': only one output can have a lid`). Without it, the lid is ignored, as today.
+
+**Selection with the lid closed.** While the lid is closed and at least one other display is connected, the lid output is removed from the connected set and from every profile, and selection runs as usual on what is left (decided). Existing profiles keep working without new ones: `work` (`work_1`, `work_2`, `embedded`) becomes `work_1`, `work_2`, an exact match; `home`, which lists `embedded` disabled, becomes `home_1`, `home_2`; `home_portable` becomes `portable` alone. Two profiles that become the same set are resolved by the usual rules (first declared); a profile left with no output, such as `alone`, never matches. The panel itself, still connected, gets a disabled monitor rule, like a disabled profile output. Its slot disappears, so its windows are merged and get a home ([above](#windows-back-on-their-display)): opening the lid brings them back.
+
+Rejected: counting the panel as disconnected and choosing only profiles that do not list it. Every layout would need a second profile for the closed lid.
+
+**Only the panel.** With the lid closed and no other display, nothing changes: the plugin never leaves every display off, and suspending on lid close is logind's job (`HandleLidSwitch`; with a dock logind already ignores the lid, `HandleLidSwitchDocked=ignore`).
+
+**Where the state comes from.** Hyprland 0.57 has no plugin event for switches: lid changes only reach its own `switch:` binds. The plugin listens to the input devices directly: every switch device (`Aquamarine::ISwitch`, kept by the input manager in `m_switches`) emits `events.fire` with a type and a state, and the plugin follows those of type `AQ_SWITCH_TYPE_LID`, including devices added later. libinput reports changes, not the state at startup, so at load the plugin reads `/proc/acpi/button/lid/*/state` (`open` or `closed`); where it is missing the lid counts as open until the first event. A manual override covers machines where neither works, and tests: `vdm.lid("closed" | "open" | "auto")` (also `vdctl lid …`), where `auto` goes back to the device. How reliable the device events are in 0.57, and whether new switch devices can be followed without a hook, is checked in a spike (M6-02) before the rest is built.
+
+**Changes.** A lid change is handled like a change of the connected set: it goes through the hot-plug debounce, drops a forced profile, and applies the new selection in one go. Opening and closing quickly (less than `debounce_ms`) does nothing.
+
+### Back to the previous desktop
+
+Each group remembers its **previous desktop**: the active desktop before the last change, whoever made it (`switch`, `next`, `prev`, swipe, a native change, `focus_window`).
+
+- `switch("last")` (and `vdctl switch last`) switches the group to its previous desktop, so the same key goes back and forth between two desktops. Without a previous desktop it does nothing and succeeds, like switching to the desktop already shown.
+- `vdm.desktops{ back_and_forth = true }` (off by default, decided) makes `switch(d)` to the desktop already shown go to the previous one instead, as in i3: the same `SUPER + 3` goes to desktop 3 and back. It applies to `switch` with a number only, not to `next`, `prev`, swipe or native changes.
+- Renumbering keeps it pointing at the same windows: a previous desktop after the destroyed one moves down by one, the destroyed one becomes the one its windows went to (`max(k − 1, 1)`). A previous desktop removed by spare or by a reload that lowers `max` is cleared.
+
+The `vdm.desktop` event already carries `previous`; queries add it per group.
+
+### Interface additions
+
+All within API version 1:
+
+| Interface | Addition |
+|---|---|
+| `vdm.defaults` | `restore` (boolean, default `true`). |
+| `vdm.output` | `lid` (boolean, default `false`; at most one output). |
+| `vdm.desktops` | `back_and_forth` (boolean, default `false`). |
+| `vdctl switch last` | The group's previous desktop. JSON `"desktop": "last"`. |
+| `vdctl lid <closed\|open\|auto>` | Override the lid state, or follow the device again. JSON `{"op":"lid","state":"closed"}`. `not_applicable` without a lid output. |
+| Lua | `vdm.switch("last")`; runtime function `vdm.lid(state)`; Lua event `vdm.lid.changed(closed)`. |
+| `vdstatus` | Groups get `previous` (number or `null`); new `lid`: `{ "output": "embedded", "closed": true, "source": "device" \| "acpi" \| "manual" }`, or `null` without a lid output. |
+| `vdwindows` | Windows get `home`: the identity of the display they will go back to (declaration name, or connector for unknown displays), or `null`. |
+| `vdprofile` | The lid output reports `lid_closed`; selection reflects the reduced connected set. |
+| `vdm.lid` event | `{ "closed": true, "source": … }`, when the lid state the plugin uses changes. |
+| Notices | `windows_restored` (info, follows `defaults.notify`); the profile notice says when the lid is closed. |
+
+Schemas to update together: `vdctl.schema.json` (`last`, `lid`), `vdstatus.schema.json` (`previous`, `lid`), `vdwindows.schema.json` (`home`), `events.schema.json` (`vdm.lid`). Documents: `configuration.md` (the three options, a docking example), `ipc.md` (commands, queries, events, Lua), this document ([outputs appearing and disappearing](#outputs-appearing-and-disappearing), [persistence](#persistence)), and the line in [why the plugin manages displays](#why-the-plugin-manages-displays) that leaves lid handling out of the first version.
+
+Clients: the Yoke Plugin `io.github.davboot01.hyprland-vdm` passes `"last"` through `desktops.switch` and `home` through `desktops.windows`; yk-qshell's overview can mark windows that will go back to another display. Both are follow-ups in their own repositories.
+
+A configuration that uses all three:
+
+```lua
+vdm.defaults({ restore = true })            -- the default
+vdm.desktops({ min = 3, max = 9, back_and_forth = true })
+vdm.output("embedded", { connector = "eDP-1", lid = true })
+hl.bind("SUPER + grave", function() vdm.switch("last") end)
+```
+
+### Tests
+
+Unit tests (pure logic in `src/core`):
+
+- Homes as a pure book: recording on merge (a second merge keeps the first home and updates the lane), forgetting (closed, moved to another lane, unmanaged or special workspace; kept on another desktop of the same lane), renumbering, the restore plan for a set of new slots (identity matching, static slots, the current desktop, nothing for windows without a home).
+- Slot identity: declaration, EDID, connector.
+- Selection with the lid closed: the lid output removed from the connected set and from profiles; the owner's profiles (`work`, `home`, `home_portable`, `alone`); only the panel connected; two profiles reduced to the same set.
+- Previous desktop: set by every kind of change, `last` with and without one, `back_and_forth`, renumbering, spare and reload clearing it.
+- `LuaReader` and validation: `restore`, `lid` (type, more than one), `back_and_forth`; `Commands`: `switch last`, `lid` word and JSON forms.
+
+Smoke tests (nested instance, headless outputs):
+
+- Remove an output with windows on two desktops, add it back: the windows return to their desktops on it, floating geometry and a fullscreen window included; a window moved by hand in between stays; a window closed in between causes no error; `restore = false` keeps today's behaviour.
+- Two outputs removed one after the other and added back in the other order.
+- A profile that disables an output and one that enables it again.
+- `vdctl lid closed` with a lid output and another output: the profile without the panel, the panel's windows merged; `vdctl lid open`: back, with its windows; `lid closed` with the panel alone changes nothing. (The nested instance has no lid device: the device path is covered by the spike and by a try on real hardware.)
+- `switch last` and `back_and_forth`, across a destroy.
+
+### Tasks
+
+| Task | Content |
+|---|---|
+| M6-02 | Spike: lid switch events reaching a plugin in Hyprland 0.57 (switch devices, `events.fire`, devices added later, state at startup, `/proc/acpi`), on the owner's laptop. |
+| M6-03 | Previous desktop: model, `switch last`, `back_and_forth`, renumbering and clearing, `vdstatus.groups[].previous`. |
+| M6-04 | Homes: slot identity, recording in `retireLane`, forgetting on window events, the pure book and its unit tests. |
+| M6-05 | Restore on slot changes: the moves, floating geometry, fullscreen, groups, focus order, notice, `vdwindows.home`, `restore` option. |
+| M6-06 | Lid: `lid` declaration, selection with the lid closed, device listener and `/proc/acpi`, override (`vdctl lid`, `vdm.lid`), `vdm.lid` event and Lua event, `vdstatus.lid`. |
+| M6-07 | Interface and documentation: schemas, `configuration.md`, `ipc.md`, this document; the full smoke scenarios. |
+| M6-08 | Release v0.6: changelog, try on real hardware (dock, lid), version. |
+
 ## Lifecycle
 
 ```mermaid
@@ -644,8 +778,11 @@ Nothing is persisted across Hyprland restarts in this version: every group start
 | **Connected set** | Every display physically connected, including disabled ones. |
 | **Extra output** | A connected display that is not part of the selected profile. |
 | **Forced profile** | A profile chosen by hand instead of automatically. |
+| **Home** | The display a window goes back to when it gets a slot again, remembered when the plugin merged the window away from it (v0.6). |
+| **Lid output** | The output declared with `lid = true`, left out of selection while the lid is closed and other displays are connected (v0.6). |
 | **Managed workspace** | A workspace whose id is in the reserved range. |
 | **Match kind** | How the profile was selected: `exact`, `partial` or `fallback`. |
+| **Previous desktop** | A group's active desktop before the last change, the target of `switch("last")` (v0.6). |
 | **Reserved range** | The workspace ids the plugin owns. |
 | **Sequence number** (`seq`) | Counter of the events posted since the plugin was loaded, also reported by queries. |
 | **Snapshot** | The result of a query, consistent with the event whose `seq` it reports. |
