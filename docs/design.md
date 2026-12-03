@@ -2,7 +2,7 @@
 
 This document explains how hyprland-vdm works: the concepts it is built on, how it reacts to the displays connected to the machine, and why it was designed this way. The configuration options are listed in [configuration.md](configuration.md); the interface for external applications is described in [ipc.md](ipc.md).
 
-> **Status.** This is the design as implemented in v0.6.
+> **Status.** This is the design as implemented in v0.6. [Sessions](#sessions) are planned for v0.7.
 
 ## Contents
 
@@ -13,6 +13,7 @@ This document explains how hyprland-vdm works: the concepts it is built on, how 
 - [Application rules](#application-rules)
 - [Dynamic desktops](#dynamic-desktops)
 - [Docking](#docking)
+- [Sessions](#sessions) (planned for v0.7)
 - [Lifecycle](#lifecycle)
 - [Coexistence with the user configuration](#coexistence-with-the-user-configuration)
 - [Errors, logging and compatibility](#errors-logging-and-compatibility)
@@ -46,7 +47,7 @@ flowchart LR
 
 *From the configuration and the connected outputs to monitor rules and workspaces.*
 
-Everything is driven by the configuration in `hyprland.lua`, which is the only source of truth: the plugin keeps no state across Hyprland restarts.
+Everything is driven by the configuration in `hyprland.lua`, which is the only source of truth: until v0.6 the plugin keeps no state across Hyprland restarts; from v0.7 it keeps its runtime state in a [session](#sessions) file, which never overrides the configuration.
 
 ## Concepts
 
@@ -684,6 +685,129 @@ Smoke tests (nested instance, headless outputs):
 | M6-07 | Interface and documentation: schemas, `configuration.md`, `ipc.md`, this document; the full smoke scenarios. |
 | M6-08 | Release v0.6: changelog, try on real hardware (dock, lid), version. |
 
+## Sessions
+
+*Planned for v0.7. Decided 2026-12-03 with the owner.*
+
+Until v0.6 the plugin keeps nothing across a Hyprland restart: every group starts on desktop 1, a variable number of desktops starts at `min`, runtime names, the previous desktop, a forced profile and a lid override are lost, and applications reopened after a reboot land wherever Hyprland puts them. A laptop restarts often enough for that to matter. With **sessions** (on by default, `vdm.defaults{ persist = false }` turns them off) the plugin writes its state to a file and reads it back when it loads: the desktops come back as they were, and the applications that open again go back to the desktop and the display they were on.
+
+### What is kept
+
+| State | After a Hyprland restart | After a plugin reload in the same Hyprland |
+|---|---|---|
+| Active desktop of each group, and its previous desktop | restored | restored |
+| Number of desktops (with `min` and `max`) | restored, within the configured bounds | restored |
+| Desktop names given at runtime (`rename`, `create`) | restored | restored |
+| Forced profile | restored if it applies to the connected displays | restored if it still applies |
+| Lid override (`vdctl lid closed\|open`) | restored | restored |
+| Homes of windows ([windows back on their display](#windows-back-on-their-display)) | not applicable: the windows are new | restored for the windows still open |
+| Places of windows (below) | pending until used | not needed: the windows are still there |
+
+The two cases are told apart by the instance signature (`HYPRLAND_INSTANCE_SIGNATURE`) recorded in the file: the same signature is a plugin reload, a different one is a restart. A plugin reload already adopts workspaces and windows ([load](#load)); the file adds what adoption cannot see.
+
+### The session file
+
+The file is `$XDG_STATE_HOME/hyprland-vdm/session.json` (`~/.local/state/hyprland-vdm/session.json` by default), JSON with a format version. It holds the instance signature, when it was written, the plugin version, the desktops (number and runtime names), the groups (name, active, previous), the forced profile, the lid override, the homes (window address, display identity, lane, floating geometry, fullscreen mode) and the places.
+
+**Writing.** The plugin writes the file one second after the last change to anything it holds (a switch, a rename, a desktop created or destroyed, a window opened, closed or moved, a profile forced, the lid overridden, a home recorded or dropped), and when it is unloaded. It writes a temporary file and renames it over the old one, so the file is never half written; a Hyprland crash loses at most the last second. Nothing is written while the plugin waits for its first valid configuration, so a broken configuration at startup cannot overwrite a good session.
+
+**One instance at a time.** Several Hyprland instances can run for one user (the nested instance of the smoke tests is one). When the file was written by another instance that is still running (its lock in `$XDG_RUNTIME_DIR/hypr/<signature>/` names a live process), the plugin neither reads nor writes it, and says so once with a warning. The smoke tests run their instance with a `XDG_STATE_HOME` of their own.
+
+**A file that cannot be used.** A file that cannot be read, is not valid JSON, or has a newer format version is ignored with a warning (`session_ignored`) and renamed to `session.json.bad`; the plugin starts as without a file. Values that no longer fit the configuration are adjusted, not refused: a number of desktops outside `[min, max]` is clamped, a group that the selected profile does not have is skipped, a forced profile that no longer exists or does not apply is dropped, an override of a lid that is no longer declared is dropped.
+
+### Restoring the desktops
+
+At the first setup after load, once the configuration is valid and the profile is selected, and before the groups show their desktop:
+
+- the number of desktops is set (clamped to the bounds; spare desktops are evaluated afterwards as usual), and the runtime names are applied by position to the desktops that exist;
+- every group found in the file gets back its active and previous desktop, when they exist; the others start as today;
+- the forced profile and the lid override are restored, and selection runs again if they change it;
+- after a plugin reload, homes are restored for the windows that are still open and still on the lane they were merged into.
+
+A configuration reload afterwards behaves as today: runtime names are dropped, the number of desktops is clamped. With a fixed `count`, the number of desktops is the configuration's and only names, groups and choices are restored.
+
+### Windows reopened in their place
+
+At every write, each window on a managed workspace is saved as a **place**: its class, its initial title, the desktop it is on, the identity of its display (as for homes: declaration, else make, model and serial, else connector), whether its slot is static, its floating position and size relative to the output, its fullscreen mode, and its position in the focus history. Windows on special and unmanaged workspaces are not saved.
+
+After a restart the places of the previous session are **pending**. When a window opens it takes a pending place:
+
+- one with the same class and the same initial title, if there is one (two browser profiles, or a terminal opened on a given directory, are told apart);
+- otherwise one with the same class whose title matched no open window, in the order the places were saved (focus history first);
+- otherwise none: the window opens as today.
+
+Each place is used once (decided: a place lasts until a window takes it, however long after the restart). Places not yet used are written back into the file at every write, so they also survive further restarts; `vdctl session forget` drops them.
+
+**Opening in place.** As for [application rules](#native-window-rules), the window must appear directly in its place, without flicker: for every pending (class, initial title) pair, and for every class, the plugin installs a native window rule whose `workspace` effect is the first pending place of that key, silent. When a window opens, the plugin marks its place as used and points the rule at the next pending place of the key, or removes it. When several windows of the same key open within the same moment (an autostart that opens four terminals), the second may land on the first's place before the rule moves on; the plugin then moves it, silently, to its own place.
+
+**Where.** The place's display is resolved to its slot now, on the place's desktop (a static slot has only its own workspace). When that display has no slot (not connected, disabled, or the lid closed), the window opens on the same desktop on the first slot of group `main` and gets a home, so [restore](#windows-back-on-their-display) brings it to its display when that display returns. A desktop that no longer exists falls back to the last one, as application rules do. Once the window is mapped, a floating window gets its position and size back, kept inside the output, and a fullscreen window its mode, unless the workspace already has a fullscreen window.
+
+**Precedence.** Exec rules (`vdm.exec`) win over places, and places win over application rules and the user's window rules: a place is where the user last had that window, which is more recent than the configuration; and it applies once. Windows opened beyond the saved ones follow the application rules as today.
+
+Rejected: matching windows by process or command line (not stable across restarts, and many applications run through a launcher); restoring the windows by launching their applications (that is the autostart's job, and the plugin cannot know how to start them); keeping places only for a few minutes after start (the owner chose "until used").
+
+```mermaid
+flowchart TD
+    save(["write: windows on managed workspaces"]) --> place["place: class, initial title, desktop,<br/>display, floating geometry, fullscreen"]
+    place --> restart{"Hyprland<br/>restarted?"}
+    restart -- "no (plugin reload)" --> adopt["windows still open: nothing to do"]
+    restart -- yes --> pending["places pending, native rules installed"]
+    pending --> open(["a window opens"]) --> match{"pending place:<br/>same class and initial title,<br/>else same class?"}
+    match -- no --> today["opens as today"]
+    match -- yes --> where{"display has<br/>a slot?"}
+    where -- yes --> there["opens on its desktop on that display"]
+    where -- no --> home["opens on the same desktop on group main,<br/>with a home"]
+    there & home --> used["place used; rule moves to the next one"]
+```
+
+*Places, from one session to the next.*
+
+### Interface additions
+
+All within API version 1:
+
+| Interface | Addition |
+|---|---|
+| `vdm.defaults` | `persist` (boolean, default `true`). `false`: no file is read or written; an existing file is left as it is. |
+| `vdctl session <save\|forget>` | `save` writes the file now; `forget` drops the pending places. JSON `{"op":"session","action":"save"}`. `not_applicable` with `persist = false`. |
+| Lua | `vdm.session(action)`, as `vdctl session`. |
+| `vdsession` (new query) | The session: `file`, `saved_at`, how the plugin started (`restored`: `restart`, `reload` or `null`), and the pending places with the workspace each would use now. |
+| `vdstatus` | `session`: `{ "file", "saved_at", "pending" }`, or `null` with `persist = false`. |
+| `vdm.session` event | `{ "restored": "restart" \| "reload", "pending": n }` when the plugin restored a session. |
+| Notices | `session_restored` (info, follows `defaults.notify`: "session restored: desktop 3, 7 windows waiting for their place"); `session_ignored` (warning). |
+
+Schemas to update together: `vdctl.schema.json` (`session`), `vdstatus.schema.json` (`session`), a new `vdsession.schema.json`, `events.schema.json` (`vdm.session`). Documents: `configuration.md` (`persist`), `ipc.md`, this document ([overview](#overview), [unload and restart](#unload-and-restart)).
+
+Clients: the Yoke Plugin can pass `session` in `desktops.status`; nothing is needed for the rest.
+
+### Tests
+
+Unit tests (pure logic in `src/core`):
+
+- The session as JSON: a round trip, an unknown or newer format version, a broken file, missing fields.
+- Restoring the desktops: the count clamped, names by position, groups missing from the profile, a forced profile that no longer applies, a lid override without a lid output, fixed `count`.
+- Places: matching by class and initial title, by class in saved order, each used once, a burst of windows of the same key, places written back, the target for a display without a slot (with a home) and for a desktop that no longer exists.
+
+Smoke tests (nested instance, `XDG_STATE_HOME` of its own):
+
+- Switch, rename, create a desktop, force a profile, override the lid; restart the nested Hyprland with the same state directory: everything is back.
+- Windows of three classes on several desktops and outputs, two with the same class and different initial titles, one floating and one fullscreen; restart; open them again: each is on its desktop and output, the floating one at its geometry. A window of a class with no place opens as today.
+- A place whose output is not connected: the window opens on group `main` with a home, and goes to its output when it is added.
+- Plugin reload in the same instance: desktops, names and homes kept.
+- `persist = false`; a broken file (renamed to `.bad`); a file owned by another running instance (left alone).
+
+### Tasks
+
+| Task | Content |
+|---|---|
+| M7-02 | Spike: the initial title at window-rule time and in the open event; the instance signature and the lock of a running instance; whether unload runs when Hyprland exits; restarting the nested instance with the same state directory. |
+| M7-03 | The session file: model, JSON with version, atomic write, ownership by instance, unit tests. |
+| M7-04 | Writing: change tracking, the one-second delay, unload, `persist`. |
+| M7-05 | Restoring the desktops: count, names, groups, forced profile, lid override; homes after a plugin reload. |
+| M7-06 | Places: the pure book (saving, matching, using once), native rules and their updates, bursts, target resolution with homes, geometry and fullscreen, `vdctl session forget`. |
+| M7-07 | Interface and documentation: `vdsession`, `vdstatus.session`, the event and notices, schemas, `configuration.md`, `ipc.md`, this document; the smoke scenarios. |
+| M7-08 | Release v0.7: changelog, a try on the owner's laptop (reboot with the usual applications), version. |
+
 ## Lifecycle
 
 ```mermaid
@@ -742,7 +866,7 @@ sequenceDiagram
 
 On unload the plugin removes its hyprctl commands, Lua functions and events, listeners, monitor rules and workspace rules, and drops the persistence of its workspaces. Windows stay where they are and every output keeps showing its current workspace; empty hidden workspaces are destroyed by Hyprland. No plugin code stays mapped, so the same file can be loaded again: GCC builds use `-fno-gnu-unique`, otherwise `dlclose` would be a no-op.
 
-Nothing is persisted across Hyprland restarts in this version: every group starts on desktop 1, runtime names are lost, and so are the previous desktops and the homes of windows (v0.6). Applications are placed again when they open, by [application rules](#application-rules).
+Nothing is persisted across Hyprland restarts in this version: every group starts on desktop 1, runtime names are lost, and so are the previous desktops and the homes of windows (v0.6). From v0.7, [sessions](#sessions) keep them, and place reopened applications where they were. Applications are placed again when they open, by [application rules](#application-rules).
 
 ## Coexistence with the user configuration
 
@@ -782,8 +906,10 @@ Nothing is persisted across Hyprland restarts in this version: every group start
 | **Lid output** | The output declared with `lid = true`, left out of selection while the lid is closed and other displays are connected (v0.6). |
 | **Managed workspace** | A workspace whose id is in the reserved range. |
 | **Match kind** | How the profile was selected: `exact`, `partial` or `fallback`. |
+| **Place** | Where a window was at the last save (class, initial title, desktop, display), taken once by a window that opens after a restart (v0.7). |
 | **Previous desktop** | A group's active desktop before the last change, the target of `switch("last")` (v0.6). |
 | **Reserved range** | The workspace ids the plugin owns. |
+| **Session** | The plugin's runtime state, written to `$XDG_STATE_HOME/hyprland-vdm/session.json` and read back on load (v0.7). |
 | **Sequence number** (`seq`) | Counter of the events posted since the plugin was loaded, also reported by queries. |
 | **Snapshot** | The result of a query, consistent with the event whose `seq` it reports. |
 | **Transition** | A period in which the plugin's state is changing: hot-plug debounce, a selection being applied, a configuration reload. |
