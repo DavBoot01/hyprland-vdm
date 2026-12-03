@@ -2,7 +2,7 @@
 
 This document explains how hyprland-vdm works: the concepts it is built on, how it reacts to the displays connected to the machine, and why it was designed this way. The configuration options are listed in [configuration.md](configuration.md); the interface for external applications is described in [ipc.md](ipc.md).
 
-> **Status.** This is the design as implemented in v0.5. [Docking](#docking) is planned for v0.6.
+> **Status.** This is the design as implemented in v0.6.
 
 ## Contents
 
@@ -12,7 +12,7 @@ This document explains how hyprland-vdm works: the concepts it is built on, how 
 - [Virtual desktops](#virtual-desktops)
 - [Application rules](#application-rules)
 - [Dynamic desktops](#dynamic-desktops)
-- [Docking](#docking) (planned for v0.6)
+- [Docking](#docking)
 - [Lifecycle](#lifecycle)
 - [Coexistence with the user configuration](#coexistence-with-the-user-configuration)
 - [Errors, logging and compatibility](#errors-logging-and-compatibility)
@@ -553,7 +553,7 @@ Smoke tests (nested instance, three outputs):
 
 ## Docking
 
-*Planned for v0.6. Decided 2026-12-03 with the owner.*
+*From v0.6. Decided 2026-12-03 with the owner.*
 
 A laptop that moves between a desk, a dock and a meeting room changes its displays several times a day. Three things make that smoother: windows that were moved off a display because it went away go back to it when it returns; closing the lid with external displays connected turns the laptop panel off and picks the layout without it; and one key goes back to the desktop shown before. The workspace id scheme, profile selection and the existing interface do not change; everything below is added to them.
 
