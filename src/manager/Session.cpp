@@ -5,11 +5,14 @@
  */
 
 #include "manager/VirtualDesktopManager.hpp"
+#include "manager/ApplyingGuard.hpp"
 
 #include "globals.hpp"
 #include "ipc/Events.hpp"
 #include "ipc/Notices.hpp"
 #include "log/LoggerFacade.hpp"
+
+#include "core/Geometry.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -148,16 +151,16 @@ void CVirtualDesktopManager::finishSessionRestore() {
             }
         }
     }
-    m_pendingPlaces = std::move(session.pending);
+    auto pending = std::move(session.pending);
     if (!reload)
-        m_pendingPlaces.insert(m_pendingPlaces.begin(), session.places.begin(),
-                               session.places.end());
+        pending.insert(pending.begin(), session.places.begin(), session.places.end());
+    m_places = CPlaceBook(std::move(pending));
 
     const auto kind = reload ? "reload" : "restart";
     AppLog::logInfo(std::format("session restored ({}): {} desktops, {} home(s), {} place(s) "
                                 "waiting",
-                                kind, m_model.count(), homes, m_pendingPlaces.size()));
-    Events::post("session", {{"restored", kind}, {"pending", m_pendingPlaces.size()}});
+                                kind, m_model.count(), homes, m_places.pending().size()));
+    Events::post("session", {{"restored", kind}, {"pending", m_places.pending().size()}});
     if (m_defaults.notify && !reload) {
         const auto groups = m_model.groups();
         const auto main = std::ranges::find(groups, "main") != groups.end()
@@ -165,12 +168,118 @@ void CVirtualDesktopManager::finishSessionRestore() {
                               : (groups.empty() ? std::string() : groups.front());
         auto message = std::format("Session restored: desktop {}",
                                    main.empty() ? 1 : m_model.activeDesktop(main));
-        if (!m_pendingPlaces.empty())
-            message += std::format(", {} window{} waiting for {} place", m_pendingPlaces.size(),
-                                   m_pendingPlaces.size() == 1 ? "" : "s",
-                                   m_pendingPlaces.size() == 1 ? "its" : "their");
+        if (!m_places.empty())
+            message += std::format(", {} window{} waiting for {} place", m_places.pending().size(),
+                                   m_places.pending().size() == 1 ? "" : "s",
+                                   m_places.pending().size() == 1 ? "its" : "their");
         Notices::notify(Notices::eLevel::Info, "session_restored", message);
     }
+}
+
+std::vector<SSlotIdentity> CVirtualDesktopManager::slotIdentities() const {
+    std::vector<SSlotIdentity> slots;
+    for (const auto *slot : m_model.managedSlots())
+        if (const auto it = m_identities.find(slot->connector); it != m_identities.end())
+            slots.push_back({slot, it->second});
+    return slots;
+}
+
+void CVirtualDesktopManager::refreshPlaceRules(bool wiped, bool rebuild, bool remove) {
+    if (!m_hypr)
+        return;
+    if (wiped)
+        for (auto &r : m_placeRules)
+            r.handle.reset(); // Hyprland dropped them on reload: not ours to remove
+    std::vector<SInstalledPlaceRule> wanted;
+    if (!remove && isReady()) {
+        const auto slots = slotIdentities();
+        for (auto &rule : m_places.rules())
+            if (const auto target = resolvePlace(rule.place, m_model, slots))
+                wanted.push_back({std::move(rule), std::format("{} silent", target->workspace), {}});
+    }
+    const bool same = !wiped && !rebuild && wanted.size() == m_placeRules.size() &&
+                      std::ranges::equal(wanted, m_placeRules, [](const auto &a, const auto &b) {
+                          return a.workspace == b.workspace &&
+                                 a.rule.appClass == b.rule.appClass &&
+                                 a.rule.initialTitle == b.rule.initialTitle;
+                      });
+    if (same)
+        return;
+    // Rebuilt as a whole: the order (class rules, then title rules) is what makes a title win.
+    for (const auto &r : m_placeRules)
+        if (r.handle)
+            m_hypr->removeWindowRule(r.handle);
+    m_placeRules = std::move(wanted);
+    for (auto &r : m_placeRules) {
+        std::vector<std::pair<std::string, std::string>> match{
+            {"initial_class", exactRegex(r.rule.appClass)}};
+        if (r.rule.initialTitle)
+            match.emplace_back("initial_title", exactRegex(*r.rule.initialTitle));
+        if (auto handle = m_hypr->addWindowRule(match, r.workspace))
+            r.handle = std::move(*handle);
+        else
+            AppLog::logWarn(std::format("place of {}: rule refused ({})", r.rule.appClass,
+                                        handle.error()));
+    }
+}
+
+void CVirtualDesktopManager::takePlace(const std::string &address) {
+    const auto info = m_hypr->getWindow(address);
+    if (!info || info->special)
+        return;
+    // A window launched by vdm.exec goes where the launch said: its place waits for another.
+    if (std::ranges::any_of(m_execPlacements, [&](const auto &p) {
+            return m_hypr->windowMatchesRule(p.handle, address);
+        }))
+        return;
+    const auto &cls = info->initialClass.empty() ? info->appClass : info->initialClass;
+    auto place = m_places.take(cls, info->initialTitle);
+    if (!place)
+        return;
+    m_placesTaken.push_back({address, std::move(*place)});
+    // Inside Hyprland's map handler: move, resize and change rules on the next turn.
+    if (m_pendingPlaceApply == 0)
+        m_pendingPlaceApply = m_hypr->doLater([this] {
+            m_pendingPlaceApply = 0;
+            applyPlaces();
+        });
+}
+
+void CVirtualDesktopManager::applyPlaces() {
+    const auto slots = slotIdentities();
+    CApplyingGuard applying(m_applying);
+    for (const auto &[address, place] : std::exchange(m_placesTaken, {})) {
+        const auto window = m_hypr->getWindow(address);
+        const auto target = resolvePlace(place, m_model, slots);
+        if (!window || !target)
+            continue;
+        // The rule placed it, unless another window of the same key took the rule's place a
+        // moment before, or a later rule won.
+        if (window->workspace != target->workspace &&
+            !m_hypr->moveWindowToWorkspace(address, target->workspace)) {
+            AppLog::logWarn(std::format("place: cannot move {} to {}", address, target->workspace));
+            continue;
+        }
+        if (place.floating && window->floating)
+            if (const auto to = outputRect(target->connector)) {
+                const auto &f = *place.floating;
+                const auto placed = placeOnOutput({0, 0, f.w, f.h}, *to, f.x, f.y);
+                (void)m_hypr->setWindowGeometry(address, placed.x, placed.y, placed.w, placed.h);
+            }
+        if (place.fullscreen != 0) {
+            const auto workspace = m_hypr->getWorkspaceInfo(target->workspace);
+            if (workspace && !workspace->hasFullscreen)
+                (void)m_hypr->setWindowFullscreen(address, place.fullscreen);
+        }
+        // Its display is not there: it waits on group main, and goes back when it returns.
+        if (target->away && m_defaults.restore)
+            m_homes.record(address, SHome{place.identity, target->lane, place.floating,
+                                          place.fullscreen});
+        AppLog::logInfo(std::format("place: {} ({}) on workspace {}{}", address, place.appClass,
+                                    target->workspace, target->away ? ", its display is away" : ""));
+    }
+    refreshPlaceRules(false, false);
+    scheduleSessionWrite();
 }
 
 void CVirtualDesktopManager::showGroups() {
@@ -227,7 +336,7 @@ SSession CVirtualDesktopManager::sessionSnapshot() const {
         return p.focus < 0 ? std::numeric_limits<int>::max() : p.focus;
     });
     // Places not taken yet stay for a later window, also across further restarts.
-    s.pending = m_pendingPlaces;
+    s.pending = m_places.pending();
     return s;
 }
 

@@ -12,6 +12,7 @@
 #include "core/Geometry.hpp"
 #include "core/Homes.hpp"
 #include "core/MonitorConfig.hpp"
+#include "core/Places.hpp"
 #include "core/Selection.hpp"
 #include "core/Session.hpp"
 #include "core/Swipe.hpp"
@@ -455,7 +456,35 @@ private:
     CHyprlandUtils::TimerHandle m_sessionTimer;
     std::optional<SSession> m_loadedSession;          ///< read at load, until restored
     Session::eOwnership m_sessionOrigin = Session::eOwnership::Restart;
-    std::vector<SPlace> m_pendingPlaces;              ///< places not taken yet (after a restart)
+    CPlaceBook m_places; ///< places not taken yet (after a restart)
+    struct SInstalledPlaceRule {
+        SPlaceRule rule;
+        std::string workspace; ///< the effect, "<id> silent"
+        CHyprlandUtils::WindowRuleHandle handle;
+    };
+    std::vector<SInstalledPlaceRule> m_placeRules;
+    struct SPlaceTaken {
+        std::string address;
+        SPlace place;
+    };
+    std::vector<SPlaceTaken> m_placesTaken; ///< windows mapped just now, placed on the next turn
+    uint64_t m_pendingPlaceApply = 0;
+
+    /**
+     * @brief Native rules that open the next window of each pending key in its place. Rebuilt
+     *        when a target changed, when @p rebuild (application rules re-registered after
+     *        them would win), or after Hyprland dropped every rule (@p wiped); @p remove: gone.
+     */
+    void refreshPlaceRules(bool wiped, bool rebuild, bool remove = false);
+
+    /** @brief A window was mapped: it takes its pending place, if one is waiting for it. */
+    void takePlace(const std::string &address);
+
+    /** @brief Puts the windows that took a place there: workspace, geometry, fullscreen. */
+    void applyPlaces();
+
+    /** @brief Managed slots with the identity of their display. */
+    std::vector<SSlotIdentity> slotIdentities() const;
 
     /** @brief With the first valid configuration: reads the file and decides whether this
      *         instance may use it (persist off: nothing). */
