@@ -161,15 +161,17 @@ TEST(LuaReaderDefaults, EmptyTableGivesDefaults) {
     ASSERT_TRUE(config);
     EXPECT_EQ(*config, SDefaultsConfig{});
     EXPECT_EQ(config->notifyVia, eNotifyVia::Hyprland);
+    EXPECT_TRUE(config->restore);
 }
 
 TEST(LuaReaderDefaults, ReadsEveryField) {
     const auto config = readDefaults(R"({ notify_via = "both", notify = false, debounce_ms = 800,
-        extra = { action = "disable", placement = "left", mode = "1920x1080", scale = 1.5, group = false } })");
+        restore = false, extra = { action = "disable", placement = "left", mode = "1920x1080", scale = 1.5, group = false } })");
     ASSERT_TRUE(config) << config.error().front();
     EXPECT_EQ(config->notifyVia, eNotifyVia::Both);
     EXPECT_FALSE(config->notify);
     EXPECT_EQ(config->debounceMs, 800);
+    EXPECT_FALSE(config->restore);
     EXPECT_EQ(config->extra.action, "disable");
     EXPECT_EQ(config->extra.placement, "left");
     EXPECT_EQ(config->extra.scale, 1.5);
@@ -177,11 +179,12 @@ TEST(LuaReaderDefaults, ReadsEveryField) {
 }
 
 TEST(LuaReaderDefaults, Errors) {
-    const auto config = readDefaults(R"({ notify_via = "mail", debounce_ms = -1,
+    const auto config = readDefaults(R"({ notify_via = "mail", debounce_ms = -1, restore = "yes",
         extra = { action = "mirror", mirror_of = "x", scale = 0, side = 1 } })");
     ASSERT_FALSE(config);
     EXPECT_TRUE(mentions(config.error(), "field 'notify_via'"));
     EXPECT_TRUE(mentions(config.error(), "field 'debounce_ms': must not be negative"));
+    EXPECT_TRUE(mentions(config.error(), "field 'restore'"));
     EXPECT_TRUE(mentions(config.error(), "field 'extra.mirror_of': not allowed"));
     EXPECT_TRUE(mentions(config.error(), "field 'extra.scale'"));
     EXPECT_TRUE(mentions(config.error(), "field 'extra.side': unknown field"));

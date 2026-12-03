@@ -10,6 +10,7 @@
 #include "core/DesktopModel.hpp"
 #include "core/DesktopsConfig.hpp"
 #include "core/Geometry.hpp"
+#include "core/Homes.hpp"
 #include "core/MonitorConfig.hpp"
 #include "core/Selection.hpp"
 #include "core/Swipe.hpp"
@@ -72,6 +73,9 @@ public:
 
     /** @brief Declared profiles in declaration order, with whether each can be used now. */
     std::vector<std::pair<std::string, bool>> getProfileChoices() const;
+
+    /** @brief Homes of the windows merged away from their display (restore). */
+    const CHomeBook &getHomes() const { return m_homes; }
 
     /** @brief Settings in effect (vdm.desktops or the defaults). */
     const SDesktopsConfig &getConfig() const { return m_model.config(); }
@@ -375,6 +379,17 @@ private:
      *        rules and persistence so that Hyprland destroys them once empty.
      */
     void retireLane(const SSlot &gone);
+
+    // Windows back on their display (docs/design.md, Docking).
+    CHomeBook m_homes;
+    /// Connector → display identity of the slots of the last sync: a slot that disappears
+    /// may have lost its display already.
+    std::map<std::string, std::string, std::less<>> m_identities;
+    CHyprSignalListener m_windowMovedListener;
+    CHyprSignalListener m_windowClosedListener;
+
+    /** @brief Display identity of @p connector now (declaration, EDID with serial, connector). */
+    std::string identityOf(const std::string &connector) const;
 
     /** @brief User rules on single managed workspaces already reported since the last reload. */
     std::set<std::string> m_reportedRuleConflicts;

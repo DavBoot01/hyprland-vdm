@@ -391,6 +391,9 @@ std::expected<SDefaultsConfig, std::vector<std::string>> readDefaults(lua_State 
         } else if (key == "notify") {
             if (auto v = reader.boolean(key, value))
                 config.notify = *v;
+        } else if (key == "restore") {
+            if (auto v = reader.boolean(key, value))
+                config.restore = *v;
         } else if (key == "notify_via") {
             if (auto v = reader.string(key, value)) {
                 if (*v == "hyprland")

@@ -81,6 +81,7 @@ struct SDefaultsConfig {
     SExtraPolicy extra;
     int debounceMs = 500;
     bool notify = true;
+    bool restore = true; ///< Windows go back to their display when it returns (v0.6).
     eNotifyVia notifyVia = eNotifyVia::Hyprland;
 
     bool operator==(const SDefaultsConfig &) const = default;
