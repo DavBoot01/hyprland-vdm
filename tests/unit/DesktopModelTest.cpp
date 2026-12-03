@@ -512,3 +512,25 @@ TEST(DesktopModelPrevious, ClearedWhenItsDesktopIsRemovedAtTheEnd) {
     m.setCount(4); // spare, or a reload with a lower max
     EXPECT_FALSE(m.previousDesktop("main"));
 }
+
+TEST(DesktopModelSession, RestoresPreviousDesktop) {
+    auto m = variable(1, 9);
+    m.setCount(5);
+    m.setActiveDesktop("main", 3);
+    m.setPreviousDesktop("main", 4);
+    EXPECT_EQ(m.previousDesktop("main"), 4);
+    m.setPreviousDesktop("main", 3); // the active one
+    EXPECT_FALSE(m.previousDesktop("main"));
+    m.setPreviousDesktop("main", 8); // does not exist
+    EXPECT_FALSE(m.previousDesktop("main"));
+}
+
+TEST(DesktopModelSession, RestoresRuntimeNames) {
+    auto m = variable(3, 9, {"Main", "Web"});
+    m.setCount(4);
+    m.restoreRuntimeNames({{2, "Mail"}, {3, "Main"}, {4, ""}, {7, "Far"}});
+    EXPECT_EQ(m.desktopName(2), "Mail");
+    EXPECT_EQ(m.desktopName(3), "3") << "Main is desktop 1's name";
+    EXPECT_EQ(m.desktopName(4), "4");
+    EXPECT_EQ(m.runtimeNames().count(7), 0u);
+}

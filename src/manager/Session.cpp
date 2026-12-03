@@ -7,6 +7,7 @@
 #include "manager/VirtualDesktopManager.hpp"
 
 #include "globals.hpp"
+#include "ipc/Events.hpp"
 #include "ipc/Notices.hpp"
 #include "log/LoggerFacade.hpp"
 
@@ -88,8 +89,94 @@ void CVirtualDesktopManager::checkSession() {
     AppLog::logInfo(std::format("session: read {} ({})", m_sessionPath.string(),
                                 m_sessionOrigin == Session::eOwnership::Reload ? "plugin reload"
                                                                                : "restart"));
-    m_loadedSession = std::move(*session);
+    // Persist turned on at runtime, with the desktops already set up: nothing to restore.
+    if (m_model.slots().empty())
+        m_loadedSession = std::move(*session);
     m_sessionWritable = true;
+}
+
+void CVirtualDesktopManager::restoreSessionChoices() {
+    const auto &s = *m_loadedSession;
+    if (s.lidClosed && hasLidOutput()) {
+        m_lidOverride = s.lidClosed;
+        m_lidReported = lidClosed();
+    }
+    // Selection drops it if it does not apply to the displays connected now.
+    if (s.forcedProfile && std::ranges::any_of(m_profileDecls, [&](const auto &p) {
+            return p.name == *s.forcedProfile;
+        }))
+        m_forcedProfile = s.forcedProfile;
+}
+
+void CVirtualDesktopManager::restoreSessionDesktops() {
+    const auto plan =
+        Session::planDesktops(*m_loadedSession, m_model.count(), m_model.minCount(),
+                              m_model.maxCount(), m_model.config().variable(), m_model.groups());
+    if (m_model.config().variable())
+        m_model.setCount(plan.count);
+    m_model.restoreRuntimeNames(plan.names);
+    m_sessionGroups = plan.groups;
+}
+
+void CVirtualDesktopManager::finishSessionRestore() {
+    auto session = std::move(*m_loadedSession);
+    m_loadedSession.reset();
+    const bool reload = m_sessionOrigin == Session::eOwnership::Reload;
+
+    // After a restart every output shows desktop 1: the groups go back to their desktops.
+    // After a plugin reload what the outputs show was adopted and is what the user sees now:
+    // only the previous desktop, which adoption cannot see, comes from the session.
+    for (const auto &g : std::exchange(m_sessionGroups, {})) {
+        if (!reload) {
+            m_model.setActiveDesktop(g.name, g.active);
+            m_groupsToShow.push_back(g.name);
+        }
+        m_model.setPreviousDesktop(g.name, g.previous);
+    }
+
+    // After a plugin reload the windows are the same: homes of those still on the lane they
+    // were merged into come back. After a restart the windows are new: their places wait.
+    size_t homes = 0;
+    if (reload && m_defaults.restore) {
+        for (const auto &[address, home] : session.homes) {
+            const auto info = m_hypr->getWindow(address);
+            const auto location =
+                info && !info->special ? m_model.locate(info->workspace) : std::nullopt;
+            if (location && location->lane == home.lane) {
+                m_homes.record(address, home);
+                ++homes;
+            }
+        }
+    }
+    m_pendingPlaces = std::move(session.pending);
+    if (!reload)
+        m_pendingPlaces.insert(m_pendingPlaces.begin(), session.places.begin(),
+                               session.places.end());
+
+    const auto kind = reload ? "reload" : "restart";
+    AppLog::logInfo(std::format("session restored ({}): {} desktops, {} home(s), {} place(s) "
+                                "waiting",
+                                kind, m_model.count(), homes, m_pendingPlaces.size()));
+    Events::post("session", {{"restored", kind}, {"pending", m_pendingPlaces.size()}});
+    if (m_defaults.notify && !reload) {
+        const auto groups = m_model.groups();
+        const auto main = std::ranges::find(groups, "main") != groups.end()
+                              ? std::string("main")
+                              : (groups.empty() ? std::string() : groups.front());
+        auto message = std::format("Session restored: desktop {}",
+                                   main.empty() ? 1 : m_model.activeDesktop(main));
+        if (!m_pendingPlaces.empty())
+            message += std::format(", {} window{} waiting for {} place", m_pendingPlaces.size(),
+                                   m_pendingPlaces.size() == 1 ? "" : "s",
+                                   m_pendingPlaces.size() == 1 ? "its" : "their");
+        Notices::notify(Notices::eLevel::Info, "session_restored", message);
+    }
+}
+
+void CVirtualDesktopManager::showGroups() {
+    for (const auto &group : std::exchange(m_groupsToShow, {}))
+        (void)switchDesktop(SDesktopTarget::desktop(m_model.activeDesktop(group)), group,
+                            std::nullopt);
 }
 
 void CVirtualDesktopManager::scheduleSessionWrite() {
@@ -140,7 +227,7 @@ SSession CVirtualDesktopManager::sessionSnapshot() const {
         return p.focus < 0 ? std::numeric_limits<int>::max() : p.focus;
     });
     // Places not taken yet stay for a later window, also across further restarts.
-    s.places.insert(s.places.end(), m_pendingPlaces.begin(), m_pendingPlaces.end());
+    s.pending = m_pendingPlaces;
     return s;
 }
 

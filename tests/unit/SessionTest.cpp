@@ -27,6 +27,7 @@ SSession sample() {
         {"firefox", "Mozilla Firefox", 2, "home_1", false, std::nullopt, 0, 0},
         {"kitty", "~/code", 3, "embedded", true, SRect{100, 50, 900, 700}, 0, 1},
     };
+    s.pending = {{"thunderbird", "Mail", 4, "home_2", false, std::nullopt, 0, 3}};
     return s;
 }
 
@@ -138,4 +139,38 @@ TEST(Session, Ownership) {
     EXPECT_EQ(Session::ownership("other", "me", running), Session::eOwnership::Other);
     EXPECT_EQ(Session::ownership("old", "me", running), Session::eOwnership::Restart);
     EXPECT_EQ(Session::ownership("", "me", running), Session::eOwnership::Restart);
+}
+
+TEST(Session, PlanDesktops) {
+    SSession s;
+    s.count = 6;
+    s.names = {{2, "Web2"}, {6, "Notes"}, {9, "Far"}};
+    s.groups = {{"main", 5, 2}, {"side", 7, 1}, {"gone", 2, 1}, {"same", 3, 3}};
+    const std::vector<std::string> groups{"main", "side", "same"};
+
+    const auto variable = Session::planDesktops(s, 3, 3, 9, true, groups);
+    EXPECT_EQ(variable.count, 6) << "the saved number, more than what is in use";
+    EXPECT_EQ(variable.names, (std::map<int, std::string>{{2, "Web2"}, {6, "Notes"}}));
+    ASSERT_EQ(variable.groups.size(), 2u) << "side's desktop 7 is beyond 6, gone has no slot";
+    EXPECT_EQ(variable.groups[0], (SSessionGroup{"main", 5, 2}));
+    EXPECT_EQ(variable.groups[1], (SSessionGroup{"same", 3, std::nullopt})) << "previous == active";
+}
+
+TEST(Session, PlanDesktopsWithinBounds) {
+    SSession s;
+    s.count = 12;
+    s.groups = {{"main", 11, 10}};
+    const auto clamped = Session::planDesktops(s, 2, 3, 9, true, {"main"});
+    EXPECT_EQ(clamped.count, 9);
+    EXPECT_TRUE(clamped.groups.empty()) << "desktop 11 no longer exists";
+
+    s.count = 2;
+    s.groups = {{"main", 4, 7}};
+    const auto starting = Session::planDesktops(s, 4, 3, 9, true, {"main"});
+    EXPECT_EQ(starting.count, 4) << "desktops with windows at load win over a smaller session";
+    EXPECT_EQ(starting.groups[0].previous, std::nullopt) << "previous 7 does not exist";
+
+    const auto fixed = Session::planDesktops(s, 4, 5, 5, false, {"main"});
+    EXPECT_EQ(fixed.count, 5) << "a fixed count is the configuration's";
+    EXPECT_EQ(fixed.groups[0].active, 4);
 }

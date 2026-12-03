@@ -390,6 +390,31 @@ void CDesktopModel::setActiveDesktop(std::string_view group, int desktop) {
     m_active.emplace(std::string(group), desktop);
 }
 
+void CDesktopModel::restoreRuntimeNames(const std::map<int, std::string> &names) {
+    for (const auto &[desktop, name] : names) {
+        if (desktop < 1 || desktop > m_count)
+            continue;
+        if (!name.empty()) {
+            bool taken = false;
+            for (int other = 1; other <= m_count; ++other)
+                if (other != desktop && desktopName(other) == name)
+                    taken = true;
+            if (taken)
+                continue;
+        }
+        m_runtimeNames[desktop] = name;
+    }
+}
+
+void CDesktopModel::setPreviousDesktop(std::string_view group, std::optional<int> desktop) {
+    if (!desktop || *desktop < 1 || *desktop > m_count || *desktop == activeDesktop(group)) {
+        if (const auto it = m_previous.find(group); it != m_previous.end())
+            m_previous.erase(it);
+        return;
+    }
+    m_previous.insert_or_assign(std::string(group), *desktop);
+}
+
 std::optional<int> CDesktopModel::previousDesktop(std::string_view group) const {
     const auto it = m_previous.find(group);
     if (it == m_previous.end())

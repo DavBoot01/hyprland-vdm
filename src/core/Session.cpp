@@ -2,6 +2,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <charconv>
 #include <fstream>
 #include <sstream>
@@ -64,17 +65,20 @@ std::string toJson(const SSession &s) {
                          {"fullscreen", h.fullscreen}});
     }
 
-    json places = json::array();
-    for (const auto &p : s.places) {
-        places.push_back({{"class", p.appClass},
-                          {"initial_title", p.initialTitle},
-                          {"desktop", p.desktop},
-                          {"display", p.identity},
-                          {"static", p.isStatic},
-                          {"floating", rectJson(p.floating)},
-                          {"fullscreen", p.fullscreen},
-                          {"focus", p.focus}});
-    }
+    const auto placesJson = [](const std::vector<SPlace> &list) {
+        json out = json::array();
+        for (const auto &p : list) {
+            out.push_back({{"class", p.appClass},
+                           {"initial_title", p.initialTitle},
+                           {"desktop", p.desktop},
+                           {"display", p.identity},
+                           {"static", p.isStatic},
+                           {"floating", rectJson(p.floating)},
+                           {"fullscreen", p.fullscreen},
+                           {"focus", p.focus}});
+        }
+        return out;
+    };
 
     const json lid = s.lidClosed ? json(*s.lidClosed ? "closed" : "open") : json(nullptr);
     const json out = {
@@ -87,7 +91,8 @@ std::string toJson(const SSession &s) {
         {"forced_profile", s.forcedProfile ? json(*s.forcedProfile) : json(nullptr)},
         {"lid", lid},
         {"homes", homes},
-        {"places", places},
+        {"places", placesJson(s.places)},
+        {"pending", placesJson(s.pending)},
     };
     return out.dump(2) + "\n";
 }
@@ -143,17 +148,42 @@ std::expected<SSession, std::string> fromJson(std::string_view text) {
                       rectFrom(value(h, "floating", json(nullptr))), value(h, "fullscreen", 0)};
         }
 
-        for (const auto &p : value(j, "places", json::array())) {
-            s.places.push_back({p.at("class").get<std::string>(),
+        const auto readPlaces = [&](const char *key, std::vector<SPlace> &into) {
+            for (const auto &p : value(j, key, json::array())) {
+                into.push_back({p.at("class").get<std::string>(),
                                 value<std::string>(p, "initial_title", ""), value(p, "desktop", 1),
                                 value<std::string>(p, "display", ""), value(p, "static", false),
                                 rectFrom(value(p, "floating", json(nullptr))),
                                 value(p, "fullscreen", 0), value(p, "focus", 0)});
-        }
+            }
+        };
+        readPlaces("places", s.places);
+        readPlaces("pending", s.pending);
         return s;
     } catch (const json::exception &e) {
         return std::unexpected(std::string("a field has the wrong type: ") + e.what());
     }
+}
+
+SDesktopsRestore planDesktops(const SSession &session, int starting, int minCount, int maxCount,
+                              bool variable, const std::vector<std::string> &groups) {
+    SDesktopsRestore out;
+    out.count = variable ? std::clamp(std::max(starting, session.count), minCount, maxCount)
+                         : minCount;
+    for (const auto &[desktop, name] : session.names)
+        if (desktop >= 1 && desktop <= out.count)
+            out.names.emplace(desktop, name);
+    for (const auto &g : session.groups) {
+        if (std::ranges::find(groups, g.name) == groups.end() || g.active < 1 ||
+            g.active > out.count)
+            continue;
+        auto group = g;
+        if (group.previous &&
+            (*group.previous < 1 || *group.previous > out.count || *group.previous == g.active))
+            group.previous.reset();
+        out.groups.push_back(std::move(group));
+    }
+    return out;
 }
 
 std::filesystem::path defaultPath(const char *xdgStateHome, const char *home) {

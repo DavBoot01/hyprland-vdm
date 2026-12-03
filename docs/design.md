@@ -695,7 +695,8 @@ Until v0.6 the plugin keeps nothing across a Hyprland restart: every group start
 
 | State | After a Hyprland restart | After a plugin reload in the same Hyprland |
 |---|---|---|
-| Active desktop of each group, and its previous desktop | restored | restored |
+| Active desktop of each group | restored | adopted from what the outputs show, as today |
+| Previous desktop of each group | restored | restored |
 | Number of desktops (with `min` and `max`) | restored, within the configured bounds | restored |
 | Desktop names given at runtime (`rename`, `create`) | restored | restored |
 | Forced profile | restored if it applies to the connected displays | restored if it still applies |

@@ -467,6 +467,22 @@ private:
     /** @brief What the session holds now. */
     SSession sessionSnapshot() const;
 
+    /** @brief Groups whose desktop the session gives back, once the first sync adopted them. */
+    std::vector<SSessionGroup> m_sessionGroups;
+
+    /** @brief Before the first selection: the forced profile and the lid override. */
+    void restoreSessionChoices();
+
+    /** @brief First sync, before the workspaces are created: number of desktops, names. */
+    void restoreSessionDesktops();
+
+    /** @brief First sync, after adoption: groups, homes (plugin reload), pending places
+     *         (restart); the notice and the vdm.session event. */
+    void finishSessionRestore();
+
+    /** @brief Switches the groups in m_groupsToShow to their active desktop. */
+    void showGroups();
+
     /** @brief Groups to show again after their active desktop was removed by a reload. */
     std::vector<std::string> m_groupsToShow;
 

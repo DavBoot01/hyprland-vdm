@@ -59,15 +59,35 @@ struct SSession {
     std::optional<std::string> forcedProfile;
     std::optional<bool> lidClosed;              ///< Lid override: closed or open; none = auto.
     std::map<std::string, SHome> homes;         ///< By window address.
-    std::vector<SPlace> places;                 ///< Windows open at the write, then pending ones.
+    std::vector<SPlace> places;                 ///< Windows open at the write.
+    std::vector<SPlace> pending;                ///< Places of earlier sessions not taken yet.
 
     bool operator==(const SSession &) const = default;
 };
 
 namespace Session {
 
+/** @brief The desktops a session gives back (see planDesktops). */
+struct SDesktopsRestore {
+    int count = 0;
+    std::map<int, std::string> names;
+    std::vector<SSessionGroup> groups;
+
+    bool operator==(const SDesktopsRestore &) const = default;
+};
+
 /** @brief Format version written; files with a higher one are not read. */
 inline constexpr int FORMAT = 1;
+
+/**
+ * @brief What the desktops become, adjusted to the configuration: a variable number keeps
+ *        the larger of @p starting (desktops with windows at load) and the saved one, within
+ *        the bounds; a fixed number is the configuration's. Names of desktops that exist;
+ *        groups that exist (@p groups) and whose active desktop exists, their previous desktop
+ *        if it exists and differs from the active one.
+ */
+SDesktopsRestore planDesktops(const SSession &session, int starting, int minCount, int maxCount,
+                              bool variable, const std::vector<std::string> &groups);
 
 /** @brief The session as JSON text. */
 std::string toJson(const SSession &session);
