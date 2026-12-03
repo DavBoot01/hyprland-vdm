@@ -65,6 +65,16 @@ json windowJson(const CHyprlandUtils::WindowInfo &w, const CHyprlandUtils::Monit
                 {"home", nullptr}};
 }
 
+/** @brief vdstatus.session: the file, when it was written, how many places wait; or null. */
+json sessionSummary(const CVirtualDesktopManager &manager) {
+    const auto full = manager.sessionStatus();
+    if (full.is_null())
+        return nullptr;
+    return json{{"file", full.at("file")},
+                {"saved_at", full.at("saved_at")},
+                {"pending", full.at("pending").size()}};
+}
+
 } // namespace
 
 json status() {
@@ -89,7 +99,8 @@ json status() {
                       {"groups", json::array()},
                       {"slots", json::array()},
                       {"reserved", json::array()},
-                      {"lid", nullptr}});
+                      {"lid", nullptr},
+                      {"session", sessionSummary(manager)}});
         return j;
     }
 
@@ -149,6 +160,7 @@ json status() {
         j["lid"] = {{"output", lid->output}, {"closed", lid->closed}, {"source", lid->source}};
     else
         j["lid"] = nullptr;
+    j["session"] = sessionSummary(manager);
     return j;
 }
 
@@ -338,6 +350,34 @@ json rules() {
         });
     }
     return j;
+}
+
+json session() {
+    json j = header();
+    j["session"] = CVirtualDesktopManager::getInstance().sessionStatus();
+    return j;
+}
+
+std::string sessionText(const json &j) {
+    const auto &s = j.at("session");
+    if (s.is_null())
+        return "session: off (persist = false)\n";
+    std::ostringstream out;
+    out << std::format("session: {}{}\n", s.at("file").get<std::string>(),
+                       s.at("writable").get<bool>() ? "" : " (not written: another instance)");
+    if (s.at("saved_at").is_number())
+        out << std::format("saved at: {} ms\n", s.at("saved_at").get<int64_t>());
+    if (s.at("restored").is_string())
+        out << std::format("restored after a {}\n", s.at("restored").get<std::string>());
+    for (const auto &p : s.at("pending"))
+        out << std::format("waiting: {} \"{}\" desktop {} on {} → {}\n",
+                           p.at("class").get<std::string>(), p.at("title").get<std::string>(),
+                           p.at("desktop").get<int>(), p.at("display").get<std::string>(),
+                           p.at("workspace").is_number()
+                               ? std::format("workspace {}{}", p.at("workspace").get<int64_t>(),
+                                             p.at("away").get<bool>() ? " (display away)" : "")
+                               : std::string("nowhere yet"));
+    return out.str();
 }
 
 std::string rulesText(const json &r) {

@@ -11,7 +11,8 @@
     { "$ref": "#/$defs/profile" },
     { "$ref": "#/$defs/windows" },
     { "$ref": "#/$defs/notice" },
-    { "$ref": "#/$defs/lid" }
+    { "$ref": "#/$defs/lid" },
+    { "$ref": "#/$defs/session" }
   ],
   "$defs": {
     "v": { "const": 1 },
@@ -83,6 +84,17 @@
         "source": { "enum": ["device", "acpi", "manual"] }
       },
       "required": ["v", "seq", "closed", "source"]
+    },
+    "session": {
+      "type": "object",
+      "description": "The plugin restored a session: after a Hyprland restart or a plugin reload (v0.7).",
+      "properties": {
+        "v": { "$ref": "#/$defs/v" },
+        "seq": { "$ref": "#/$defs/seq" },
+        "restored": { "enum": ["restart", "reload"] },
+        "pending": { "type": "integer", "minimum": 0, "description": "Places waiting for a window." }
+      },
+      "required": ["v", "seq", "restored", "pending"]
     },
     "windows": {
       "type": "object",

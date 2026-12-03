@@ -1,0 +1,139 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "vdsession",
+  "description": "Answer of `hyprctl -j vdsession`: the session file and the places waiting for a window (v0.7). API version 1.",
+  "type": "object",
+  "properties": {
+    "api": {
+      "const": 1
+    },
+    "seq": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "session": {
+      "description": "null with persist = false.",
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/$defs/session"
+        }
+      ]
+    }
+  },
+  "required": [
+    "api",
+    "seq",
+    "session"
+  ],
+  "$defs": {
+    "session": {
+      "type": "object",
+      "properties": {
+        "file": {
+          "type": "string"
+        },
+        "writable": {
+          "type": "boolean",
+          "description": "false when another Hyprland instance owns the file: it is neither read nor written."
+        },
+        "saved_at": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "integer",
+              "minimum": 0
+            }
+          ],
+          "description": "Milliseconds since the epoch of the last write by this instance; null before it."
+        },
+        "restored": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "enum": [
+                "restart",
+                "reload"
+              ]
+            }
+          ],
+          "description": "How the plugin started: after a Hyprland restart, after a plugin reload, or with nothing to restore."
+        },
+        "pending": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/place"
+          }
+        }
+      },
+      "required": [
+        "file",
+        "writable",
+        "saved_at",
+        "restored",
+        "pending"
+      ]
+    },
+    "place": {
+      "type": "object",
+      "properties": {
+        "class": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string",
+          "description": "Initial title; empty: any window of the class."
+        },
+        "desktop": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "display": {
+          "type": "string",
+          "description": "Identity of the display the window was on."
+        },
+        "workspace": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "integer",
+              "minimum": 1
+            }
+          ],
+          "description": "Where a window taking it would go now; null before the first setup."
+        },
+        "output": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "string"
+            }
+          ]
+        },
+        "away": {
+          "type": "boolean",
+          "description": "Its display has no slot now: group main, with a home."
+        }
+      },
+      "required": [
+        "class",
+        "title",
+        "desktop",
+        "display",
+        "workspace",
+        "output",
+        "away"
+      ]
+    }
+  }
+}

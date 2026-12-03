@@ -1531,9 +1531,19 @@ wait_for "plugin loaded after the restart" plugin_loaded 10
 check "after a restart the desktops, names and groups are back" wait_for "the same state" '[ "$(session_state)" = "$before" ]' 10
 info "after: $(session_state)"
 expect_shown "every slot shows desktop 2" "2,102,202"
+vds=$(hcj vdsession)
+check "vdsession validates" schema_ok vdsession <<<"$vds"
+check "vdsession: restored after a restart, the file it uses" \
+    jqok --arg f "$SESSION_FILE" '.session.restored == "restart" and .session.file == $f and .session.writable' <<<"$vds"
+check "vdstatus.session validates and counts the places" \
+    jqok --argjson n "$(jq '.session.pending | length' <<<"$vds")" '.session.pending == $n' <<<"$(hcj vdstatus)"
+schema_ok vdstatus <<<"$(hcj vdstatus)" || fail "vdstatus does not validate"
+check "vdsession text form names the file" grep -q "session: $SESSION_FILE" <<<"$(hc vdsession)"
 if [ "$TEST_WINDOWS" -eq 1 ]; then
     check "the places wait in the session" wait_for "pending places" \
         "jq -e '[.pending[] | select(.class == \"vdmplace\" or .class == \"vdmother\")] | length == 3' \"\$SESSION_FILE\" >/dev/null" 5
+    check "vdsession: alpha would go to workspace 203" \
+        jqok '.session.pending[] | select(.class == "vdmplace" and .title == "alpha") | .workspace == 203' <<<"$(hcj vdsession)"
     # Opened again in another order: each takes its own place, by initial title. A place
     # is a display: WAYLAND-3, slot 1 before the restart, is slot 2 (lane 2) now.
     open_titled vdmplace beta
@@ -1551,6 +1561,26 @@ if [ "$TEST_WINDOWS" -eq 1 ]; then
 fi
 check "the session now names the new instance" \
     wait_for "the new instance in the session" "jq -e --arg s \"\$HYPRLAND_INSTANCE_SIGNATURE\" '.instance == \$s' \"\$SESSION_FILE\" >/dev/null" 5
+# vdctl session: save writes now, forget drops the places still waiting.
+saved=$(jq .saved_at "$SESSION_FILE")
+sleep 0.1
+out=$(vdctl_json '{"op":"session","action":"save"}')
+check "vdctl session save answers ok ($out)" answer_ok "$out"
+check "session save writes the file now" jqok --argjson t "$saved" '.saved_at > $t' <"$SESSION_FILE"
+check "vdctl session forget answers ok" test "$(hc vdctl session forget)" = ok
+check "after forget no place waits in the file" jqok '.pending == []' <"$SESSION_FILE"
+check "after forget vdstatus counts no place" jqok '.session.pending == 0' <<<"$(hcj vdstatus)"
+check "vdm.session(\"save\") from Lua" test "$(vdm 'session("save")')" = "ok "
+check "a wrong action is refused" jqok '.code == "bad_argument"' <<<"$(hcj vdctl session drop)"
+# persist = false: no file is used, the interface says so.
+extra_config 'vdm.desktops({ min = 2, max = 7, names = { "Main", "Web" } }); vdm.defaults({ persist = false })'
+reload_config
+check "persist = false: vdstatus.session is null" jqok '.session == null' <<<"$(hcj vdstatus)"
+vds=$(hcj vdsession)
+check "persist = false: vdsession is null and validates" \
+    eval 'jqok ".session == null" <<<"$vds" && schema_ok vdsession <<<"$vds"'
+check "persist = false: session save is not_applicable" \
+    jqok '.code == "not_applicable"' <<<"$(vdctl_json '{"op":"session","action":"save"}')"
 check "compositor alive" alive
 hc plugin unload "$PLUGIN_SO" >/dev/null
 

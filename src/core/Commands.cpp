@@ -120,6 +120,9 @@ Result<SVdctlCommand> finish(SVdctlCommand command) {
     if (auto *l = std::get_if<SLidCommand>(&command);
         l && l->state != "closed" && l->state != "open" && l->state != "auto")
         return bad(std::format("lid: '{}' is not closed, open or auto", l->state));
+    if (auto *s = std::get_if<SSessionCommand>(&command);
+        s && s->action != "save" && s->action != "forget")
+        return bad(std::format("session: '{}' is not save or forget", s->action));
     return command;
 }
 
@@ -189,7 +192,7 @@ Result<SVdctlCommand> parseWords(std::string_view text) {
     const auto args = words(text);
     if (args.empty())
         return bad("missing operation: switch, move, rename, profile, focus, swap, exec, "
-                   "apply_rules, create, destroy or lid");
+                   "apply_rules, create, destroy, lid or session");
     const auto op = args[0];
 
     if (op == "switch") {
@@ -295,6 +298,11 @@ Result<SVdctlCommand> parseWords(std::string_view text) {
         if (args.size() != 2)
             return bad("lid: usage lid <closed|open|auto>");
         return finish(SLidCommand{std::string(args[1])});
+    }
+    if (op == "session") {
+        if (args.size() != 2)
+            return bad("session: usage session <save|forget>");
+        return finish(SSessionCommand{std::string(args[1])});
     }
     return bad(std::format("unknown operation '{}'", op));
 }
@@ -476,6 +484,15 @@ Result<SVdctlCommand> parseJson(std::string_view text) {
         if (!st)
             return std::unexpected(st.error());
         return finish(SLidCommand{*st});
+    }
+    if (*op == "session") {
+        if (auto ok = onlyFields(j, {"op", "action"}); !ok)
+            return std::unexpected(ok.error());
+        VDM_FIELD(action, std::string, j, "action");
+        auto a = required(action, "action");
+        if (!a)
+            return std::unexpected(a.error());
+        return finish(SSessionCommand{*a});
     }
     return bad(std::format("unknown operation '{}'", *op));
 }

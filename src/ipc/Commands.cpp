@@ -83,6 +83,12 @@ std::string handleVdrules(OutputFormat format, const std::string &args) {
     return format == OutputFormat::FORMAT_JSON ? rules.dump() : Queries::rulesText(rules);
 }
 
+std::string handleVdsession(OutputFormat format, const std::string &args) {
+    (void)args;
+    const auto session = Queries::session();
+    return format == OutputFormat::FORMAT_JSON ? session.dump() : Queries::sessionText(session);
+}
+
 std::string handleVdctl(OutputFormat format, const std::string &args) {
     const bool json = format == OutputFormat::FORMAT_JSON;
     std::string_view rest = args;
@@ -113,8 +119,9 @@ struct SCommandDef {
     Handler handler;
 };
 
-constexpr std::array<SCommandDef, 5> COMMAND_DEFS = {{
+constexpr std::array<SCommandDef, 6> COMMAND_DEFS = {{
     {CMD_VDRULES, IPC::Socket1::COMMAND_MATCH_EXACT, &handleVdrules},
+    {CMD_VDSESSION, IPC::Socket1::COMMAND_MATCH_EXACT, &handleVdsession},
     {CMD_VDPROFILE, IPC::Socket1::COMMAND_MATCH_PREFIX, &handleVdprofile},
     {CMD_VDCTL, IPC::Socket1::COMMAND_MATCH_PREFIX, &handleVdctl},
     {CMD_VDSTATUS, IPC::Socket1::COMMAND_MATCH_EXACT, &handleVdstatus},

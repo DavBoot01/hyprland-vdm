@@ -157,6 +157,7 @@ void CVirtualDesktopManager::finishSessionRestore() {
     m_places = CPlaceBook(std::move(pending));
 
     const auto kind = reload ? "reload" : "restart";
+    m_sessionRestored = kind;
     AppLog::logInfo(std::format("session restored ({}): {} desktops, {} home(s), {} place(s) "
                                 "waiting",
                                 kind, m_model.count(), homes, m_places.pending().size()));
@@ -354,7 +355,51 @@ void CVirtualDesktopManager::writeSession(bool force) {
         return;
     }
     m_sessionWritten = content;
+    m_sessionSavedAt = snapshot.savedAt;
     AppLog::logTrace(std::format("session: written ({} places)", snapshot.places.size()));
+}
+
+Result<void> CVirtualDesktopManager::sessionAction(const std::string &action) {
+    if (!m_defaults.persist)
+        return fail(eErrorCode::NotApplicable, "sessions are off (vdm.defaults persist = false)");
+    if (!m_sessionWritable)
+        return fail(eErrorCode::NotApplicable,
+                    "the session file belongs to another Hyprland instance or cannot be used");
+    if (action == "forget") {
+        const auto n = m_places.pending().size();
+        m_places.clear();
+        m_placesTaken.clear();
+        refreshPlaceRules(false, false);
+        AppLog::logInfo(std::format("session: {} place(s) forgotten", n));
+    } else if (action != "save") {
+        return fail(eErrorCode::BadArgument,
+                    std::format("session: '{}' is not save or forget", action));
+    }
+    writeSession(/*force=*/true);
+    return {};
+}
+
+nlohmann::json CVirtualDesktopManager::sessionStatus() const {
+    using nlohmann::json;
+    if (!m_defaults.persist || m_sessionPath.empty())
+        return json(nullptr);
+    json pending = json::array();
+    const auto slots = slotIdentities();
+    for (const auto &p : m_places.pending()) {
+        const auto target = isReady() ? resolvePlace(p, m_model, slots) : std::nullopt;
+        pending.push_back({{"class", p.appClass},
+                           {"title", p.initialTitle},
+                           {"desktop", p.desktop},
+                           {"display", p.identity},
+                           {"workspace", target ? json(target->workspace) : json(nullptr)},
+                           {"output", target ? json(target->connector) : json(nullptr)},
+                           {"away", target && target->away}});
+    }
+    return json{{"file", m_sessionPath.string()},
+                {"writable", m_sessionWritable},
+                {"saved_at", m_sessionSavedAt != 0 ? json(m_sessionSavedAt) : json(nullptr)},
+                {"restored", m_sessionRestored ? json(*m_sessionRestored) : json(nullptr)},
+                {"pending", pending}};
 }
 
 } // namespace VDM

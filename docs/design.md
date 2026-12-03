@@ -782,10 +782,10 @@ All within API version 1:
 | `vdm.defaults` | `persist` (boolean, default `true`). `false`: no file is read or written; an existing file is left as it is. |
 | `vdctl session <save\|forget>` | `save` writes the file now; `forget` drops the pending places. JSON `{"op":"session","action":"save"}`. `not_applicable` with `persist = false`. |
 | Lua | `vdm.session(action)`, as `vdctl session`. |
-| `vdsession` (new query) | The session: `file`, `saved_at`, how the plugin started (`restored`: `restart`, `reload` or `null`), and the pending places with the workspace each would use now. |
+| `vdsession` (new query) | The session: `file`, `writable`, `saved_at`, how the plugin started (`restored`: `restart`, `reload` or `null`), and the pending places with the workspace each would use now. |
 | `vdstatus` | `session`: `{ "file", "saved_at", "pending" }`, or `null` with `persist = false`. |
 | `vdm.session` event | `{ "restored": "restart" \| "reload", "pending": n }` when the plugin restored a session. |
-| Notices | `session_restored` (info, follows `defaults.notify`: "session restored: desktop 3, 7 windows waiting for their place"); `session_ignored` (warning). |
+| Notices | `session_restored` (info, follows `defaults.notify`: "session restored: desktop 3, 7 windows waiting for their place"); `session_ignored` (warning); `session_not_written` (error, a write failed). |
 
 Schemas to update together: `vdctl.schema.json` (`session`), `vdstatus.schema.json` (`session`), a new `vdsession.schema.json`, `events.schema.json` (`vdm.session`). Documents: `configuration.md` (`persist`), `ipc.md`, this document ([overview](#overview), [unload and restart](#unload-and-restart)).
 

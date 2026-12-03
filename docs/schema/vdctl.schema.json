@@ -13,7 +13,8 @@
     { "$ref": "#/$defs/apply_rules" },
     { "$ref": "#/$defs/create" },
     { "$ref": "#/$defs/destroy" },
-    { "$ref": "#/$defs/lid" }
+    { "$ref": "#/$defs/lid" },
+    { "$ref": "#/$defs/session" }
   ],
   "$defs": {
     "desktop": { "type": "integer", "minimum": 1 },
@@ -140,6 +141,16 @@
         "state": { "enum": ["closed", "open", "auto"] }
       },
       "required": ["op", "state"],
+      "additionalProperties": false
+    },
+    "session": {
+      "type": "object",
+      "description": "save writes the session file now; forget drops the places still waiting for a window. not_applicable with persist = false or when another Hyprland instance owns the file (v0.7).",
+      "properties": {
+        "op": { "const": "session" },
+        "action": { "enum": ["save", "forget"] }
+      },
+      "required": ["op", "action"],
       "additionalProperties": false
     }
   }
