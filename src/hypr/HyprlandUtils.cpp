@@ -878,12 +878,34 @@ CHyprlandUtils::onWindowsChanged(std::function<void(std::vector<WorkspaceId>)> c
                 out.push_back(toPluginID(ws));
         return out;
     };
+    // When moveToWorkspace fires the window already has its new workspace: the one it left is
+    // remembered here, per window, from the events before.
+    auto last = std::make_shared<std::unordered_map<const void *, WorkspaceId>>();
+    const auto remember = [last](const PHLWINDOW &win) {
+        if (win && win->m_workspace && win->m_workspace->numberedID())
+            (*last)[win.get()] = toPluginID(win->m_workspace);
+    };
+    if (auto &views = Desktop::viewState())
+        for (const auto &window : views->windows())
+            if (window && window->mapped())
+                remember(window);
     std::vector<CHyprSignalListener> l;
     auto &w = bus->m_events.window;
-    l.push_back(w.open.listen([=](PHLWINDOW win) { callback(ids(win)); }));
-    l.push_back(w.close.listen([=](PHLWINDOW win) { callback(ids(win)); }));
-    l.push_back(
-        w.moveToWorkspace.listen([=](PHLWINDOW win, PHLWORKSPACE to) { callback(ids(win, to)); }));
+    l.push_back(w.open.listen([=](PHLWINDOW win) {
+        remember(win);
+        callback(ids(win));
+    }));
+    l.push_back(w.close.listen([=](PHLWINDOW win) {
+        last->erase(win.get());
+        callback(ids(win));
+    }));
+    l.push_back(w.moveToWorkspace.listen([=](PHLWINDOW win, PHLWORKSPACE to) {
+        auto out = ids(win, to);
+        if (const auto it = last->find(win.get()); it != last->end())
+            out.push_back(it->second);
+        remember(win);
+        callback(std::move(out));
+    }));
     l.push_back(w.floating.listen([=](PHLWINDOW win) { callback(ids(win)); }));
     l.push_back(w.fullscreen.listen([=](PHLWINDOW win) { callback(ids(win)); }));
     l.push_back(w.updateState.listen(
