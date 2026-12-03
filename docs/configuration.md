@@ -36,6 +36,7 @@ Invalid declarations raise a Lua error, shown in Hyprland's configuration error 
 | `max_slots` | integer | `4` | Number of lanes reserved for slots. |
 | `binding` | `"slot"` \| `"output"` | `"slot"` | Default workspace binding of outputs. |
 | `wrap` | boolean | `true` | `next` and `prev` wrap around. |
+| `back_and_forth` | boolean | `false` | Switching to the desktop already shown goes to the previous one, as in i3 (v0.6). Only `switch` with a number from a keybind, `vdctl` or Lua. See [Docking](#docking). |
 | `sync_external` | boolean | `true` | Follow workspace changes made outside the plugin. |
 | `name_template` | string | `"{name}:{target}"` | Workspace name; `{name}`, `{index}` and `{target}` are replaced. |
 | `swipe` | table \| `false` | `false` | Swipe between desktops, see [Swipe](#swipe). |
@@ -105,6 +106,7 @@ Declares a display and its default settings.
 | `vrr` | integer | unset | As in `hl.monitor`. |
 | `binding` | `"slot"` \| `"output"` | `desktops.binding` | `"output"` gives the display its own workspaces, whatever its position. |
 | `lane` | integer | — | Required with `binding = "output"`; at least `max_slots`, unique. |
+| `lid` | boolean | `false` | The laptop panel: left out while the lid is closed and another display is connected (v0.6). At most one output. See [Docking](#docking). |
 
 `hyprctl vdprofile identify` prints a ready-to-paste `vdm.output(...)` line for every connected display.
 
@@ -145,6 +147,7 @@ At most once.
 | `debounce_ms` | integer | `500` | Wait after the last connect or disconnect before choosing a profile. |
 | `notify` | boolean | `true` | Notification on profile change. |
 | `notify_via` | `"hyprland"` \| `"events"` \| `"both"` | `"hyprland"` | Who shows the plugin's notifications, see [ipc.md](ipc.md#notifications). Available from v0.1. |
+| `restore` | boolean | `true` | Windows the plugin moved away from a display that went away go back to it when it returns (v0.6). See [Docking](#docking). |
 
 ### Example: a laptop with several docks
 
@@ -223,6 +226,23 @@ end
 
 - kanshi's `exec` hooks become handlers of the `vdm.profile.applied` event; the script that arranged workspaces is no longer needed.
 - The meeting-room and portable displays are declared by model only, because their vendor string changed in Hyprland 0.57. Check EDID values with `hyprctl vdprofile identify` while the display is connected.
+
+### Docking
+
+*Available from v0.6.* Three things for a laptop that moves between desks (see [design.md](design.md#docking)):
+
+- **Windows back on their display** (`defaults.restore`, on by default). When a display goes away, the plugin moves its windows to the first remaining slot of the group, on the same desktop; each of them remembers the display (its declaration, else make, model and serial, else its connector). When that display gets a slot again, at the same desk or another, the windows go back to it, on the desktop they are on then, with their floating position and fullscreen mode. A window you move to another display, or close, forgets it. `hyprctl vdwindows` shows each window's `home`.
+- **Lid** (`lid = true` on the panel's declaration). With the lid closed and another display connected, the panel leaves the connected set and every profile, and the profile is chosen on what is left: no profile needs a "closed" twin. The panel is turned off and its windows wait for it on the other displays. With the lid closed and nothing else connected, nothing changes (suspending is logind's job). The plugin follows the lid switch itself; `hyprctl vdctl lid closed|open|auto` overrides it.
+- **Previous desktop.** `vdm.switch("last")` goes back to the desktop shown before; `back_and_forth = true` makes the desktop's own key do it.
+
+```lua
+vdm.desktops({ count = 5, back_and_forth = true })
+vdm.output("embedded", { connector = "eDP-1", mode = "1920x1080@60.05", scale = 1, lid = true })
+hl.bind("SUPER + grave", function() vdm.switch("last") end)
+hl.on("vdm.lid.changed", function(closed) print("lid " .. (closed and "closed" or "open")) end)
+```
+
+With the profiles of the example above and the lid closed: `work` becomes `work_1` and `work_2`, `home` stays `home_1` and `home_2`, `home_portable` becomes `portable` alone, and `alone` is never chosen.
 
 ### Migrating from kanshi
 

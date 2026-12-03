@@ -108,7 +108,7 @@ Goals:
 - behave predictably when the connected displays match no profile exactly, including displays never seen before;
 - define the slot order used by the desktops.
 
-Not in the first version: lid switch handling (a closed laptop panel is still a connected output; planned for v0.6, see [lid](#lid)), acting as a wlr-output-management client or server for other tools, and remembering manual changes across restarts.
+Not in the first version: lid switch handling (a closed laptop panel is still a connected output; added in v0.6, see [lid](#lid)), acting as a wlr-output-management client or server for other tools, and remembering manual changes across restarts.
 
 ### Recognising outputs
 
@@ -281,7 +281,7 @@ When `sync_external` is on (default) and a managed workspace becomes active thro
 
 When a slot disappears, the windows of each of its workspaces move to the same desktop on the first remaining slot of the same group, or on slot 0 if the group has no slot left; windows of a static slot go to desktop 1. If no output is left nothing moves. Lanes no longer in use lose their rules and persistence, so Hyprland destroys them once empty.
 
-A new slot gets its workspaces created and shows its group's active desktop (desktop 1 if static). With slot binding, when a profile change gives a slot to a different output, the lane's workspaces move to the new output with their windows, keeping their layout. With output binding, a display that comes back gets its lane again, but windows that were merged elsewhere stay where they are.
+A new slot gets its workspaces created and shows its group's active desktop (desktop 1 if static). With slot binding, when a profile change gives a slot to a different output, the lane's workspaces move to the new output with their windows, keeping their layout. With output binding, a display that comes back gets its lane again. From v0.6 the windows the plugin merged away from a display go back to it when it gets a slot again, whatever the binding ([windows back on their display](#windows-back-on-their-display)); with `restore = false` they stay where they were merged.
 
 ```mermaid
 flowchart TD
@@ -561,7 +561,7 @@ A laptop that moves between a desk, a dock and a meeting room changes its displa
 
 Today, when a slot disappears its windows are merged into the first remaining slot of its group, on the same desktop ([outputs appearing and disappearing](#outputs-appearing-and-disappearing)), and they stay there: after undocking and docking again, the windows of the second monitor are all on the first one. With **restore** (on by default, `vdm.defaults{ restore = false }` turns it off) the plugin remembers, for every window it merges, the display it came from (its **home**), and puts it back when that display gets a slot again.
 
-**Home.** The home is the physical display, not the slot position (decided): a window from `home_2` goes back to `home_2` whatever slot it gets in the new profile, and a different monitor taking the same slot at another desk does not receive it. The display is identified as profiles identify it: by its output declaration when it has one, otherwise by its EDID fields (make, model, serial), otherwise by its connector. Every slot carries that identity from the moment it is created, because when a slot disappears its display may already be gone.
+**Home.** The home is the physical display, not the slot position (decided): a window from `home_2` goes back to `home_2` whatever slot it gets in the new profile, and a different monitor taking the same slot at another desk does not receive it. The display is identified as profiles identify it: by its output declaration when it has one, otherwise by its EDID fields (make, model, serial) when the serial is known (two displays of the same model without a serial could not be told apart), otherwise by its connector. Every slot carries that identity from the moment it is created, because when a slot disappears its display may already be gone.
 
 **Recording.** When `retireLane` merges a lane, every window it moves gets a home: the identity of the slot that disappeared, whether that slot was static, the lane the window was merged into, and, for a floating window, its position and size relative to its output. A window that already has a home keeps it when it is merged again (a second display unplugged afterwards): only its lane is updated. A lane that changes output with its windows (slot binding, a profile giving slot 0 to another display) is not a merge and records nothing: those windows follow their slot, as today.
 
@@ -742,7 +742,7 @@ sequenceDiagram
 
 On unload the plugin removes its hyprctl commands, Lua functions and events, listeners, monitor rules and workspace rules, and drops the persistence of its workspaces. Windows stay where they are and every output keeps showing its current workspace; empty hidden workspaces are destroyed by Hyprland. No plugin code stays mapped, so the same file can be loaded again: GCC builds use `-fno-gnu-unique`, otherwise `dlclose` would be a no-op.
 
-Nothing is persisted across Hyprland restarts in this version: every group starts on desktop 1 and runtime names are lost. Applications are placed again when they open, by [application rules](#application-rules).
+Nothing is persisted across Hyprland restarts in this version: every group starts on desktop 1, runtime names are lost, and so are the previous desktops and the homes of windows (v0.6). Applications are placed again when they open, by [application rules](#application-rules).
 
 ## Coexistence with the user configuration
 

@@ -69,7 +69,7 @@ A request is one line written to socket1; Hyprland answers and closes the connec
 
 | Command | Does |
 |---|---|
-| `vdctl switch <n\|next\|prev> [group=<g>\|output=<o>]` | Switch a group to a desktop. |
+| `vdctl switch <n\|next\|prev\|last> [group=<g>\|output=<o>]` | Switch a group to a desktop; `last` is the desktop it showed before (*from v0.6*). With `desktops.back_and_forth`, a number equal to the shown desktop goes to the previous one. |
 | `vdctl move <n> [window=<address>] [slot=<i>\|output=<o>] [x=<px> y=<px>] [follow]` | Move a window to a desktop. |
 | `vdctl rename <n> <name…>` | Rename a desktop; the name is the rest of the line. |
 | `vdctl profile <name\|auto>` | Force a monitor profile, or go back to automatic selection. |
@@ -79,6 +79,7 @@ A request is one line written to socket1; Hyprland answers and closes the connec
 | `vdctl apply_rules [window=<address>]` | Move open windows (all, or one) to the workspace of the application rule they match. |
 | `vdctl create [<name…>]` | Add a desktop at the end, optionally named (the rest of the line); answers with its number (*from v0.5*). |
 | `vdctl destroy [<n>\|current]` | Remove a desktop, by default the active desktop of the focused output's group; its windows go to the previous desktop and the following desktops are renumbered (*from v0.5*). |
+| `vdctl lid <closed\|open\|auto>` | Override the lid state, or follow the lid switch again; `not_applicable` without an output declared with `lid = true` (*from v0.6*). Never queued. |
 | `vdctl <json>` | Any of the above as a JSON object. |
 | `vdstatus` | Snapshot of the plugin state. |
 | `vdwindows [n]` | Desktops with their outputs and window geometry. |
@@ -89,7 +90,7 @@ A request is one line written to socket1; Hyprland answers and closes the connec
 
 In `exec`, the command is the rest of the line from its first word that is not an option; put `--` before it when it starts with `follow` or an option-like word. hyprctl reads `--long` options as its own unless they come after `--`: `hyprctl vdctl exec desktop=2 -- kitty --class notes`.
 
-Programs should use the JSON form, which has no quoting issues. The object has an `op` field (`switch`, `move`, `rename`, `profile`, `focus`, `swap`, `exec`, `apply_rules`, `create`, `destroy`) and the same parameters as the word form (`exec` takes the command in `command`):
+Programs should use the JSON form, which has no quoting issues. The object has an `op` field (`switch`, `move`, `rename`, `profile`, `focus`, `swap`, `exec`, `apply_rules`, `create`, `destroy`, `lid`) and the same parameters as the word form (`exec` takes the command in `command`, `lid` its state in `state`):
 
 ```sh
 hyprctl -j vdctl '{"op":"move","desktop":3,"window":"0x55d1c2a0b3f0","output":"DP-2","follow":false}'
@@ -137,12 +138,13 @@ State of desktops, groups, slots and profile (also `vdm.status()` in Lua):
   "max_slots": 4,
   "profile": { "name": "work", "kind": "exact", "forced": false },
   "desktops": [ { "index": 1, "name": "Main" }, { "index": 2, "name": "Web" } ],
-  "groups": [ { "name": "main", "active": 2, "slots": [0, 1] } ],
+  "groups": [ { "name": "main", "active": 2, "previous": 1, "slots": [0, 1] } ],
   "slots": [
     { "slot": 0, "connector": "DP-2", "output": "work_1", "group": "main", "static": false, "binding": "slot", "lane": 0, "workspace": 2, "geometry": { "x": 0, "y": 0, "w": 2560, "h": 1440, "scale": 1.0, "transform": 0 } },
     { "slot": 2, "connector": "eDP-1", "output": "embedded", "group": null, "static": true, "binding": "slot", "lane": 2, "workspace": 201, "geometry": { "x": 5120, "y": 0, "w": 1536, "h": 960, "scale": 1.25, "transform": 0 } }
   ],
-  "reserved": [ { "lane": 0, "from": 1, "to": 5 }, { "lane": 1, "from": 101, "to": 105 } ]
+  "reserved": [ { "lane": 0, "from": 1, "to": 5 }, { "lane": 1, "from": 101, "to": 105 } ],
+  "lid": { "output": "embedded", "closed": false, "source": "acpi" }
 }
 ```
 
@@ -150,6 +152,7 @@ State of desktops, groups, slots and profile (also `vdm.status()` in Lua):
 - `count` is the number of desktops now; `min` and `max` bound it (both equal `count` when the number is fixed), and `dynamic` is `{"spare", "shrink_delay_ms"}` or `null` (*from v0.5*). `reserved` reaches `max`: ids the plugin may use for desktops that do not exist yet.
 - `count`, `stride` and `max_slots` let a client map any workspace id seen in Hyprland's own events to a desktop (`id mod stride`) and a lane (`id div stride`) without further queries.
 - Without monitor profiles declared, every slot is in group `main`, `profile.kind` is `fallback` and `output` is `null`.
+- *From v0.6:* `groups[].previous` is the desktop the group showed before its last change (the target of `switch last`), or `null`. `lid` is `null` without an output declared with `lid = true`; otherwise its declaration name, whether the plugin counts the lid as `closed`, and the `source` of that state: `device` (the lid switch), `acpi` (read at load) or `manual` (`vdctl lid`).
 
 ### vdwindows
 
@@ -173,7 +176,7 @@ For one desktop, or all, the workspace of every slot with its windows (also `vdm
           "active": true,
           "output": { "w": 2560, "h": 1440, "scale": 1.0, "reserved": { "top": 32, "right": 0, "bottom": 0, "left": 0 } },
           "windows": [
-            { "address": "0x55d1c2a0b3f0", "class": "firefox", "title": "Mozilla Firefox", "x": 8, "y": 40, "w": 1268, "h": 1392, "floating": false, "fullscreen": "none", "pinned": false, "group": null, "focus": 0 }
+            { "address": "0x55d1c2a0b3f0", "class": "firefox", "title": "Mozilla Firefox", "x": 8, "y": 40, "w": 1268, "h": 1392, "floating": false, "fullscreen": "none", "pinned": false, "group": null, "focus": 0, "home": null }
           ]
         }
       ]
@@ -184,12 +187,13 @@ For one desktop, or all, the workspace of every slot with its windows (also `vdm
 
 - Window positions are relative to the output's top-left corner, in logical pixels. Hidden workspaces report the geometry their windows will have when shown.
 - `fullscreen` is `none`, `maximized` or `fullscreen`; `group` lists the addresses of the window's group (Hyprland window groups, not desktop groups) or is `null`; `focus` is the position in Hyprland's focus history (0 = most recent).
+- `home` (*from v0.6*) is the display the window goes back to when it gets a slot again (declaration name, make/model/serial, or connector), or `null`: see [Docking](configuration.md#docking).
 - Static slots appear under desktop 1 only. Windows on unmanaged workspaces are not listed.
 - Addresses are the values `hyprctl clients` prints, so clients can match them with Hyprland's own objects. In Quickshell the same window is a `HyprlandToplevel`, which `ScreencopyView` can draw for live previews: images never go through the plugin.
 
 ### vdprofile
 
-The connected displays and the selected profile, for checking a monitor configuration. For every display: connector, `make`, `model`, `serial`, `enabled`, the `declaration` it was recognised as (`null` for unknown displays), whether it is an `extra` output, and the planned `mode`, `scale`, `position` and `mirror_of`; managed displays also report their `slot`, `group` (`null` when static) and `static`. `profile` is `null` when no output or profile is declared. `profiles` lists every declared profile in declaration order, each with `applicable`: whether every output it lists is connected, which is what forcing it with `vdctl profile <name>` needs (since v0.4.1). `warnings` lists identity ties and twins.
+The connected displays and the selected profile, for checking a monitor configuration. For every display: connector, `make`, `model`, `serial`, `enabled`, the `declaration` it was recognised as (`null` for unknown displays), whether it is an `extra` output, and the planned `mode`, `scale`, `position` and `mirror_of`; managed displays also report their `slot`, `group` (`null` when static) and `static`. `profile` is `null` when no output or profile is declared. `profiles` lists every declared profile in declaration order, each with `applicable`: whether every output it lists is connected, which is what forcing it with `vdctl profile <name>` needs (since v0.4.1). `warnings` lists identity ties and twins. *From v0.6* the lid output carries `"lid_closed": true` while the lid keeps it out of the selection.
 
 `vdprofile identify` prints one `vdm.output(...)` line per connected display, ready to paste into `hyprland.lua`: EDID fields when the display reports them, its connector otherwise, named after its declaration or its connector. In JSON: `{"lines": [...]}`.
 
@@ -211,6 +215,7 @@ Each event is one line on socket2: `vdm.<topic>>>` followed by a compact JSON ob
 | `vdm.profile` | A profile selection was applied | `name`, `kind`, `forced` |
 | `vdm.windows` | Windows on managed workspaces changed | `workspaces` (ids touched) |
 | `vdm.notice` | A notification is issued and `notify_via` includes `events` | `level`, `code`, `message` |
+| `vdm.lid` | The lid state the plugin uses changed, with an output declared with `lid = true` (*from v0.6*) | `closed`, `source` (`device`, `acpi`, `manual`) |
 
 Example:
 
@@ -221,7 +226,7 @@ vdm.desktop>>{"v":1,"seq":42,"group":"main","desktop":3,"previous":2,"cause":"pl
 - One action produces one event per topic it affects (e.g. one `vdm.desktop` per group switched). Actions that change nothing produce no event.
 - `vdm.windows` is debounced by 50 ms. It is emitted when a window opens, closes, moves between workspaces, or changes floating, fullscreen or group state on a managed workspace, and when a layout change moves windows. It only means "query again" and carries no window data.
 - Interactive move and resize do not reliably produce `vdm.windows`, because Hyprland 0.57 has no event for them. A client showing live geometry should query `vdwindows` again while it is visible and after the user releases the pointer.
-- Lua configurations receive two events with scalar arguments, emitted together with the socket2 ones: `vdm.desktop.changed(group, desktop)` and `vdm.profile.applied(profile, kind)`, where `profile` is empty in fallback.
+- Lua configurations receive events with scalar arguments, emitted together with the socket2 ones: `vdm.desktop.changed(group, desktop)`, `vdm.profile.applied(profile, kind)`, where `profile` is empty in fallback, and *from v0.6* `vdm.lid.changed(closed)`.
 
 ## Notifications
 
@@ -233,7 +238,7 @@ vdm.desktop>>{"v":1,"seq":42,"group":"main","desktop":3,"previous":2,"cause":"pl
 | `events` | `vdm.notice` events only: the client (e.g. yk-qshell) shows them in its own style. |
 | `both` | Both. |
 
-Notifications have three levels (info, warn, error). Desktop changes are notified only when `desktops.notify` is on, profile changes follow `defaults.notify`, and warnings and errors are always issued, but the same one at most once every 10 seconds. Every notification has a stable `code` (e.g. `profile_applied`, `rule_conflict`, `unknown_output`) that clients can use to filter or translate it.
+Notifications have three levels (info, warn, error). Desktop changes are notified only when `desktops.notify` is on, profile changes follow `defaults.notify`, and warnings and errors are always issued, but the same one at most once every 10 seconds. Every notification has a stable `code` (e.g. `profile_applied`, `rule_conflict`, `unknown_output`) that clients can use to filter or translate it. *From v0.6* windows going back to their display are notified as `windows_restored` (info, following `defaults.notify`), and the profile notification says when the lid is closed.
 
 ## Lua functions
 
@@ -242,12 +247,13 @@ Configuration functions (`vdm.output`, `vdm.profile`, `vdm.defaults`, `vdm.deskt
 | Function | When | Does |
 |---|---|---|
 | `vdm.workspace(desktop, target)` | always | Workspace id of a desktop on a slot index or an output with its own lane; in the configuration it uses the `vdm.desktops` declared before it. Accepts `1 … max`, also desktops that do not exist yet. |
-| `vdm.switch(target, opts)` | runtime | `target`: desktop number, `"next"` or `"prev"`; `opts.group` or `opts.output`. |
+| `vdm.switch(target, opts)` | runtime | `target`: desktop number, `"next"`, `"prev"` or `"last"` (*from v0.6*); `opts.group` or `opts.output`. |
 | `vdm.move_window(desktop, opts)` | runtime | `opts.window`, `opts.slot` or `opts.output`, `opts.x` and `opts.y`, `opts.follow`. |
 | `vdm.rename(desktop, name)` | runtime | Rename a desktop until the next reload. |
 | `vdm.create(name)` | runtime | As `vdctl create`; `name` is optional. Returns the new desktop's number (`nil` when queued). *From v0.5.* |
 | `vdm.destroy(desktop)` | runtime | As `vdctl destroy`; `desktop` is a number, `"current"` or omitted. *From v0.5.* |
 | `vdm.use_profile(name)` | runtime | Force a profile; `"auto"` goes back to automatic selection. |
+| `vdm.lid(state)` | runtime | As `vdctl lid`: `"closed"`, `"open"` or `"auto"`. *From v0.6.* |
 | `vdm.focus_window(address)` | runtime | As `vdctl focus`. |
 | `vdm.swap_windows(a, b)` | runtime | As `vdctl swap`. |
 | `vdm.exec(command, opts)` | runtime | As `vdctl exec`: `opts.desktop`, `opts.slot`, `opts.output` or `opts.group`, `opts.follow`. |
