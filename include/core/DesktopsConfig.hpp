@@ -82,6 +82,7 @@ struct SDefaultsConfig {
     int debounceMs = 500;
     bool notify = true;
     bool restore = true; ///< Windows go back to their display when it returns (v0.6).
+    bool persist = true; ///< The session is written and read back on load (v0.7).
     eNotifyVia notifyVia = eNotifyVia::Hyprland;
 
     bool operator==(const SDefaultsConfig &) const = default;

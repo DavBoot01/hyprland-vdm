@@ -46,6 +46,11 @@ void CVirtualDesktopManager::initialize() {
     m_initialized = m_hypr->isInitialized();
     Events::reset();
     Notices::reset();
+    // Every change the session holds is announced by an event: write the session after it.
+    Events::setObserver([this](std::string_view topic) {
+        if (topic != "unloading" && topic != "notice" && topic != "ready")
+            scheduleSessionWrite();
+    });
     (void)m_hypr->addLuaEvent("vdm.desktop.changed", {true, false});
     (void)m_hypr->addLuaEvent("vdm.profile.applied", {true, true});
     (void)m_hypr->addLuaEvent("vdm.lid.changed", std::vector{CHyprlandUtils::eLuaArg::Bool});
@@ -204,6 +209,10 @@ void CVirtualDesktopManager::applyConfig() {
         m_swipe.configure(m_model.config().swipe);
         m_configApplied = true;
     }
+    // The session file is looked at with the first configuration without errors, so that a
+    // broken configuration at startup cannot overwrite a good session.
+    if (!declarations.hasErrors)
+        checkSession();
 
     // Hyprland dropped every window rule before the parse: the sync installs them again.
     m_appRulesStale = true;
@@ -216,6 +225,7 @@ void CVirtualDesktopManager::applyConfig() {
     if (!firstSetup && desktopList() != desktopsBefore)
         postDesktops("config", std::nullopt);
     Events::post("ready", {{"version", PLUGIN_VERSION}});
+    scheduleSessionWrite();
 }
 
 void CVirtualDesktopManager::applySelection() {
@@ -333,6 +343,7 @@ Result<void> CVirtualDesktopManager::useProfile(const std::string &name) {
     applySelection();
     syncFromHyprland();
     checkOutputOverrides();
+    scheduleSessionWrite();
     return {};
 }
 
@@ -406,6 +417,7 @@ Result<void> CVirtualDesktopManager::setLid(const std::string &state) {
         return fail(eErrorCode::BadArgument,
                     std::format("lid: '{}' is not closed, open or auto", state));
     onLidChanged();
+    scheduleSessionWrite();
     return {};
 }
 
@@ -501,6 +513,17 @@ void CVirtualDesktopManager::scheduleSync() {
 }
 
 void CVirtualDesktopManager::shutdown() {
+    // Unloading, or Hyprland exiting: the session is written a last time, as it is now.
+    if (m_hypr)
+        writeSession();
+    Events::setObserver({});
+    m_sessionTimer.reset();
+    m_sessionChecked = false;
+    m_sessionWritable = false;
+    m_sessionWritten.clear();
+    m_sessionPath.clear();
+    m_loadedSession.reset();
+    m_pendingPlaces.clear();
     if (m_hypr)
         Events::post("unloading");
     m_windowListeners.clear();

@@ -10,7 +10,12 @@ namespace VDM::Events {
 
 namespace {
 uint64_t g_seq = 0;
+std::function<void(std::string_view)> g_observer;
 } // namespace
+
+void setObserver(std::function<void(std::string_view)> observer) {
+    g_observer = std::move(observer);
+}
 
 uint64_t currentSeq() {
     return g_seq;
@@ -29,6 +34,8 @@ void post(std::string_view topic, nlohmann::json payload) {
         AppLog::logWarn(
             std::format("event vdm.{} larger than 4 KiB ({} bytes)", topic, data.size()));
     CHyprlandUtils::get().postSocket2(std::format("vdm.{}", topic), data);
+    if (g_observer)
+        g_observer(topic);
 }
 
 } // namespace VDM::Events

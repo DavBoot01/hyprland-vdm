@@ -259,6 +259,8 @@ public:
         std::string address; ///< "0x…", as hyprctl clients prints it.
         std::string appClass;
         std::string title;
+        std::string initialClass; ///< Class and title at the first map (window rules match them).
+        std::string initialTitle;
         WorkspaceId workspace = -1; ///< -1 for named or special workspaces.
         bool special = false;
         std::string monitor;
@@ -448,6 +450,9 @@ public:
     void postSocket2(const std::string &event, const std::string &data) const;
 
     /** @brief Handle of a timer: destroying it cancels the timer. */
+    /** @brief This Hyprland instance's signature (HYPRLAND_INSTANCE_SIGNATURE). */
+    std::string instanceSignature() const;
+
     using TimerHandle = std::shared_ptr<void>;
 
     /**
