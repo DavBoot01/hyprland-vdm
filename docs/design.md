@@ -762,6 +762,16 @@ flowchart TD
 
 *Places, from one session to the next.*
 
+### What Hyprland 0.57 gives (spike)
+
+Checked on 2026-12-03 in a nested instance:
+
+- **Initial title.** `CWindowMetadata::initializeOnFirstMap` sets the initial class and title before window rules are evaluated: a native rule with `initial_title` places the window on its first map (a `kitty --title two` opened on workspace 4 through `initial_title = "two"`, its sibling `--title one` where Hyprland put it). The plugin reads both through `metadata().initialAppID()` and `initialTitle()`.
+- **Instance signature.** It is not in the process environment at startup; the plugin reads `g_pCompositor->m_instanceSignature`.
+- **A running instance.** `$XDG_RUNTIME_DIR/hypr/<signature>/hyprland.lock` holds the process id on its first line and the Wayland socket on the second; directories of instances that are gone stay behind, so an instance counts as running only if that process exists and is Hyprland.
+- **Exit.** When Hyprland exits (`hl.dsp.exit()`), the plugin system unloads every plugin, so the plugin's unload runs and can write the file a last time.
+- **Smoke tests.** `XDG_STATE_HOME` exported before `dbg/run_nested.sh` reaches the nested instance, so a test can exit it and start a new one on the same state directory.
+
 ### Interface additions
 
 All within API version 1:
