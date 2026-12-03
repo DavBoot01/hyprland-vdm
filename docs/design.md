@@ -13,7 +13,7 @@ This document explains how hyprland-vdm works: the concepts it is built on, how 
 - [Application rules](#application-rules)
 - [Dynamic desktops](#dynamic-desktops)
 - [Docking](#docking)
-- [Sessions](#sessions) (planned for v0.7)
+- [Sessions](#sessions)
 - [Lifecycle](#lifecycle)
 - [Coexistence with the user configuration](#coexistence-with-the-user-configuration)
 - [Errors, logging and compatibility](#errors-logging-and-compatibility)
@@ -687,7 +687,7 @@ Smoke tests (nested instance, headless outputs):
 
 ## Sessions
 
-*Planned for v0.7. Decided 2026-12-03 with the owner.*
+*From v0.7. Decided 2026-12-03 with the owner.*
 
 Until v0.6 the plugin keeps nothing across a Hyprland restart: every group starts on desktop 1, a variable number of desktops starts at `min`, runtime names, the previous desktop, a forced profile and a lid override are lost, and applications reopened after a reboot land wherever Hyprland puts them. A laptop restarts often enough for that to matter. With **sessions** (on by default, `vdm.defaults{ persist = false }` turns them off) the plugin writes its state to a file and reads it back when it loads: the desktops come back as they were, and the applications that open again go back to the desktop and the display they were on.
 
@@ -877,7 +877,7 @@ sequenceDiagram
 
 On unload the plugin removes its hyprctl commands, Lua functions and events, listeners, monitor rules and workspace rules, and drops the persistence of its workspaces. Windows stay where they are and every output keeps showing its current workspace; empty hidden workspaces are destroyed by Hyprland. No plugin code stays mapped, so the same file can be loaded again: GCC builds use `-fno-gnu-unique`, otherwise `dlclose` would be a no-op.
 
-Nothing is persisted across Hyprland restarts in this version: every group starts on desktop 1, runtime names are lost, and so are the previous desktops and the homes of windows (v0.6). From v0.7, [sessions](#sessions) keep them, and place reopened applications where they were. Applications are placed again when they open, by [application rules](#application-rules).
+Until v0.6 nothing was persisted across Hyprland restarts. From v0.7 the [session](#sessions) is written on unload and on exit and read back on load: after a plugin reload the desktops, names, groups and homes of windows are as they were; after a restart the desktops come back and reopened applications go back to their place. Applications without a place are placed when they open by [application rules](#application-rules).
 
 ## Coexistence with the user configuration
 
