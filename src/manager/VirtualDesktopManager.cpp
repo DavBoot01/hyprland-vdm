@@ -507,6 +507,8 @@ void CVirtualDesktopManager::shutdown() {
     m_sessionChecked = false;
     m_sessionWritable = false;
     m_sessionWritten.clear();
+    m_sessionSavedAt = 0;
+    m_sessionRestored.reset();
     m_sessionPath.clear();
     m_loadedSession.reset();
     m_places.clear();
@@ -1378,6 +1380,8 @@ Result<void> CVirtualDesktopManager::execute(const SVdctlCommand &command) {
                 return destroyDesktop(c.desktop);
             } else if constexpr (std::is_same_v<T, SLidCommand>) {
                 return setLid(c.state);
+            } else if constexpr (std::is_same_v<T, SSessionCommand>) {
+                return sessionAction(c.action);
             } else {
                 return applyRules(c.window);
             }
@@ -1390,7 +1394,8 @@ Result<bool> CVirtualDesktopManager::submit(const SVdctlCommand &command) {
         return fail(eErrorCode::NotReady, "the plugin has not set up its desktops yet");
     // The lid only changes state and restarts the debounce: like the switch itself, it is
     // never queued, so closing and opening within the debounce changes nothing.
-    if (std::holds_alternative<SLidCommand>(command)) {
+    if (std::holds_alternative<SLidCommand>(command) ||
+        std::holds_alternative<SSessionCommand>(command)) {
         if (auto result = execute(command); !result)
             return std::unexpected(result.error());
         return false;

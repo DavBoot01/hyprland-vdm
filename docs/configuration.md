@@ -148,6 +148,7 @@ At most once.
 | `notify` | boolean | `true` | Notification on profile change. |
 | `notify_via` | `"hyprland"` \| `"events"` \| `"both"` | `"hyprland"` | Who shows the plugin's notifications, see [ipc.md](ipc.md#notifications). Available from v0.1. |
 | `restore` | boolean | `true` | Windows the plugin moved away from a display that went away go back to it when it returns (v0.6). See [Docking](#docking). |
+| `persist` | boolean | `true` | Keep the session in `$XDG_STATE_HOME/hyprland-vdm/session.json` (v0.7): desktops, runtime names, the desktop each group shows, the forced profile, the lid override, and where each window is. After a restart of Hyprland they come back, and applications opened again go back to their place. `false`: no file is read or written, and an existing one is left as it is. See [Sessions](#sessions). |
 
 ### Example: a laptop with several docks
 
@@ -281,6 +282,20 @@ vdm.profile("office", { outputs = {
 
 hl.bind("SUPER + ALT + right", function() vdm.switch("next", { group = "side" }) end)
 ```
+
+## Sessions
+
+From v0.7 the plugin keeps its state across a plugin reload and a restart of Hyprland, in `$XDG_STATE_HOME/hyprland-vdm/session.json` (`~/.local/state/hyprland-vdm/session.json` by default). The file is written a second after every change and when the plugin unloads or Hyprland exits; nothing is written before the first configuration without errors. Turn it off with `vdm.defaults({ persist = false })`.
+
+What comes back:
+
+- the number of desktops, within `min` and `max` (with a fixed number, the configuration's), and the names given at runtime;
+- the desktop each group shows and its previous desktop (after a plugin reload the desktop the outputs show stays);
+- a profile forced with `vdctl profile`, if it still applies, and a lid override;
+- after a plugin reload, the windows waiting to go back to a display that went away;
+- after a restart, a *place* for every window that was open: the next window that opens with the same class and initial title (else the same class) goes to the same desktop on the same display, floating geometry and fullscreen included. Each place is used once and waits until a window takes it; `hyprctl vdctl session forget` drops the ones still waiting. A window launched with `vdctl exec` goes where the launch says, and places win over application rules.
+
+The plugin does not launch applications: start them as usual (`hl.exec_once`, autostart) and they find their place. A file written by a Hyprland instance that is still running is neither read nor written (`session_ignored` warning); an unreadable file is renamed `session.json.bad`. `hyprctl vdsession` shows the file and the places waiting, see [ipc.md](ipc.md#vdsession).
 
 ## Swipe
 

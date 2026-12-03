@@ -475,6 +475,24 @@ int lidImpl(lua_State *L) {
     return 0;
 }
 
+constexpr char SESSION[] = "session";
+
+/** @brief hl.plugin.vdm.session("save" | "forget"). */
+int sessionImpl(lua_State *L) {
+    int results = 0;
+    if (!inRuntimePhase(L, SESSION, results))
+        return results;
+    if (lua_type(L, 1) != LUA_TSTRING)
+        return raise(L, SESSION, "usage: session(\"save\") or session(\"forget\")");
+    const std::string_view action = lua_tostring(L, 1);
+    if (action != "save" && action != "forget")
+        return raise(L, SESSION, "usage: session(\"save\") or session(\"forget\")");
+    const SSessionCommand command{std::string(action)};
+    if (const auto result = CVirtualDesktopManager::getInstance().submit(command); !result)
+        return raise(L, SESSION, result.error().message);
+    return 0;
+}
+
 constexpr char SWAP_WINDOWS[] = "swap_windows";
 
 /** @brief hl.plugin.vdm.swap_windows(a, b). */
@@ -686,6 +704,8 @@ void registerFunctions() {
         AppLog::logError("failed to register hl.plugin.vdm.use_profile");
     if (!hypr.addLuaFunction(LID, &entry<lidImpl, LID>))
         AppLog::logError("failed to register hl.plugin.vdm.lid");
+    if (!hypr.addLuaFunction(SESSION, &entry<sessionImpl, SESSION>))
+        AppLog::logError("failed to register hl.plugin.vdm.session");
     if (!hypr.addLuaFunction(SWAP_WINDOWS, &entry<swapWindowsImpl, SWAP_WINDOWS>))
         AppLog::logError("failed to register hl.plugin.vdm.swap_windows");
     if (!hypr.addLuaFunction(WORKSPACE, &entry<workspaceImpl, WORKSPACE>))

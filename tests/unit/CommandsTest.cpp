@@ -48,6 +48,14 @@ TEST(Vdctl, Lid) {
     EXPECT_NE(error(R"({"op":"lid"})").find("state"), std::string::npos);
 }
 
+TEST(Vdctl, Session) {
+    EXPECT_EQ(parsed<SSessionCommand>("session save").action, "save");
+    EXPECT_EQ(parsed<SSessionCommand>(R"({"op":"session","action":"forget"})").action, "forget");
+    EXPECT_NE(error("session").find("usage"), std::string::npos);
+    EXPECT_NE(error("session drop").find("not save or forget"), std::string::npos);
+    EXPECT_NE(error(R"({"op":"session"})").find("action"), std::string::npos);
+}
+
 TEST(Vdctl, MoveWords) {
     auto m = parsed<SMoveCommand>("move 3 window=0x55d1 slot=1 x=10 y=20.5 follow").request;
     EXPECT_EQ(m.desktop, 3);

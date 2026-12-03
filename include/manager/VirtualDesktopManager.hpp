@@ -195,6 +195,12 @@ public:
     /** @brief Writes the session now if it changed (@p force: in any case). */
     void writeSession(bool force = false);
 
+    /** @brief vdctl session: "save" writes now, "forget" drops the places still waiting. */
+    Result<void> sessionAction(const std::string &action);
+
+    /** @brief What vdsession and vdstatus.session report: the file, its state, the places. */
+    nlohmann::json sessionStatus() const;
+
     /** @brief Commands waiting for a transition to end, at most. */
     static constexpr size_t MAX_QUEUED = 32;
 
@@ -453,6 +459,8 @@ private:
     bool m_sessionChecked = false;  ///< the file was looked at, with a valid configuration
     bool m_sessionWritable = false; ///< persist on, and no other running instance owns the file
     std::string m_sessionWritten;   ///< the content last written, saved_at left out
+    int64_t m_sessionSavedAt = 0;   ///< when it was last written (ms), 0: not yet
+    std::optional<std::string> m_sessionRestored; ///< "restart" or "reload" once restored
     CHyprlandUtils::TimerHandle m_sessionTimer;
     std::optional<SSession> m_loadedSession;          ///< read at load, until restored
     Session::eOwnership m_sessionOrigin = Session::eOwnership::Restart;

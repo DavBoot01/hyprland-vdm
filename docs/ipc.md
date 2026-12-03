@@ -80,17 +80,19 @@ A request is one line written to socket1; Hyprland answers and closes the connec
 | `vdctl create [<name…>]` | Add a desktop at the end, optionally named (the rest of the line); answers with its number (*from v0.5*). |
 | `vdctl destroy [<n>\|current]` | Remove a desktop, by default the active desktop of the focused output's group; its windows go to the previous desktop and the following desktops are renumbered (*from v0.5*). |
 | `vdctl lid <closed\|open\|auto>` | Override the lid state, or follow the lid switch again; `not_applicable` without an output declared with `lid = true` (*from v0.6*). Never queued. |
+| `vdctl session <save\|forget>` | `save` writes the session file now; `forget` drops the places still waiting for a window; `not_applicable` with `persist = false` or when another Hyprland instance owns the file (*from v0.7*). Never queued. |
 | `vdctl <json>` | Any of the above as a JSON object. |
 | `vdstatus` | Snapshot of the plugin state. |
 | `vdwindows [n]` | Desktops with their outputs and window geometry. |
 | `vdprofile [identify]` | Connected outputs, selected profile and slots; `identify` prints a `vdm.output(...)` line for each display. |
 | `vdrules` | Application rules and where each one places windows now. |
+| `vdsession` | The session file and the places waiting for a window (*from v0.7*). |
 
 `<o>` is a connector name (`DP-2`) or an output declaration name (`work_1`). `<address>` is a window address as Hyprland prints it (`0x55d1c2a0b3f0`), with or without `0x` (Hyprland's own socket2 events print it without). Without `window=` the focused window is used. The behaviour of each operation is described in [design.md](design.md#switching).
 
 In `exec`, the command is the rest of the line from its first word that is not an option; put `--` before it when it starts with `follow` or an option-like word. hyprctl reads `--long` options as its own unless they come after `--`: `hyprctl vdctl exec desktop=2 -- kitty --class notes`.
 
-Programs should use the JSON form, which has no quoting issues. The object has an `op` field (`switch`, `move`, `rename`, `profile`, `focus`, `swap`, `exec`, `apply_rules`, `create`, `destroy`, `lid`) and the same parameters as the word form (`exec` takes the command in `command`, `lid` its state in `state`):
+Programs should use the JSON form, which has no quoting issues. The object has an `op` field (`switch`, `move`, `rename`, `profile`, `focus`, `swap`, `exec`, `apply_rules`, `create`, `destroy`, `lid`, `session`) and the same parameters as the word form (`exec` takes the command in `command`, `lid` its state in `state`, `session` its action in `action`):
 
 ```sh
 hyprctl -j vdctl '{"op":"move","desktop":3,"window":"0x55d1c2a0b3f0","output":"DP-2","follow":false}'
@@ -201,6 +203,17 @@ The connected displays and the selected profile, for checking a monitor configur
 
 The application rules declared with `vdm.app_rule`, in declaration order (*from v0.4*). For every rule: `name`, `match` (property → value, as strings), `desktop`, `target` (`kind` `focused`, `slot`, `output` or `group`, with its `value`), `follow`, and where the rule places windows now: `workspace` and `output` (`null` while suspended, when the rule has no target and the focused output is not managed), `fallback` (the target has no managed slot, the first slot of group `main` is used), `desktop_fallback` (*from v0.5*: the rule's desktop does not exist yet, the last desktop is used until it does) and `error` (why Hyprland refused the rule, else `null`).
 
+### vdsession
+
+The session (*from v0.7*, see [configuration.md](configuration.md#sessions)), or `"session": null` with `persist = false`. `file` is the path the plugin uses, `writable` is `false` when another Hyprland instance owns it, `saved_at` is when this instance last wrote it (milliseconds since the epoch, `null` before), and `restored` says how the plugin started: `restart`, `reload` or `null` (nothing to restore). `pending` lists the places waiting for a window, in the order they are taken: `class`, initial `title`, `desktop`, the `display` identity, and where a window taking it would go now: `workspace` and `output` (`null` before the first setup), with `away` when its display has no slot and the place uses group `main`.
+
+```json
+{ "api": 1, "seq": 12, "session": { "file": "/home/u/.local/state/hyprland-vdm/session.json", "writable": true, "saved_at": 1796323753000, "restored": "restart",
+  "pending": [ { "class": "kitty", "title": "~/code", "desktop": 3, "display": "home_2", "workspace": 103, "output": "DP-2", "away": false } ] } }
+```
+
+`vdstatus` carries a summary in `session` (*from v0.7*): `file`, `saved_at` and the number of places `pending`, or `null` with `persist = false`.
+
 ## Events
 
 Each event is one line on socket2: `vdm.<topic>>>` followed by a compact JSON object of at most 4 KiB. Every object carries `v` (the API version) and `seq`.
@@ -216,6 +229,7 @@ Each event is one line on socket2: `vdm.<topic>>>` followed by a compact JSON ob
 | `vdm.windows` | Windows on managed workspaces changed | `workspaces` (ids touched) |
 | `vdm.notice` | A notification is issued and `notify_via` includes `events` | `level`, `code`, `message` |
 | `vdm.lid` | The lid state the plugin uses changed, with an output declared with `lid = true` (*from v0.6*) | `closed`, `source` (`device`, `acpi`, `manual`) |
+| `vdm.session` | The plugin restored a session (*from v0.7*) | `restored` (`restart`, `reload`), `pending` (places waiting) |
 
 Example:
 
@@ -238,7 +252,7 @@ vdm.desktop>>{"v":1,"seq":42,"group":"main","desktop":3,"previous":2,"cause":"pl
 | `events` | `vdm.notice` events only: the client (e.g. yk-qshell) shows them in its own style. |
 | `both` | Both. |
 
-Notifications have three levels (info, warn, error). Desktop changes are notified only when `desktops.notify` is on, profile changes follow `defaults.notify`, and warnings and errors are always issued, but the same one at most once every 10 seconds. Every notification has a stable `code` (e.g. `profile_applied`, `rule_conflict`, `unknown_output`) that clients can use to filter or translate it. *From v0.6* windows going back to their display are notified as `windows_restored` (info, following `defaults.notify`), and the profile notification says when the lid is closed.
+Notifications have three levels (info, warn, error). Desktop changes are notified only when `desktops.notify` is on, profile changes follow `defaults.notify`, and warnings and errors are always issued, but the same one at most once every 10 seconds. Every notification has a stable `code` (e.g. `profile_applied`, `rule_conflict`, `unknown_output`) that clients can use to filter or translate it. *From v0.6* windows going back to their display are notified as `windows_restored` (info, following `defaults.notify`), and the profile notification says when the lid is closed. *From v0.7* a restored session is notified as `session_restored` (info, following `defaults.notify`), a session file that cannot be used as `session_ignored` (warning) and a failed write as `session_not_written` (error).
 
 ## Lua functions
 
@@ -254,6 +268,7 @@ Configuration functions (`vdm.output`, `vdm.profile`, `vdm.defaults`, `vdm.deskt
 | `vdm.destroy(desktop)` | runtime | As `vdctl destroy`; `desktop` is a number, `"current"` or omitted. *From v0.5.* |
 | `vdm.use_profile(name)` | runtime | Force a profile; `"auto"` goes back to automatic selection. |
 | `vdm.lid(state)` | runtime | As `vdctl lid`: `"closed"`, `"open"` or `"auto"`. *From v0.6.* |
+| `vdm.session(action)` | runtime | As `vdctl session`: `"save"` or `"forget"`. *From v0.7.* |
 | `vdm.focus_window(address)` | runtime | As `vdctl focus`. |
 | `vdm.swap_windows(a, b)` | runtime | As `vdctl swap`. |
 | `vdm.exec(command, opts)` | runtime | As `vdctl exec`: `opts.desktop`, `opts.slot`, `opts.output` or `opts.group`, `opts.follow`. |
@@ -285,7 +300,7 @@ The interface (commands, query answers, event names and payloads) has an API ver
 
 - Within one API version only additions happen: new fields, events, operations and error codes. Removing something or changing its meaning means a new version.
 - Clients ignore fields and `vdm.*` events they do not know.
-- The JSON schemas in [`schema/`](schema/) are part of the interface: `vdctl` (the JSON command form), `response` (command answers), `vdstatus`, `vdwindows`, `vdrules` and `events`. The smoke test validates the plugin's answers and events against them, and every change to the interface updates them together with this document.
+- The JSON schemas in [`schema/`](schema/) are part of the interface: `vdctl` (the JSON command form), `response` (command answers), `vdstatus`, `vdwindows`, `vdrules`, `vdsession` (*from v0.7*) and `events`. The smoke test validates the plugin's answers and events against them, and every change to the interface updates them together with this document.
 
 ## Examples
 

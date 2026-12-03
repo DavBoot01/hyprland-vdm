@@ -39,6 +39,15 @@ std::string identify();
  */
 nlohmann::json rules();
 
+/**
+ * @brief vdsession: the session file, when it was written, how the plugin started, and the
+ *        places waiting for a window with the workspace each would use now. persist off: null.
+ */
+nlohmann::json session();
+
+/** @brief Human-readable form of session(). */
+std::string sessionText(const nlohmann::json &session);
+
 /** @brief Human-readable form of rules(). */
 std::string rulesText(const nlohmann::json &rules);
 

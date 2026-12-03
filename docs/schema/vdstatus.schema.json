@@ -107,6 +107,21 @@
           "required": ["output", "closed", "source"]
         }
       ]
+    },
+    "session": {
+      "description": "The session file; null with persist = false (v0.7). Details in vdsession.",
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "properties": {
+            "file": { "type": "string" },
+            "saved_at": { "oneOf": [ { "type": "null" }, { "type": "integer", "minimum": 0 } ], "description": "Milliseconds since the epoch of the last write by this instance; null before it." },
+            "pending": { "type": "integer", "minimum": 0, "description": "Places waiting for a window." }
+          },
+          "required": ["file", "saved_at", "pending"]
+        }
+      ]
     }
   },
   "required": ["api", "seq", "count", "stride", "max_slots", "profile", "desktops", "groups", "slots", "reserved"],

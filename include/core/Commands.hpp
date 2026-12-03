@@ -67,11 +67,14 @@ struct SDestroyCommand {
 struct SLidCommand {
     std::string state; ///< "closed", "open", or "auto" (follow the device again)
 };
+struct SSessionCommand {
+    std::string action; ///< "save" (write now) or "forget" (drop the places still waiting)
+};
 
 using SVdctlCommand =
     std::variant<SSwitchCommand, SMoveCommand, SRenameCommand, SProfileCommand, SFocusCommand,
                  SSwapCommand, SExecCommand, SApplyRulesCommand, SCreateCommand, SDestroyCommand,
-                 SLidCommand>;
+                 SLidCommand, SSessionCommand>;
 
 /**
  * @brief Parses the arguments of `vdctl` (what follows the command name).
@@ -82,7 +85,7 @@ using SVdctlCommand =
  * `swap window=<a> with=<a>`,
  * `exec [desktop=<n>] [slot=<i>|output=<o>|group=<g>] [follow] [--] <command…>`,
  * `apply_rules [window=<a>]`, `create [<name…>]`, `destroy [<n>|current]`,
- * `lid <closed|open|auto>`. JSON form: one object
+ * `lid <closed|open|auto>`, `session <save|forget>`. JSON form: one object
  * with an "op" field and the same parameters (see docs/schema/vdctl.schema.json).
  *
  * Errors are bad_argument; whether desktops, windows and outputs exist is checked later.
