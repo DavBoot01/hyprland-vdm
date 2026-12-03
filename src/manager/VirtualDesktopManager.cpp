@@ -81,6 +81,7 @@ void CVirtualDesktopManager::initialize() {
         AppLog::logInfo("outputs settled: selecting a profile");
         applySelection();
         syncFromHyprland();
+        showGroups();
         checkOutputOverrides();
         flushQueue();
     });
@@ -128,7 +129,10 @@ void CVirtualDesktopManager::initialize() {
     m_plugListeners = m_hypr->onOutputsPlugged(
         [this](const std::string &connector) { onOutputConnected(connector); },
         [this](const std::string &) {
-            m_forcedProfile.reset();
+            // Before the first setup, outputs coming and going are Hyprland starting, not a
+            // change: a forced profile restored from the session stays.
+            if (!m_model.slots().empty())
+                m_forcedProfile.reset();
             restartDebounce();
         });
     m_focusListener = m_hypr->onFocusedOutputChanged([this](const std::string &connector) {
@@ -213,15 +217,15 @@ void CVirtualDesktopManager::applyConfig() {
     // broken configuration at startup cannot overwrite a good session.
     if (!declarations.hasErrors)
         checkSession();
+    if (m_loadedSession)
+        restoreSessionChoices();
 
     // Hyprland dropped every window rule before the parse: the sync installs them again.
     m_appRulesStale = true;
     applySelection();
     syncFromHyprland();
     checkOutputOverrides();
-    for (const auto &group : std::exchange(m_groupsToShow, {}))
-        (void)switchDesktop(SDesktopTarget::desktop(m_model.activeDesktop(group)), group,
-                            std::nullopt);
+    showGroups();
     if (!firstSetup && desktopList() != desktopsBefore)
         postDesktops("config", std::nullopt);
     Events::post("ready", {{"version", PLUGIN_VERSION}});
@@ -348,7 +352,8 @@ Result<void> CVirtualDesktopManager::useProfile(const std::string &name) {
 }
 
 void CVirtualDesktopManager::onOutputConnected(const std::string &connector) {
-    m_forcedProfile.reset(); // a change of the connected displays ends the forcing
+    if (!m_model.slots().empty())
+        m_forcedProfile.reset(); // a change of the connected displays ends the forcing
     restartDebounce();
     if (!m_configApplied || (m_outputDecls.empty() && m_profileDecls.empty()))
         return;
@@ -508,6 +513,7 @@ void CVirtualDesktopManager::scheduleSync() {
         m_pendingSync = 0;
         AppLog::logInfo("outputs changed: re-applying VDM workspaces");
         syncFromHyprland();
+        showGroups();
         flushQueue();
     });
 }
@@ -823,6 +829,10 @@ bool CVirtualDesktopManager::syncFromHyprland() {
                 inUse.push_back(workspace.id);
         m_model.setCount(m_model.startingCount(inUse));
     }
+    // A session read at load: the number of desktops and their names, before the workspaces
+    // are created.
+    if (previous.empty() && m_loadedSession)
+        restoreSessionDesktops();
 
     AppLog::logInfo(
         std::format("sync: {} output(s), {} desktop(s)", monitors.size(), m_model.count()));
@@ -868,6 +878,8 @@ bool CVirtualDesktopManager::syncFromHyprland() {
     reportRuleConflicts();
     if (previous.empty())
         adoptActiveDesktops();
+    if (previous.empty() && m_loadedSession)
+        finishSessionRestore();
 
     // vdm.layout when slots, groups or output geometry changed (not on the first setup).
     const auto status = Queries::status();

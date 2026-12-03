@@ -215,6 +215,14 @@ public:
      *         number. */
     const std::map<int, std::string> &runtimeNames() const { return m_runtimeNames; }
 
+    /** @brief Runtime names from a session: desktops that exist; a name another desktop
+     *         already shows is skipped. */
+    void restoreRuntimeNames(const std::map<int, std::string> &names);
+
+    /** @brief The previous desktop of @p group from a session (nullopt: none). Ignored when
+     *         it does not exist or is the active one. */
+    void setPreviousDesktop(std::string_view group, std::optional<int> desktop);
+
     const std::vector<SSlot> &slots() const { return m_slots; }
 
     /** @brief Managed slots only, in slot order. */

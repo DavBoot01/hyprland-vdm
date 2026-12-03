@@ -1479,6 +1479,46 @@ expect_shown "switching still moves both slots" "1,101"
 check "compositor alive" alive
 hc plugin unload "$PLUGIN_SO" >/dev/null
 
+section "sessions"
+# What the session gives back: after a plugin reload, then after a restart of Hyprland.
+session_state() { hcj vdstatus | jq -c '{count, names: [.desktops[] | .name], groups: [.groups[] | {name, active, previous}]}'; }
+extra_config 'vdm.desktops({ min = 2, max = 7, names = { "Main", "Web" } })'
+hc plugin load "$PLUGIN_SO" >/dev/null
+wait_for "plugin loaded" plugin_loaded
+reload_config
+hc vdctl create Notes >/dev/null
+hc vdctl rename 3 Mail >/dev/null
+vdm 'switch(4)' >/dev/null
+vdm 'switch(2)' >/dev/null
+before=$(session_state)
+info "before: $before"
+check "the state to keep (6 desktops, Mail, Notes, desktop 2 after 4)" \
+    jqok '.count == 6 and .names[2] == "Mail" and .names[5] == "Notes" and .groups[0].active == 2 and .groups[0].previous == 4' <<<"$before"
+check "the session is written" wait_for "names in the session" 'jq -e ".desktops.names[\"3\"] == \"Mail\" and .groups[0].previous == 4" "$SESSION_FILE" >/dev/null' 5
+
+hc plugin unload "$PLUGIN_SO" >/dev/null
+events_start
+hc plugin load "$PLUGIN_SO" >/dev/null
+wait_for "plugin loaded again" plugin_loaded
+check "after a plugin reload the desktops are the same" wait_for "the same state" '[ "$(session_state)" = "$before" ]'
+expect_vdm_event "vdm.session after a plugin reload" session '.restored == "reload"'
+events_stop
+
+hc eval 'hl.dispatch(hl.dsp.exit())' >/dev/null 2>&1
+wait "$HYPR_PID" 2>/dev/null
+check "the session is written when Hyprland exits" jqok '.groups[0].active == 2' <"$SESSION_FILE"
+start_nested
+info "restarted: $HYPRLAND_INSTANCE_SIGNATURE"
+[ "$AUTOLOAD" -eq 1 ] || hc plugin load "$PLUGIN_SO" >/dev/null
+wait_for "plugin loaded after the restart" plugin_loaded 10
+check "after a restart the desktops, names and groups are back" wait_for "the same state" '[ "$(session_state)" = "$before" ]' 10
+info "after: $(session_state)"
+expect_shown "every slot shows desktop 2" "2,102,202"
+check "the session now names the new instance" \
+    wait_for "the new instance in the session" "jq -e --arg s \"\$HYPRLAND_INSTANCE_SIGNATURE\" '.instance == \$s' \"\$SESSION_FILE\" >/dev/null" 5
+check "compositor alive" alive
+hc plugin unload "$PLUGIN_SO" >/dev/null
+
 # ── summary ───────────────────────────────────────────────────────────────────
 printf '\n%s%d passed, %d failed%s\n' "$B" "$PASSES" "$FAILURES" "$N"
 if [ "$KEEP" -eq 1 ]; then
