@@ -734,10 +734,10 @@ At every write, each window on a managed workspace is saved as a **place**: its 
 After a restart the places of the previous session are **pending**. When a window opens it takes a pending place:
 
 - one with the same class and the same initial title, if there is one (two browser profiles, or a terminal opened on a given directory, are told apart);
-- otherwise one with the same class whose title matched no open window, in the order the places were saved (focus history first);
+- otherwise the first one with the same class, in the order the places were saved (focus history first);
 - otherwise none: the window opens as today.
 
-Each place is used once (decided: a place lasts until a window takes it, however long after the restart). Places not yet used are written back into the file at every write, so they also survive further restarts; `vdctl session forget` drops them.
+Each place is used once (decided: a place lasts until a window takes it, however long after the restart). Places not yet used are written back into the file at every write, so they also survive further restarts; `vdctl session forget` drops them. A place belongs to a display, not to a slot: after a restart with the displays in another slot order, the window goes to the slot its display has now.
 
 **Opening in place.** As for [application rules](#native-window-rules), the window must appear directly in its place, without flicker: for every pending (class, initial title) pair, and for every class, the plugin installs a native window rule whose `workspace` effect is the first pending place of that key, silent. When a window opens, the plugin marks its place as used and points the rule at the next pending place of the key, or removes it. When several windows of the same key open within the same moment (an autostart that opens four terminals), the second may land on the first's place before the rule moves on; the plugin then moves it, silently, to its own place.
 

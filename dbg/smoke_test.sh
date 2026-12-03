@@ -1490,6 +1490,23 @@ hc vdctl create Notes >/dev/null
 hc vdctl rename 3 Mail >/dev/null
 vdm 'switch(4)' >/dev/null
 vdm 'switch(2)' >/dev/null
+if [ "$TEST_WINDOWS" -eq 1 ]; then
+    # Places: two windows of one class told apart by their initial title, one of another class.
+    open_titled() { # open_titled <class> <title>
+        hc eval "hl.exec_cmd(\"kitty $KITTY_NOCONFIRM --class $1 --title $2\")" >/dev/null
+        wait_for "window $1 $2" "[ -n \"\$(win_titled $1 $2)\" ]" 10
+    }
+    win_titled() { hcj clients | jq -r --arg c "$1" --arg t "$2" '[.[] | select(.class == $c and .initialTitle == $t)] | last | .address // empty'; }
+    open_titled vdmplace alpha
+    vdm "move_window(3, { window = \"$(win_titled vdmplace alpha)\", slot = 1 })" >/dev/null
+    open_titled vdmplace beta
+    vdm "move_window(4, { window = \"$(win_titled vdmplace beta)\", slot = 0 })" >/dev/null
+    open_titled vdmother one
+    vdm "move_window(5, { window = \"$(win_titled vdmother one)\", slot = 1 })" >/dev/null
+    expect_win_ws "alpha on desktop 3, slot 1" "$(win_titled vdmplace alpha)" 103
+    expect_win_ws "beta on desktop 4, slot 0" "$(win_titled vdmplace beta)" 4
+    vdm 'switch(2)' >/dev/null
+fi
 before=$(session_state)
 info "before: $before"
 check "the state to keep (6 desktops, Mail, Notes, desktop 2 after 4)" \
@@ -1514,6 +1531,24 @@ wait_for "plugin loaded after the restart" plugin_loaded 10
 check "after a restart the desktops, names and groups are back" wait_for "the same state" '[ "$(session_state)" = "$before" ]' 10
 info "after: $(session_state)"
 expect_shown "every slot shows desktop 2" "2,102,202"
+if [ "$TEST_WINDOWS" -eq 1 ]; then
+    check "the places wait in the session" wait_for "pending places" \
+        "jq -e '[.pending[] | select(.class == \"vdmplace\" or .class == \"vdmother\")] | length == 3' \"\$SESSION_FILE\" >/dev/null" 5
+    # Opened again in another order: each takes its own place, by initial title. A place
+    # is a display: WAYLAND-3, slot 1 before the restart, is slot 2 (lane 2) now.
+    open_titled vdmplace beta
+    open_titled vdmother one
+    open_titled vdmplace alpha
+    expect_win_ws "beta back on desktop 4, slot 0" "$(win_titled vdmplace beta)" 4
+    expect_win_ws "alpha back on desktop 3 on its display (WAYLAND-3)" "$(win_titled vdmplace alpha)" 203
+    expect_win_ws "the other class back on desktop 5 on WAYLAND-3" "$(win_titled vdmother one)" 205
+    open_titled vdmplace gamma
+    gamma_ws=$(win_ws "$(win_titled vdmplace gamma)")
+    check "a window with no place left opens as today, on a desktop shown ($gamma_ws)" \
+        grep -qxE "2|102|202" <<<"$gamma_ws"
+    check "every place is taken" wait_for "no pending vdmplace" \
+        "jq -e '[.pending[] | select(.class == \"vdmplace\" or .class == \"vdmother\")] | length == 0' \"\$SESSION_FILE\" >/dev/null" 5
+fi
 check "the session now names the new instance" \
     wait_for "the new instance in the session" "jq -e --arg s \"\$HYPRLAND_INSTANCE_SIGNATURE\" '.instance == \$s' \"\$SESSION_FILE\" >/dev/null" 5
 check "compositor alive" alive

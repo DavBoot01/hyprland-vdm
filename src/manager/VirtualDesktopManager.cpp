@@ -1,4 +1,5 @@
 #include "manager/VirtualDesktopManager.hpp"
+#include "manager/ApplyingGuard.hpp"
 
 #include "config/LuaApi.hpp"
 #include "core/WorkspaceScheme.hpp"
@@ -14,27 +15,6 @@
 #include <utility>
 
 namespace VDM {
-
-namespace {
-
-/** @brief Marks the plugin as changing workspaces itself for the guard's lifetime. */
-class CApplyingGuard {
-public:
-    explicit CApplyingGuard(bool &flag)
-        : m_flag(flag),
-          m_previous(flag) {
-        m_flag = true;
-    }
-    ~CApplyingGuard() { m_flag = m_previous; }
-    CApplyingGuard(const CApplyingGuard &) = delete;
-    CApplyingGuard &operator=(const CApplyingGuard &) = delete;
-
-private:
-    bool &m_flag;
-    bool m_previous;
-};
-
-} // namespace
 
 CVirtualDesktopManager &CVirtualDesktopManager::getInstance() {
     static CVirtualDesktopManager s_instance;
@@ -529,7 +509,11 @@ void CVirtualDesktopManager::shutdown() {
     m_sessionWritten.clear();
     m_sessionPath.clear();
     m_loadedSession.reset();
-    m_pendingPlaces.clear();
+    m_places.clear();
+    m_placesTaken.clear();
+    if (m_hypr)
+        m_hypr->cancelDoLater(m_pendingPlaceApply);
+    m_pendingPlaceApply = 0;
     if (m_hypr)
         Events::post("unloading");
     m_windowListeners.clear();
@@ -1459,15 +1443,19 @@ void CVirtualDesktopManager::refreshAppRules(bool remove,
             if (r.handle)
                 m_hypr->removeWindowRule(r.handle);
         m_appRules.clear();
-        if (remove)
+        if (remove) {
+            refreshPlaceRules(false, false, /*remove=*/true);
             return;
+        }
         for (const auto &decl : m_appRuleDecls) {
             SInstalledRule installed;
             installed.rule = decl;
             m_appRules.push_back(std::move(installed));
         }
     }
+    const bool wiped = m_appRulesStale;
     const bool all = std::exchange(m_appRulesStale, false) || changedDecls;
+    bool readded = false;
 
     const auto declared = declaredConnectors();
     const auto focused = focusedOutput ? focusedOutput : m_hypr->getFocusedMonitorName();
@@ -1502,15 +1490,20 @@ void CVirtualDesktopManager::refreshAppRules(bool remove,
             continue;
         }
         r.handle = std::move(*handle);
+        readded = true;
         AppLog::logInfo(std::format("app rule '{}': workspace {} on {}{}", r.rule.name,
                                     placement->workspace, placement->connector,
                                     placement->fallback ? " (target missing: fallback)" : ""));
     }
+    // Places win over application rules: theirs come after.
+    refreshPlaceRules(wiped, readded);
 }
 
 void CVirtualDesktopManager::onWindowOpened(const std::string &address) {
     const auto now = std::chrono::steady_clock::now();
     std::erase_if(m_execPlacements, [&](const auto &p) { return p.expires < now; });
+    if (!m_places.empty())
+        takePlace(address);
 
     bool follow = false;
     for (const auto &r : m_appRules)
