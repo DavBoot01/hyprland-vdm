@@ -36,6 +36,8 @@ TEST(Vdctl, SwitchWords) {
     EXPECT_FALSE(s.group);
     EXPECT_EQ(parsed<SSwitchCommand>("  switch next ").target.kind, SDesktopTarget::eKind::Next);
     EXPECT_EQ(parsed<SSwitchCommand>("switch prev group=side").group, "side");
+    EXPECT_EQ(parsed<SSwitchCommand>("switch last").target.kind, SDesktopTarget::eKind::Last);
+    EXPECT_TRUE(parsed<SSwitchCommand>("switch 3").explicitSwitch);
 }
 
 TEST(Vdctl, MoveWords) {
@@ -85,6 +87,8 @@ TEST(Vdctl, JsonForm) {
     auto s = parsed<SSwitchCommand>(R"({"op":"switch","desktop":"next","output":"DP-2"})");
     EXPECT_EQ(s.target.kind, SDesktopTarget::eKind::Next);
     EXPECT_EQ(s.output, "DP-2");
+    EXPECT_EQ(parsed<SSwitchCommand>(R"({"op":"switch","desktop":"last"})").target.kind,
+              SDesktopTarget::eKind::Last);
     auto m = parsed<SMoveCommand>(
                  R"({"op":"move","desktop":3,"window":"0x55d1","output":"DP-2","follow":false})")
                  .request;

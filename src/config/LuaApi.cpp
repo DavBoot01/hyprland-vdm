@@ -260,7 +260,7 @@ int appRuleImpl(lua_State *L) {
 
 constexpr char SWITCH[] = "switch";
 
-/** @brief hl.plugin.vdm.switch(target, opts): target is a number, "next" or "prev". */
+/** @brief hl.plugin.vdm.switch(target, opts): target is a number, "next", "prev" or "last". */
 int switchImpl(lua_State *L) {
     int results = 0;
     if (!inRuntimePhase(L, SWITCH, results))
@@ -273,8 +273,11 @@ int switchImpl(lua_State *L) {
         target = SDesktopTarget::next();
     } else if (lua_type(L, 1) == LUA_TSTRING && std::string_view(lua_tostring(L, 1)) == "prev") {
         target = SDesktopTarget::prev();
+    } else if (lua_type(L, 1) == LUA_TSTRING && std::string_view(lua_tostring(L, 1)) == "last") {
+        target = SDesktopTarget::last();
     } else {
-        return raise(L, SWITCH, "target must be a desktop number, \"next\" or \"prev\"");
+        return raise(L, SWITCH,
+                     "target must be a desktop number, \"next\", \"prev\" or \"last\"");
     }
 
     std::optional<std::string> group, output;
@@ -294,7 +297,7 @@ int switchImpl(lua_State *L) {
     }
 
     const auto result =
-        CVirtualDesktopManager::getInstance().submit(SSwitchCommand{target, group, output});
+        CVirtualDesktopManager::getInstance().submit(SSwitchCommand{target, group, output, true});
     if (!result)
         return raise(L, SWITCH, result.error().message);
     return 0;

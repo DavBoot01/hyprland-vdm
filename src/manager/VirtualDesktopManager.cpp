@@ -676,14 +676,14 @@ bool CVirtualDesktopManager::syncFromHyprland() {
 Result<bool> CVirtualDesktopManager::switchDesktop(const SDesktopTarget &target,
                                                    const std::optional<std::string> &group,
                                                    const std::optional<std::string> &output,
-                                                   std::string_view cause) {
+                                                   std::string_view cause, bool explicitSwitch) {
     if (!m_hypr || !m_configApplied || m_model.slots().empty())
         return fail(eErrorCode::NotReady, "the plugin has not set up its desktops yet");
 
     const auto targetGroup = m_model.targetGroup(group, output, m_hypr->getFocusedMonitorName());
     if (!targetGroup)
         return std::unexpected(targetGroup.error());
-    const auto desktop = m_model.targetDesktop(*targetGroup, target);
+    const auto desktop = m_model.targetDesktop(*targetGroup, target, explicitSwitch);
     if (!desktop)
         return std::unexpected(desktop.error());
 
@@ -1145,7 +1145,8 @@ Result<void> CVirtualDesktopManager::execute(const SVdctlCommand &command) {
         [this](const auto &c) -> Result<void> {
             using T = std::decay_t<decltype(c)>;
             if constexpr (std::is_same_v<T, SSwitchCommand>) {
-                auto result = switchDesktop(c.target, c.group, c.output);
+                auto result = switchDesktop(c.target, c.group, c.output, "plugin",
+                                            c.explicitSwitch);
                 if (!result)
                     return std::unexpected(result.error());
                 return {};

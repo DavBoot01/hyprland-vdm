@@ -45,6 +45,7 @@ struct SDesktopsConfig {
     int maxSlots = 4;
     eBinding binding = eBinding::Slot;
     bool wrap = true;
+    bool backAndForth = false; ///< switch(d) to the shown desktop goes to the previous one
     bool syncExternal = true;
     std::string nameTemplate = "{name}:{target}";
     std::optional<SSwipeConfig> swipe; ///< nullopt: disabled.

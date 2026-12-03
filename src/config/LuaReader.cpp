@@ -459,6 +459,9 @@ std::expected<SDesktopsConfig, std::vector<std::string>> readDesktops(lua_State 
         } else if (key == "wrap") {
             if (auto v = reader.boolean(key, value))
                 config.wrap = *v;
+        } else if (key == "back_and_forth") {
+            if (auto v = reader.boolean(key, value))
+                config.backAndForth = *v;
         } else if (key == "sync_external") {
             if (auto v = reader.boolean(key, value))
                 config.syncExternal = *v;

@@ -46,7 +46,7 @@ TEST(LuaReader, ReadsEveryField) {
     const auto config = read(R"({
         count = 3, names = { "Main", "Web" }, stride = 50, max_slots = 2, binding = "output",
         wrap = false, sync_external = false, name_template = "{index}", notify = true,
-        swipe = { fingers = 4, distance = 200, invert = true } })");
+        back_and_forth = true, swipe = { fingers = 4, distance = 200, invert = true } })");
     ASSERT_TRUE(config) << config.error().front();
     EXPECT_EQ(config->count, 3);
     EXPECT_EQ(config->names, (std::vector<std::string>{"Main", "Web"}));
@@ -54,6 +54,7 @@ TEST(LuaReader, ReadsEveryField) {
     EXPECT_EQ(config->maxSlots, 2);
     EXPECT_EQ(config->binding, eBinding::Output);
     EXPECT_FALSE(config->wrap);
+    EXPECT_TRUE(config->backAndForth);
     EXPECT_FALSE(config->syncExternal);
     EXPECT_EQ(config->nameTemplate, "{index}");
     EXPECT_TRUE(config->notify);

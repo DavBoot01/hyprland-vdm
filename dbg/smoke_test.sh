@@ -410,7 +410,7 @@ check "vdstatus: count 5, stride 100, max_slots 4, api 1" \
     jqok '.api == 1 and .count == 5 and .stride == 100 and .max_slots == 4' <<<"$status"
 check "vdstatus: slots in connector order with lanes 0-2" \
     jqok '[.slots[] | "\(.slot):\(.connector):\(.lane)"] == ["0:WAYLAND-1:0","1:WAYLAND-2:1","2:WAYLAND-3:2"]' <<<"$status"
-check "vdstatus: group main on the shown desktop" jqok '.groups == [{"name":"main","active":1,"slots":[0,1,2]}]' <<<"$status"
+check "vdstatus: group main on the shown desktop" jqok '[.groups[] | {name, active, slots}] == [{"name":"main","active":1,"slots":[0,1,2]}]' <<<"$status"
 check "vdstatus: logical geometry (WAYLAND-3 at scale 1.5 → 1280x720)" \
     jqok '.slots[2].geometry | .w == 1280 and .h == 720 and .scale == 1.5 and .x == 3200' <<<"$status"
 check "vdstatus: reserved range of every slot lane" \
@@ -596,6 +596,31 @@ done
 expect_shown "failed switches change nothing" "5,105,205"
 vdm 'switch(1)' >/dev/null
 expect_shown "back to desktop 1" "1,101,201"
+
+# The previous desktop: switch("last") and back_and_forth.
+vdm 'switch(4)' >/dev/null
+check "vdstatus reports the previous desktop" jqok '.groups[0].previous == 1' <<<"$(hcj vdstatus)"
+check "vdstatus with previous validates" schema_ok vdstatus <<<"$(hcj vdstatus)"
+vdm 'switch("last")' >/dev/null
+expect_shown "switch(\"last\") goes back to desktop 1" "1,101,201"
+out=$(hcj vdctl switch last)
+check "vdctl switch last answers ok ($out)" answer_ok "$out"
+expect_shown "and forth to desktop 4" "4,104,204"
+vdctl_json '{"op":"switch","desktop":"last"}' >/dev/null
+expect_shown "JSON desktop \"last\"" "1,101,201"
+vdm 'switch(1)' >/dev/null
+expect_shown "back_and_forth off: switching to the shown desktop stays" "1,101,201"
+extra_config 'vdm.desktops({ back_and_forth = true })'
+reload_config
+vdm 'switch(3)' >/dev/null
+vdm 'switch(3)' >/dev/null
+expect_shown "back_and_forth: switch(3) twice goes back to desktop 1" "1,101,201"
+hc vdctl switch 1 >/dev/null
+expect_shown "back_and_forth with vdctl: forth to desktop 3" "3,103,203"
+extra_config ''
+reload_config
+vdm 'switch(1)' >/dev/null
+expect_shown "desktop 1 again" "1,101,201"
 
 if [ "$TEST_WINDOWS" -eq 1 ]; then
     # A fullscreen window keeps its state when its workspace comes back.

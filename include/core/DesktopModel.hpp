@@ -27,12 +27,14 @@ inline constexpr std::string_view MAIN_GROUP = "main";
 
 /** @brief Target of a switch: a desktop number, or relative to the active one. */
 struct SDesktopTarget {
-    enum class eKind { Number, Next, Prev } kind = eKind::Number;
+    enum class eKind { Number, Next, Prev, Last } kind = eKind::Number;
     int number = 0;
 
     static SDesktopTarget desktop(int n) { return {eKind::Number, n}; }
     static SDesktopTarget next() { return {eKind::Next, 0}; }
     static SDesktopTarget prev() { return {eKind::Prev, 0}; }
+    /** @brief The group's previous desktop (switch("last")). */
+    static SDesktopTarget last() { return {eKind::Last, 0}; }
 };
 
 /** @brief An enabled output in slot order. */
@@ -247,8 +249,14 @@ public:
     /** @brief Active desktop of @p group; 1 for a group never seen. */
     int activeDesktop(std::string_view group) const;
 
-    /** @brief Sets the active desktop of @p group. Out-of-range values are ignored. */
+    /**
+     * @brief Sets the active desktop of @p group. Out-of-range values are ignored. A change
+     *        makes the desktop shown before the group's previous desktop.
+     */
     void setActiveDesktop(std::string_view group, int desktop);
+
+    /** @brief The desktop @p group showed before its last change, if any. */
+    std::optional<int> previousDesktop(std::string_view group) const;
 
     /**
      * @brief Group a switch applies to: @p group if given; otherwise the group of @p output;
@@ -263,11 +271,15 @@ public:
 
     /**
      * @brief Desktop a switch of @p group goes to. next/prev wrap around when the
-     *        configuration says so, and stop at the ends otherwise.
+     *        configuration says so, and stop at the ends otherwise; last is the previous
+     *        desktop, or the active one when there is none.
+     * @param backAndForth a number equal to the active desktop goes to the previous one when
+     *        desktops.back_and_forth is on (explicit switches only, not follows).
      *
      * Errors: a desktop number outside 1..count() (not_found).
      */
-    Result<int> targetDesktop(std::string_view group, const SDesktopTarget &target) const;
+    Result<int> targetDesktop(std::string_view group, const SDesktopTarget &target,
+                              bool backAndForth = false) const;
 
     /** @brief Managed slots of @p group, in slot order. */
     std::vector<const SSlot *> slotsOfGroup(std::string_view group) const;
@@ -278,6 +290,8 @@ private:
     std::vector<SSlot> m_slots;
     // Kept for groups without slots too: a group keeps its desktop while it has no output.
     std::map<std::string, int, std::less<>> m_active;
+    /// Previous desktop of each group (switch("last")); never equal to the active one.
+    std::map<std::string, int, std::less<>> m_previous;
     /// vdm.rename and renumbering; "" names a desktop by its number. Cleared by configure().
     std::map<int, std::string> m_runtimeNames;
     std::vector<int> m_outputLanes; ///< Lanes of output-bound declarations.

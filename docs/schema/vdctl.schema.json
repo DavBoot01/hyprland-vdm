@@ -22,7 +22,7 @@
       "type": "object",
       "properties": {
         "op": { "const": "switch" },
-        "desktop": { "oneOf": [ { "$ref": "#/$defs/desktop" }, { "enum": ["next", "prev"] } ] },
+        "desktop": { "oneOf": [ { "$ref": "#/$defs/desktop" }, { "enum": ["next", "prev", "last"], "description": "last: the group's previous desktop (v0.6)." } ] },
         "group": { "type": "string", "minLength": 1 },
         "output": { "$ref": "#/$defs/output" }
       },

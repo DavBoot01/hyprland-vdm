@@ -111,7 +111,11 @@ json status() {
         for (const auto *slot : model.slotsOfGroup(group))
             slots.push_back(slot->index);
         j["groups"].push_back(
-            {{"name", group}, {"active", model.activeDesktop(group)}, {"slots", slots}});
+            {{"name", group},
+             {"active", model.activeDesktop(group)},
+             {"previous", model.previousDesktop(group) ? json(*model.previousDesktop(group))
+                                                       : json(nullptr)},
+             {"slots", slots}});
     }
 
     const auto monitors = hypr.getAllMonitors();
@@ -358,8 +362,11 @@ std::string statusText(const json &s) {
     for (const auto &d : s.at("desktops"))
         out << std::format("  {} {}\n", d.at("index").get<int>(), d.at("name").get<std::string>());
     for (const auto &g : s.at("groups"))
-        out << std::format("group {}: desktop {}\n", g.at("name").get<std::string>(),
-                           g.at("active").get<int>());
+        out << std::format("group {}: desktop {}{}\n", g.at("name").get<std::string>(),
+                           g.at("active").get<int>(),
+                           g.value("previous", json()).is_number()
+                               ? std::format(" (previous {})", g.at("previous").get<int>())
+                               : "");
     for (const auto &sl : s.at("slots")) {
         const auto &geo = sl.at("geometry");
         out << std::format("slot {} {}: lane {}, workspace {}, {}x{} at {},{} scale {}\n",

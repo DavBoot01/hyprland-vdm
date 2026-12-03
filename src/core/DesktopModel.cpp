@@ -70,6 +70,10 @@ void CDesktopModel::setCount(int count) {
     // A group whose desktop no longer exists moves to the last one.
     for (auto &[group, desktop] : m_active)
         desktop = std::clamp(desktop, 1, m_count);
+    // A previous desktop removed (spare, a lower max) is forgotten.
+    std::erase_if(m_previous, [&](const auto &entry) {
+        return entry.second > m_count || entry.second == activeDesktop(entry.first);
+    });
 }
 
 int CDesktopModel::startingCount(const std::vector<Scheme::WorkspaceId> &inUse) const {
@@ -169,6 +173,12 @@ void CDesktopModel::destroy(const SDestroyPlan &plan) {
     std::erase_if(m_runtimeNames, [&](const auto &entry) { return entry.first > m_count; });
     for (auto &[group, active] : m_active)
         active = renumbered(active, plan.desktop);
+    // The previous desktop follows its windows; one that became the active desktop is gone.
+    for (auto &[group, previous] : m_previous)
+        previous = renumbered(previous, plan.desktop);
+    std::erase_if(m_previous, [&](const auto &entry) {
+        return entry.second > m_count || entry.second == activeDesktop(entry.first);
+    });
 }
 
 namespace {
@@ -370,7 +380,21 @@ int CDesktopModel::activeDesktop(std::string_view group) const {
 void CDesktopModel::setActiveDesktop(std::string_view group, int desktop) {
     if (desktop < 1 || desktop > m_count)
         return;
-    m_active.insert_or_assign(std::string(group), desktop);
+    if (const auto it = m_active.find(group); it != m_active.end()) {
+        if (it->second == desktop)
+            return;
+        m_previous.insert_or_assign(std::string(group), it->second);
+        it->second = desktop;
+        return;
+    }
+    m_active.emplace(std::string(group), desktop);
+}
+
+std::optional<int> CDesktopModel::previousDesktop(std::string_view group) const {
+    const auto it = m_previous.find(group);
+    if (it == m_previous.end())
+        return std::nullopt;
+    return it->second;
 }
 
 } // namespace VDM
@@ -404,8 +428,8 @@ CDesktopModel::targetGroup(const std::optional<std::string> &group,
     return std::string(MAIN_GROUP);
 }
 
-Result<int> CDesktopModel::targetDesktop(std::string_view group,
-                                         const SDesktopTarget &target) const {
+Result<int> CDesktopModel::targetDesktop(std::string_view group, const SDesktopTarget &target,
+                                         bool backAndForth) const {
     const int count = m_count;
     const int active = activeDesktop(group);
     switch (target.kind) {
@@ -413,7 +437,11 @@ Result<int> CDesktopModel::targetDesktop(std::string_view group,
         if (target.number < 1 || target.number > count)
             return fail(eErrorCode::NotFound,
                         std::format("no desktop {} (there are {})", target.number, count));
+        if (backAndForth && m_config.backAndForth && target.number == active)
+            return previousDesktop(group).value_or(active);
         return target.number;
+    case SDesktopTarget::eKind::Last:
+        return previousDesktop(group).value_or(active);
     case SDesktopTarget::eKind::Next:
         if (active < count)
             return active + 1;
