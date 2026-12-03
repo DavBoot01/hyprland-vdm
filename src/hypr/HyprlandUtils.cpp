@@ -1266,4 +1266,30 @@ CHyprlandUtils::onWindowOpened(std::function<void(const std::string &)> callback
     });
 }
 
+CHyprSignalListener CHyprlandUtils::onWindowMoved(
+    std::function<void(const std::string &, std::optional<WorkspaceId>)> callback) const {
+    auto &bus = Event::bus();
+    if (!bus || !callback)
+        return nullptr;
+    return bus->m_events.window.moveToWorkspace.listen([callback](PHLWINDOW w, PHLWORKSPACE to) {
+        if (!w)
+            return;
+        std::optional<WorkspaceId> id;
+        if (to && to->type() != Workspace::eWorkspaceType::SPECIAL && to->numberedID())
+            id = toPluginID(to);
+        callback(windowAddress(w), id);
+    });
+}
+
+CHyprSignalListener
+CHyprlandUtils::onWindowClosed(std::function<void(const std::string &)> callback) const {
+    auto &bus = Event::bus();
+    if (!bus || !callback)
+        return nullptr;
+    return bus->m_events.window.close.listen([callback](PHLWINDOW w) {
+        if (w)
+            callback(windowAddress(w));
+    });
+}
+
 } // namespace VDM

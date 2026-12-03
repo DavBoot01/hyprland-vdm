@@ -79,6 +79,20 @@ std::string identifyLine(const SConnectedOutput &output, const std::optional<std
     return std::format("vdm.output({}, {{ {} }})", luaQuote(id), spec);
 }
 
+std::string displayIdentity(const SConnectedOutput &output,
+                            const std::optional<std::string> &declaration) {
+    if (declaration)
+        return *declaration;
+    if (const auto serial = trim(output.serial); !serial.empty()) {
+        std::string id;
+        for (const auto field : {trim(output.make), trim(output.model), serial})
+            if (!field.empty())
+                id += (id.empty() ? "" : " ") + std::string(field);
+        return id;
+    }
+    return output.connector;
+}
+
 bool selects(const SOutputDecl &declaration, const SConnectedOutput &output) {
     if (declaration.connector)
         return *declaration.connector == output.connector;

@@ -48,6 +48,7 @@ add_library(vdm_core STATIC
     src/core/Selection.cpp
     src/core/Swipe.cpp
     src/core/AppRules.cpp
+    src/core/Homes.cpp
     src/config/LuaReader.cpp
 )
 target_include_directories(vdm_core PUBLIC ${CMAKE_SOURCE_DIR}/include)
@@ -142,6 +143,7 @@ if (VDM_BUILD_TESTS)
             tests/unit/SelectionTest.cpp
             tests/unit/SwipeTest.cpp
             tests/unit/AppRulesTest.cpp
+            tests/unit/HomesTest.cpp
         )
         target_link_libraries(vdm_unit_tests PRIVATE vdm_core GTest::gtest_main)
         target_compile_definitions(vdm_unit_tests PRIVATE

@@ -494,6 +494,18 @@ public:
     [[nodiscard]] CHyprSignalListener
     onWindowOpened(std::function<void(const std::string &)> callback) const;
 
+    /**
+     * @brief Subscribes to windows moving to another workspace: their address and the
+     *        numbered workspace they go to (nullopt: a special or named one). Runs inside
+     *        Hyprland's handler, for the plugin's own moves too.
+     */
+    [[nodiscard]] CHyprSignalListener onWindowMoved(
+        std::function<void(const std::string &, std::optional<WorkspaceId>)> callback) const;
+
+    /** @brief Subscribes to windows being closed (their address). */
+    [[nodiscard]] CHyprSignalListener
+    onWindowClosed(std::function<void(const std::string &)> callback) const;
+
     /** @brief Lua event argument: a string or an integer. */
     using LuaEventArg = std::variant<std::string, int>;
 

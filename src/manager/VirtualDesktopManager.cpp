@@ -124,6 +124,16 @@ void CVirtualDesktopManager::initialize() {
     });
     m_windowOpenListener =
         m_hypr->onWindowOpened([this](const std::string &address) { onWindowOpened(address); });
+    // A window moved elsewhere by anyone but the plugin, or closed, forgets its home.
+    m_windowMovedListener = m_hypr->onWindowMoved(
+        [this](const std::string &address, std::optional<Scheme::WorkspaceId> to) {
+            if (m_applying || m_homes.empty())
+                return;
+            const auto location = to ? m_model.locate(*to) : std::nullopt;
+            m_homes.moved(address, location ? std::optional<int>(location->lane) : std::nullopt);
+        });
+    m_windowClosedListener = m_hypr->onWindowClosed(
+        [this](const std::string &address) { m_homes.forget(address); });
     m_windowListeners = m_hypr->onWindowsChanged(
         [this](std::vector<Scheme::WorkspaceId> ids) { onWindowsChanged(ids); });
 
@@ -156,6 +166,8 @@ void CVirtualDesktopManager::applyConfig() {
     } else {
         m_defaults = declarations.defaults.value_or(SDefaultsConfig{});
         Notices::configure(m_defaults.notifyVia);
+        if (!m_defaults.restore)
+            m_homes.clear();
         m_outputDecls = declarations.outputs;
         m_profileDecls = declarations.profiles;
         m_appRuleDecls = declarations.appRules;
@@ -437,6 +449,10 @@ void CVirtualDesktopManager::shutdown() {
     m_overrideTimer.reset();
     m_focusListener.reset();
     m_windowOpenListener.reset();
+    m_windowMovedListener.reset();
+    m_windowClosedListener.reset();
+    m_homes.clear();
+    m_identities.clear();
     if (m_hypr) {
         refreshAppRules(/*remove=*/true);
         for (const auto &placement : m_execPlacements)
@@ -510,6 +526,9 @@ void CVirtualDesktopManager::retireLane(const SSlot &gone) {
     if (!target && !m_model.managedSlots().empty())
         target = m_model.managedSlots().front();
 
+    // The display the lane was on: what its windows remember (restore).
+    const auto known = m_identities.find(gone.connector);
+    const auto identity = known != m_identities.end() ? known->second : gone.connector;
     const int last = gone.isStatic ? 1 : m_model.count();
     for (int desktop = 1; desktop <= last; ++desktop) {
         const auto from = m_model.workspaceId(desktop, gone);
@@ -517,6 +536,17 @@ void CVirtualDesktopManager::retireLane(const SSlot &gone) {
             const int into = gone.isStatic ? 1 : desktop;
             const auto to = m_model.workspaceId(into, *target);
             for (const auto &window : m_hypr->getWindowsOnWorkspace(from)) {
+                if (m_defaults.restore)
+                    if (const auto info = m_hypr->getWindow(window)) {
+                        SHome home{.identity = identity, .lane = target->lane};
+                        home.fullscreen = info->fullscreen;
+                        // Relative to the output it is on: Hyprland already moved the
+                        // workspace when the display went away.
+                        if (const auto rect = outputRect(info->monitor); rect && info->floating)
+                            home.floating =
+                                SRect{info->x - rect->x, info->y - rect->y, info->w, info->h};
+                        m_homes.record(info->address, std::move(home));
+                    }
                 if (!m_hypr->moveWindowToWorkspace(window, to))
                     AppLog::logWarn(
                         std::format("lane {} gone: cannot move {} to {}", gone.lane, window, to));
@@ -526,6 +556,17 @@ void CVirtualDesktopManager::retireLane(const SSlot &gone) {
     }
     AppLog::logInfo(std::format("lane {} ({}) gone: windows merged into {}", gone.lane,
                                 gone.connector, target ? target->connector : "nothing"));
+}
+
+std::string CVirtualDesktopManager::identityOf(const std::string &connector) const {
+    // The declarations themselves, not the selection: a display connected during the
+    // debounce is not in the selection yet.
+    const auto connected = connectedOutputs();
+    const auto declaration = resolveIdentities(connected, m_outputDecls).declarationOf(connector);
+    for (const auto &o : connected)
+        if (o.connector == connector)
+            return displayIdentity(o, declaration);
+    return declaration.value_or(connector);
 }
 
 void CVirtualDesktopManager::reportRuleConflicts() {
@@ -639,6 +680,11 @@ bool CVirtualDesktopManager::syncFromHyprland() {
     for (const auto &gone : previous)
         if (gone.managed && !m_model.slotForLane(gone.lane))
             retireLane(gone);
+
+    // The displays of the slots now, for the next time one of them goes away.
+    m_identities.clear();
+    for (const auto *slot : m_model.managedSlots())
+        m_identities.emplace(slot->connector, identityOf(slot->connector));
 
     // A new slot, or a slot now on another output, shows its group's desktop. Not on the
     // first sync: what the outputs show at load is adopted as it is.

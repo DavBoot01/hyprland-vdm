@@ -50,6 +50,15 @@ int specificity(const SOutputDecl &declaration);
 std::string identifyLine(const SConnectedOutput &output, const std::optional<std::string> &name);
 
 /**
+ * @brief The physical display, as homes remember it (docs/design.md, Docking): its
+ *        declaration name when it has one, else make, model and serial when the serial is
+ *        known (the same model without a serial would not tell two displays apart), else
+ *        the connector.
+ */
+std::string displayIdentity(const SConnectedOutput &output,
+                            const std::optional<std::string> &declaration);
+
+/**
  * @brief Matches connected outputs to declarations.
  *
  * Each output takes the most specific declaration that selects it (ties: the first declared,
