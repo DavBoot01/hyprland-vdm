@@ -447,3 +447,68 @@ TEST(DesktopModelSpare, DestroyThatSpareWouldUndo) {
         << "two empty at the end: one may go";
     EXPECT_FALSE(m.spareWouldUndo(2, {false, true, false, true})) << "in the middle";
 }
+
+// ── previous desktop (M6) ───────────────────────────────────────────────────
+
+TEST(DesktopModelPrevious, EveryChangeRemembersTheDesktopBefore) {
+    auto m = model({"DP-1"});
+    EXPECT_FALSE(m.previousDesktop("main"));
+    m.setActiveDesktop("main", 1); // the first desktop of a group is not a change
+    EXPECT_FALSE(m.previousDesktop("main"));
+    m.setActiveDesktop("main", 3);
+    EXPECT_EQ(m.previousDesktop("main"), 1);
+    m.setActiveDesktop("main", 3); // the same desktop changes nothing
+    EXPECT_EQ(m.previousDesktop("main"), 1);
+    m.setActiveDesktop("main", 2);
+    EXPECT_EQ(m.previousDesktop("main"), 3);
+    m.setActiveDesktop("main", 9); // out of range: ignored
+    EXPECT_EQ(m.previousDesktop("main"), 3);
+}
+
+TEST(DesktopModelPrevious, LastGoesBackAndForth) {
+    auto m = model({"DP-1"});
+    EXPECT_EQ(*m.targetDesktop("main", SDesktopTarget::last()), 1); // none: where it is
+    m.setActiveDesktop("main", 1);
+    m.setActiveDesktop("main", 4);
+    EXPECT_EQ(*m.targetDesktop("main", SDesktopTarget::last()), 1);
+    m.setActiveDesktop("main", 1);
+    EXPECT_EQ(*m.targetDesktop("main", SDesktopTarget::last()), 4);
+}
+
+TEST(DesktopModelPrevious, BackAndForthOnlyWhenConfiguredAndExplicit) {
+    SDesktopsConfig config;
+    auto m = model({"DP-1"}, config);
+    m.setActiveDesktop("main", 1);
+    m.setActiveDesktop("main", 3);
+    EXPECT_EQ(*m.targetDesktop("main", SDesktopTarget::desktop(3), true), 3); // off
+    config.backAndForth = true;
+    m.configure(config);
+    EXPECT_EQ(*m.targetDesktop("main", SDesktopTarget::desktop(3), true), 1);
+    EXPECT_EQ(*m.targetDesktop("main", SDesktopTarget::desktop(3), false), 3); // a follow
+    EXPECT_EQ(*m.targetDesktop("main", SDesktopTarget::desktop(2), true), 2);
+    EXPECT_EQ(*m.targetDesktop("main", SDesktopTarget::next(), true), 4);
+}
+
+TEST(DesktopModelPrevious, FollowsRenumbering) {
+    auto m = variable(1, 9);
+    m.setCount(6);
+    m.setActiveDesktop("main", 5);
+    m.setActiveDesktop("main", 2);
+    m.destroy(*m.planDestroy(3)); // previous 5 → 4
+    EXPECT_EQ(m.activeDesktop("main"), 2);
+    EXPECT_EQ(m.previousDesktop("main"), 4);
+    m.destroy(*m.planDestroy(4)); // the previous desktop destroyed: its windows went to 3
+    EXPECT_EQ(m.previousDesktop("main"), 3);
+    m.destroy(*m.planDestroy(3)); // now it would be the active desktop: gone
+    EXPECT_EQ(m.activeDesktop("main"), 2);
+    EXPECT_FALSE(m.previousDesktop("main"));
+}
+
+TEST(DesktopModelPrevious, ClearedWhenItsDesktopIsRemovedAtTheEnd) {
+    auto m = variable(1, 9);
+    m.setCount(5);
+    m.setActiveDesktop("main", 5);
+    m.setActiveDesktop("main", 1);
+    m.setCount(4); // spare, or a reload with a lower max
+    EXPECT_FALSE(m.previousDesktop("main"));
+}

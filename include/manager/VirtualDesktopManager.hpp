@@ -89,12 +89,13 @@ public:
      * else "main". Every slot of the group shows its workspace of the desktop, all in this
      * call; keyboard focus and the cursor stay where they are.
      *
+     * @param explicitSwitch vdctl or vdm.switch: desktops.back_and_forth applies.
      * @return true if something changed, false for the desktop already shown.
      */
     Result<bool> switchDesktop(const SDesktopTarget &target,
                                const std::optional<std::string> &group,
                                const std::optional<std::string> &output,
-                               std::string_view cause = "plugin");
+                               std::string_view cause = "plugin", bool explicitSwitch = false);
 
     /**
      * @brief Moves a window to a desktop, on its own slot or the given one.

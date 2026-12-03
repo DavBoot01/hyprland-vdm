@@ -29,6 +29,8 @@ struct SMoveRequest {
 struct SSwitchCommand {
     SDesktopTarget target;
     std::optional<std::string> group, output;
+    /// An explicit switch (vdctl, vdm.switch): desktops.back_and_forth applies to it.
+    bool explicitSwitch = false;
 };
 struct SMoveCommand {
     SMoveRequest request;
@@ -70,7 +72,7 @@ using SVdctlCommand =
 /**
  * @brief Parses the arguments of `vdctl` (what follows the command name).
  *
- * Word form: `switch <n|next|prev> [group=<g>|output=<o>]`,
+ * Word form: `switch <n|next|prev|last> [group=<g>|output=<o>]`,
  * `move <n> [window=<a>] [slot=<i>|output=<o>] [x=<px> y=<px>] [follow]`,
  * `rename <n> <name…>`, `profile <name|auto>`, `focus window=<a>`,
  * `swap window=<a> with=<a>`,

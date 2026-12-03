@@ -57,6 +57,7 @@
         "properties": {
           "name": { "type": "string" },
           "active": { "type": "integer", "minimum": 1 },
+          "previous": { "type": ["integer", "null"], "minimum": 1, "description": "The desktop shown before the last change, the target of switch last; null when there is none (v0.6)." },
           "slots": { "type": "array", "items": { "type": "integer", "minimum": 0 } }
         },
         "required": ["name", "active", "slots"]

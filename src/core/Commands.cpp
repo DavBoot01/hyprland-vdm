@@ -53,9 +53,11 @@ Result<SDesktopTarget> target(std::string_view text) {
         return SDesktopTarget::next();
     if (text == "prev")
         return SDesktopTarget::prev();
+    if (text == "last")
+        return SDesktopTarget::last();
     if (const auto n = number<int>(text))
         return SDesktopTarget::desktop(*n);
-    return bad(std::format("'{}' is not a desktop number, next or prev", text));
+    return bad(std::format("'{}' is not a desktop number, next, prev or last", text));
 }
 
 Result<int> desktopNumber(std::string_view text) {
@@ -196,7 +198,7 @@ Result<SVdctlCommand> parseWords(std::string_view text) {
         auto o = options(args, 2, {"group", "output"}, {});
         if (!o)
             return std::unexpected(o.error());
-        return finish(SSwitchCommand{*t, value(*o, "group"), value(*o, "output")});
+        return finish(SSwitchCommand{*t, value(*o, "group"), value(*o, "output"), true});
     }
     if (op == "move") {
         if (args.size() < 2)
@@ -352,12 +354,12 @@ Result<SVdctlCommand> parseJson(std::string_view text) {
         Result<SDesktopTarget> t =
             d.is_number_integer() ? Result<SDesktopTarget>(SDesktopTarget::desktop(d.get<int>()))
             : d.is_string()       ? target(d.get<std::string>())
-                                  : bad("field 'desktop' must be a number, \"next\" or \"prev\"");
+                                  : bad("field 'desktop' must be a number, \"next\", \"prev\" or \"last\"");
         if (!t || (d.is_string() && t->kind == SDesktopTarget::eKind::Number))
-            return bad("field 'desktop' must be a number, \"next\" or \"prev\"");
+            return bad("field 'desktop' must be a number, \"next\", \"prev\" or \"last\"");
         VDM_FIELD(group, std::string, j, "group");
         VDM_FIELD(output, std::string, j, "output");
-        return finish(SSwitchCommand{*t, group, output});
+        return finish(SSwitchCommand{*t, group, output, true});
     }
     if (*op == "move") {
         if (auto ok =
