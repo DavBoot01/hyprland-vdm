@@ -27,9 +27,15 @@ void CVirtualDesktopManager::initialize() {
     Events::reset();
     Notices::reset();
     // Every change the session holds is announced by an event: write the session after it.
+    m_lastWallpapers = nullptr;
     Events::setObserver([this](std::string_view topic) {
-        if (topic != "unloading" && topic != "notice" && topic != "ready")
+        if (topic != "unloading" && topic != "notice" && topic != "ready" &&
+            topic != "wallpapers")
             scheduleSessionWrite();
+        // Every change of what an output shows is announced by an event: the wallpapers
+        // follow it.
+        if (topic != "unloading" && topic != "notice" && topic != "wallpapers")
+            postWallpapersIfChanged();
     });
     (void)m_hypr->addLuaEvent("vdm.desktop.changed", {true, false});
     (void)m_hypr->addLuaEvent("vdm.profile.applied", {true, true});
@@ -532,6 +538,36 @@ nlohmann::json CVirtualDesktopManager::desktopList() const {
     for (int d = 1; d <= m_model.count(); ++d)
         list.push_back({{"index", d}, {"name", m_model.desktopName(d)}});
     return list;
+}
+
+nlohmann::json CVirtualDesktopManager::wallpaperList() const {
+    auto list = nlohmann::json::array();
+    for (const auto *slot : m_model.managedSlots()) {
+        nlohmann::json output = nullptr;
+        if (m_selection) {
+            const auto plan =
+                std::ranges::find(m_selection->outputs, slot->connector, &SOutputPlan::connector);
+            if (plan != m_selection->outputs.end() && plan->declaration)
+                output = *plan->declaration;
+        }
+        const auto wallpaper = m_model.wallpaperOf(*slot);
+        list.push_back(
+            {{"connector", slot->connector},
+             {"output", output},
+             {"desktop", wallpaper.desktop ? nlohmann::json(*wallpaper.desktop) : nullptr},
+             {"wallpaper", wallpaper.wallpaper ? nlohmann::json(*wallpaper.wallpaper) : nullptr}});
+    }
+    return list;
+}
+
+void CVirtualDesktopManager::postWallpapersIfChanged() {
+    if (!m_configApplied || m_model.slots().empty())
+        return;
+    auto list = wallpaperList();
+    if (list == m_lastWallpapers)
+        return;
+    m_lastWallpapers = list;
+    Events::post("wallpapers", {{"outputs", std::move(list)}});
 }
 
 void CVirtualDesktopManager::onWindowsChanged(const std::vector<Scheme::WorkspaceId> &workspaces) {

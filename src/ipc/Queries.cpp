@@ -115,8 +115,16 @@ json status() {
         j["profile"] = json{{"name", ""}, {"kind", "fallback"}, {"forced", false}};
 
     j["desktops"] = json::array();
-    for (int d = 1; d <= model.count(); ++d)
-        j["desktops"].push_back({{"index", d}, {"name", model.desktopName(d)}});
+    for (int d = 1; d <= model.count(); ++d) {
+        const auto runtime = model.runtimeProperties().find(d);
+        json runtimeFields = json::array();
+        if (runtime != model.runtimeProperties().end())
+            runtimeFields = runtime->second.properties.setFields();
+        j["desktops"].push_back({{"index", d},
+                                 {"name", model.desktopName(d)},
+                                 {"properties", json::parse(propertiesJson(model.properties(d)))},
+                                 {"runtime", runtimeFields}});
+    }
 
     j["groups"] = json::array();
     for (const auto &group : model.groups()) {
@@ -136,6 +144,7 @@ json status() {
     for (const auto *slot : model.managedSlots()) {
         const auto *monitor = findMonitor(monitors, slot->connector);
         const int desktop = slot->isStatic ? 1 : model.activeDesktop(slot->group);
+        const auto wallpaper = model.wallpaperOf(*slot).wallpaper;
         json geometry =
             json{{"x", 0}, {"y", 0}, {"w", 0}, {"h", 0}, {"scale", 1.0}, {"transform", 0}};
         if (monitor)
@@ -150,7 +159,8 @@ json status() {
                               {"binding", slot->binding == eBinding::Output ? "output" : "slot"},
                               {"lane", slot->lane},
                               {"workspace", model.workspaceId(desktop, *slot)},
-                              {"geometry", geometry}});
+                              {"geometry", geometry},
+                              {"wallpaper", wallpaper ? json(*wallpaper) : json(nullptr)}});
     }
 
     j["reserved"] = json::array();
@@ -417,8 +427,22 @@ std::string statusText(const json &s) {
     std::ostringstream out;
     out << std::format("desktops: {} (stride {}, max_slots {})\n", s.at("count").get<int>(),
                        s.at("stride").get<int>(), s.at("max_slots").get<int>());
-    for (const auto &d : s.at("desktops"))
-        out << std::format("  {} {}\n", d.at("index").get<int>(), d.at("name").get<std::string>());
+    for (const auto &d : s.at("desktops")) {
+        out << std::format("  {} {}", d.at("index").get<int>(), d.at("name").get<std::string>());
+        // The properties as field=value, gaps and options compact; runtime fields marked *.
+        const auto runtime = d.value("runtime", json::array());
+        for (const auto &[field, value] : d.value("properties", json::object()).items()) {
+            std::string text = value.is_string() ? value.get<std::string>() : value.dump();
+            if (value.is_array()) {
+                text.clear();
+                for (const auto &n : value)
+                    text += (text.empty() ? "" : ",") + n.dump();
+            }
+            const bool set = std::ranges::find(runtime, json(field)) != runtime.end();
+            out << std::format(" {}{}={}", field, set ? "*" : "", text);
+        }
+        out << "\n";
+    }
     for (const auto &g : s.at("groups"))
         out << std::format("group {}: desktop {}{}\n", g.at("name").get<std::string>(),
                            g.at("active").get<int>(),
@@ -432,6 +456,8 @@ std::string statusText(const json &s) {
                            sl.at("lane").get<int>(), sl.at("workspace").get<int64_t>(),
                            geo.at("w").get<int>(), geo.at("h").get<int>(), geo.at("x").get<int>(),
                            geo.at("y").get<int>(), geo.at("scale").get<double>());
+        if (const auto &w = sl.value("wallpaper", json()); w.is_string())
+            out << std::format("  wallpaper {}\n", w.get<std::string>());
     }
     for (const auto &r : s.at("reserved"))
         out << std::format("reserved: lane {} workspaces {}-{}\n", r.at("lane").get<int>(),
