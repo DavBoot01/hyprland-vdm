@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.7.1 — 2026-12-04
+
+Two event fixes, an Arch Linux package and continuous integration.
+
+- Fix: `vdm.session` is now posted also when the places waiting change (a place taken by a window, or the places forgotten with `vdctl session forget`), with `restored` null and the number still waiting, so a client showing `vdstatus.session.pending` knows to query again. In v0.7.0 it came only when a session was restored.
+- Fix: `vdm.windows` names the workspace a moved window left, not only the one it went to. When Hyprland posts the move the window already has its new workspace, so the old one was refreshed only when another event touched it; the plugin now remembers the workspace of every window.
+- Packaging: `pkg/arch/PKGBUILD` builds a release and installs the plugin as `/usr/lib/hyprland-vdm/libhyprland-vdm.so`, with the documentation. New CMake option `VDM_INSTALL_DIR` (default `~/.config/hypr/plugins`, as before).
+- Build: new CMake option `VDM_BUILD_PLUGIN=OFF` builds only the pure core and its unit tests, without Hyprland's headers.
+- Tests: build and unit tests on every push and pull request (GitHub Actions); the smoke tests can run in a podman container under a headless compositor (`just smoke-container`), locally or on a self-hosted runner. The smoke test is steadier where Hyprland is still busy.
+- No interface changes: API version 1; the schemas change only in a description.
+
 ## v0.7.0 — 2026-12-03
 
 Sessions: the plugin keeps its state across a plugin reload and a restart of Hyprland.
