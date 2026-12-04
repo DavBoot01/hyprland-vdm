@@ -3,7 +3,7 @@
 FROM docker.io/library/archlinux:latest
 RUN pacman -Syu --noconfirm --needed \
         base-devel cmake pkgconf git lua nlohmann-json gtest \
-        hyprland mutter mesa kitty jq socat python python-jsonschema \
+        hyprland mutter mesa kitty jq socat python python-jsonschema wlr-randr \
     && pacman -Scc --noconfirm
 RUN useradd -m -u 1000 runner
 USER runner

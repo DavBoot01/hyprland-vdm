@@ -824,7 +824,7 @@ Smoke tests (nested instance, `XDG_STATE_HOME` of its own):
 
 *Planned for v0.8. Decided 2026-12-04 with the owner.*
 
-Writing a profile by hand means reading EDID strings, modes with their exact refresh rate, scales and pixel positions, and getting the arithmetic of the positions right. `vdprofile identify` already prints the `vdm.output` lines; the rest is still typed. With **capturing**, the user arranges the displays of a desk with any tool (wdisplays, nwg-displays, `hyprctl`), and the plugin prints the `vdm.profile` for that arrangement, with the declarations it needs, ready to paste into `hyprland.lua`.
+Writing a profile by hand means reading EDID strings, modes with their exact refresh rate, scales and pixel positions, and getting the arithmetic of the positions right. `vdprofile identify` already prints the `vdm.output` lines; the rest is still typed. With **capturing**, the user arranges the displays of a desk with any tool (wdisplays, wlr-randr, `hyprctl`), and the plugin prints the `vdm.profile` for that arrangement, with the declarations it needs, ready to paste into `hyprland.lua`.
 
 Decided with the owner:
 
@@ -840,7 +840,7 @@ Decided with the owner:
 - does not warn about outputs that are not where its rules put them (`output_management_override`);
 - keeps the desktops, slots and workspaces as they are: moving a display does not move workspaces or windows.
 
-The user then moves, scales, rotates, mirrors or turns off displays with any tool: wlr-output-management clients (wdisplays, nwg-displays, wlr-randr) override the plugin's rules, and `hyprctl eval 'hl.monitor{…}'` adds a rule after the plugin's, which wins.
+The user then moves, scales, rotates, mirrors or turns off displays with any tool: wlr-output-management clients (wdisplays, wlr-randr) override the plugin's rules, and `hyprctl eval 'hl.monitor{…}'` replaces the rule for that output. nwg-displays does not work with a Lua configuration ([spike](#what-hyprland-057-gives-spike-1)).
 
 The mode ends:
 
@@ -868,7 +868,7 @@ Each profile entry names the display's declaration and gives:
 
 The entries are ordered from left to right: the enabled, non-mirroring displays by their `x`, then by their `y` (a display above another comes first); then the mirroring displays; then the disabled ones.
 
-Modes are printed as Hyprland lists them among the display's modes (`2560x1440@59.95`), so that the rule picks the same mode again; scales with the precision Hyprland uses (`1.25`, `1.333333`).
+Modes are printed with the refresh rate to two decimals, as Hyprland lists them (`2560x1440@59.95`), so that the rule picks the same mode again; scales in the shortest form that reads back as the same number (`1.25`, `1.3333333333333333`).
 
 **With the lid closed** the laptop panel is left out of the captured profile, as selection leaves it out ([lid](#lid)), with a comment line saying so: a profile captured with the lid closed is the same as one captured with the lid open and the panel turned off by hand, without the panel.
 
@@ -913,10 +913,21 @@ sequenceDiagram
 
 ### After the editing
 
-Leaving the mode puts the plugin's rules back in charge. A wlr-output-management client that set the outputs keeps overriding Hyprland's rules ([how Hyprland applies monitor rules](#how-hyprland-057-applies-monitor-rules)); whether that override lasts after the client exits, and how it is cleared, is the subject of the spike (M8-02). The design assumes the outcome below and is adjusted to what the spike finds:
+Leaving the mode puts the plugin's rules back in charge. What remains of the tools used depends on the tool (spike M8-02, below):
 
-- after a reload with the captured profile the outputs are already where the profile puts them, so a lasting override does no harm until the next hot-plug;
-- after `cancel` the plugin applies its rules again; if an override is still in effect, the existing `output_management_override` warning says so and names the output.
+- a client that applies a configuration and exits (wlr-randr, wdisplays once closed) leaves no override: after a reload with the captured profile the outputs are already where the profile puts them, and after `cancel` they go back to the active profile;
+- a client that stays connected (wdisplays while it is open, kanshi) keeps overriding the plugin's rules until it exits; after `cancel` the existing `output_management_override` warning names the output that is not where the profile puts it;
+- `hyprctl eval 'hl.monitor{…}'` replaces every rule for that output, the plugin's included; leaving the mode installs the plugin's rules again, and a reload restores the configuration's own.
+
+### What Hyprland 0.57 gives (spike)
+
+Checked on 2026-12-04 in Hyprland v0.57.2's sources and in a nested instance (in the test container, under headless mutter):
+
+- **Output management lives as long as its client.** The state a wlr-output-management client sets is kept in that client's manager object (`COutputManager::m_monitorStates`) and erased with it when the client disconnects. While it exists, `CMonitorRuleManager::get()` overrides the matching rule with it; afterwards the outputs stay where they are until the rules are applied again. In the nested instance: `wlr-randr` moved, turned off, scaled (1.25) and rotated outputs and exited, and the plugin's next apply put them back; `kanshi` kept its position over the plugin's rules while it ran, and lost it when it exited.
+- **`hl.monitor` at runtime replaces the plugin's rule.** `hyprctl eval 'hl.monitor{…}'` goes through `CMonitorRuleManager::add()`, which removes every rule with the same output name, the plugin's and the configuration's, before appending its own. The output moves at once; the plugin's next apply appends its rule again and wins; a reload rebuilds every rule.
+- **No `hyprctl keyword`.** Hyprland 0.57 with a Lua configuration has no `keyword` command. nwg-displays applies a layout by writing a hyprlang `monitors.conf` and reloading, which a Lua configuration does not read: it is not usable to arrange the displays (not tried with the tool itself). wdisplays and wlr-randr use output management and work.
+- **Modes.** Among the modes of the requested size Hyprland picks the one with the closest refresh rate, within 1 Hz, and lists modes as `WxH@R.RRHz`. Printing the current mode as `WxH@R.RR` (two decimals) therefore selects the same mode again. `hyprctl monitors` reports `width` and `height` in pixels of the mode; the plugin reads the mode's pixel size and refresh rate (`m_pixelSize`, `m_refreshRate`) and the logical position.
+- **Scales** are printed in the shortest form that reads back as the same number (`1.25`, `1.3333333333333333`), so the rule gets the scale Hyprland uses now.
 
 ### Interface additions
 
@@ -953,14 +964,14 @@ Smoke tests (nested instance):
 - `layout cancel`: the outputs go back to the active profile.
 - A hot-plug (an output added) during the mode: the mode is cancelled with `layout_edit_cancelled`, selection runs.
 - `vdctl profile <name>` during the mode is refused.
-- A wlr-output-management client (`wlr-randr`, added to the test image) during the mode, depending on the spike.
+- `wlr-randr` during the mode (moves an output and exits): captured like `hl.monitor`, no warning; after `cancel` the output is back.
 
 ### Tasks
 
 | Task | Content |
 |---|---|
 | M8-01 | Design: this section. |
-| M8-02 | Spike: in Hyprland 0.57, moving outputs with wlr-randr and wdisplays (output management), with `hyprctl eval 'hl.monitor{…}'`, and whether nwg-displays works with a Lua configuration; whether an output-management override lasts after the client exits, and what clears it; how modes (refresh) and scales must be printed for a rule to pick them again. |
+| M8-02 | Spike: in Hyprland 0.57, moving outputs with wlr-randr and kanshi (output management), with `hyprctl eval 'hl.monitor{…}'`, and whether nwg-displays works with a Lua configuration; whether an output-management override lasts after the client exits, and what clears it; how modes (refresh) and scales must be printed for a rule to pick them again. `wlr-randr` in the test image. |
 | M8-03 | Capture, the pure part: model of the current outputs, ordering, declarations and overrides, disabled, mirrors, lid, an existing profile's groups and extra, warnings, Lua text; unit tests with the round trip. |
 | M8-04 | The editing mode: suspending selection and the override warning, ending on reload, cancel, hot-plug and lid; notices and event. |
 | M8-05 | Interface and documentation: `vdprofile capture`, `vdctl layout`, Lua functions, `vdprofile.editing`, schemas (the new `vdprofile` one), `configuration.md`, `ipc.md`, this document; the smoke scenarios. |
