@@ -2,7 +2,7 @@
 # The plugin uses Hyprland's internal C++ API: it is tied to the Hyprland version it was built
 # against, and must be rebuilt (pkgrel bump) after every Hyprland update.
 pkgname=hyprland-vdm
-pkgver=0.7.0
+pkgver=0.7.1
 pkgrel=1
 pkgdesc="Virtual desktops for Hyprland: every monitor switches together; monitor profiles"
 arch=(x86_64 aarch64)
@@ -11,10 +11,11 @@ license=(BSD-3-Clause)
 depends=("hyprland>=0.57" "hyprland<0.58" lua)
 makedepends=(cmake pkgconf nlohmann-json gtest)
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('996e00166ba24427a08b45391643dec2387cf9e45f2ecef4d36df93195c1c734')
+sha256sums=('SKIP') # set after the v0.7.1 tag is published
 
 build() {
-    cmake -B build -S "$pkgname-$pkgver" -DCMAKE_BUILD_TYPE=RelWithDebInfo
+    cmake -B build -S "$pkgname-$pkgver" -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+        -DVDM_INSTALL_DIR=/usr/lib/hyprland-vdm
     cmake --build build
 }
 
@@ -23,8 +24,7 @@ check() {
 }
 
 package() {
-    # Not cmake --install: up to 0.7.0 it installs in the builder's home.
-    install -Dm755 build/libhyprland-vdm.so "$pkgdir/usr/lib/hyprland-vdm/libhyprland-vdm.so"
+    DESTDIR="$pkgdir" cmake --install build
     install -Dm644 "$pkgname-$pkgver/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
     install -Dm644 "$pkgname-$pkgver/docs/configuration.md" "$pkgdir/usr/share/doc/$pkgname/configuration.md"
     install -Dm644 "$pkgname-$pkgver/docs/ipc.md" "$pkgdir/usr/share/doc/$pkgname/ipc.md"
