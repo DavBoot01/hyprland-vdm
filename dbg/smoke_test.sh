@@ -14,7 +14,17 @@
 
 set -u
 
-SCRIPT_DIR=$(dirname "$(realpath "$0")")
+# Bash reads a script while it runs it: an edit during a run breaks it halfway. Run from a copy.
+if [ -z "${VDM_SMOKE_ORIGIN:-}" ]; then
+    copy=$(mktemp -t vdm-smoke.XXXXXX.sh)
+    cp "$0" "$copy"
+    VDM_SMOKE_ORIGIN=$(realpath "$0") bash "$copy" "$@"
+    rc=$?
+    rm -f "$copy"
+    exit $rc
+fi
+
+SCRIPT_DIR=$(dirname "$VDM_SMOKE_ORIGIN")
 PROJECT_DIR=$(dirname "$SCRIPT_DIR")
 CONFIG_FILE="$SCRIPT_DIR/hyprland_test.lua"
 PLUGIN_SO="$PROJECT_DIR/build/libhyprland-vdm.so"
@@ -35,7 +45,7 @@ while getopts "rwpk" opt; do
         w) TEST_WINDOWS=1 ;;
         p) AUTOLOAD=1 ;;
         k) KEEP=1 ;;
-        *) sed -n '5,10p' "$0"; exit 2 ;;
+        *) sed -n '5,10p' "$VDM_SMOKE_ORIGIN"; exit 2 ;;
     esac
 done
 
@@ -254,6 +264,18 @@ log_mark() {
     sleep 0.3 # skip the backlog that rollinglog prints first
     LOG_MARK=$(wc -l <"$LOG_CAPTURE")
 }
+# monitor_rules_settle: waits until Hyprland stops applying monitor rules (a profile's modesets can
+# follow the change that caused them by a moment), so that a log_mark after it starts clean.
+monitor_rules_settle() {
+    local before now tries=0
+    before=$(hyprctl rollinglog 2>/dev/null | grep -c 'Applying monitor rule for')
+    while [ $tries -lt 20 ]; do
+        sleep 0.5
+        now=$(hyprctl rollinglog 2>/dev/null | grep -c 'Applying monitor rule for')
+        [ "$now" = "$before" ] && return 0
+        before=$now tries=$((tries + 1))
+    done
+}
 log_stop() {
     [ -n "$LOG_PID" ] || return 0
     kill "$LOG_PID" 2>/dev/null
@@ -332,6 +354,7 @@ else
     # Adoption: the first slot (WAYLAND-1) shows workspace 4 before the plugin exists.
     hc dispatch 'hl.dsp.focus({ monitor = "WAYLAND-1" })' >/dev/null
     hc dispatch 'hl.dsp.focus({ workspace = "4", on_current_monitor = true })' >/dev/null
+    wait_for "WAYLAND-1 on workspace 4" '[ "$(hcj monitors | jq ".[] | select(.name == \"WAYLAND-1\") | .activeWorkspace.id")" = 4 ]' 5
     events_start
     out=$(hc plugin load "$PLUGIN_SO")
     [ -n "$out" ] && info "plugin load: $out"
@@ -734,7 +757,7 @@ if [ "$TEST_WINDOWS" -eq 1 ]; then
     expect_win_ws "test window back home" "$W" 102
     vdm 'switch(1)' >/dev/null
 
-    # Swap: A on workspace 1, B = W on 102, C on 2 (maximized).
+    # Swap: A on workspace 1, B = W on 102, C on 2.
     A=$(hcj clients | jq -r '[.[] | select(.workspace.id == 1)][0].address')
     C=$(hcj clients | jq -r '[.[] | select(.workspace.id == 2)][0].address')
     cursor_before=$(cursor)
@@ -752,7 +775,12 @@ if [ "$TEST_WINDOWS" -eq 1 ]; then
     wait_for "positions exchanged" "[ \"\$(win_json $A | jq -c .at)\" = '$at_b' ]" 2
     check "swap on one workspace exchanges positions ($at_a ↔ $at_b)" \
         test "$(win_json "$A" | jq -c .at)|$(win_json "$W" | jq -c .at)" = "$at_b|$at_a"
+    # Maximized here, on a shown workspace: dispatchers ignore windows on hidden ones.
+    hc dispatch "hl.dsp.window.fullscreen({ action = \"set\", mode = \"maximized\", window = \"address:$A\" })" >/dev/null
+    wait_for "A maximized" "win_json $A | jq -e '.fullscreen == 1' >/dev/null"
     check "a maximized window cannot be swapped" jqok '.code == "not_applicable"' <<<"$(hcj vdctl swap window=$A with=$C)"
+    hc dispatch "hl.dsp.window.fullscreen({ action = \"unset\", mode = \"maximized\", window = \"address:$A\" })" >/dev/null
+    wait_for "A no longer maximized" "win_json $A | jq -e '.fullscreen == 0' >/dev/null"
     hc dispatch "hl.dsp.window.float({ action = \"set\", window = \"address:$W\" })" >/dev/null
     wait_for "W floating" "win_json $W | jq -e .floating >/dev/null"
     check "a floating window cannot be swapped" jqok '.code == "not_applicable"' <<<"$(hcj vdctl swap window=$A with=$W)"
@@ -1246,6 +1274,7 @@ check "WAYLAND-1 mode 1280x720 at 0,0" test "$(mon_field WAYLAND-1 '"\(.width)x\
 check "WAYLAND-2 scale 2, auto position right of WAYLAND-1 ($(mon_field WAYLAND-2 '"\(.scale)@\(.x),\(.y)"'))" \
     test "$(mon_field WAYLAND-2 '"\(.scale)@\(.x),\(.y)"')" = "2@1280,0"
 check "plugin rules follow the two slots ($(plugin_rule_count))" test "$(plugin_rule_count)" -eq $((DESKTOPS * 2))
+monitor_rules_settle
 log_mark
 reload_config
 check "a reload with the same selection causes no modeset" \
@@ -1535,8 +1564,9 @@ vds=$(hcj vdsession)
 check "vdsession validates" schema_ok vdsession <<<"$vds"
 check "vdsession: restored after a restart, the file it uses" \
     jqok --arg f "$SESSION_FILE" '.session.restored == "restart" and .session.file == $f and .session.writable' <<<"$vds"
-check "vdstatus.session validates and counts the places" \
-    jqok --argjson n "$(jq '.session.pending | length' <<<"$vds")" '.session.pending == $n' <<<"$(hcj vdstatus)"
+# Right after a restart the places may still be settling: compare two readings taken together.
+check "vdstatus.session validates and counts the places" wait_for "vdstatus counts the places" \
+    '[ "$(hcj vdsession | jq ".session.pending | length")" = "$(hcj vdstatus | jq ".session.pending")" ]' 5
 schema_ok vdstatus <<<"$(hcj vdstatus)" || fail "vdstatus does not validate"
 check "vdsession text form names the file" grep -q "session: $SESSION_FILE" <<<"$(hc vdsession)"
 if [ "$TEST_WINDOWS" -eq 1 ]; then
