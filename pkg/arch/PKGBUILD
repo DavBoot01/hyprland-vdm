@@ -11,7 +11,7 @@ license=(BSD-3-Clause)
 depends=("hyprland>=0.57" "hyprland<0.58" lua)
 makedepends=(cmake pkgconf nlohmann-json gtest)
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('SKIP') # set after the v0.7.1 tag is published
+sha256sums=('e0d62403a98df5f66510d62fef8007fc499a432b479107fd32c1102ca544341a')
 
 build() {
     cmake -B build -S "$pkgname-$pkgver" -DCMAKE_BUILD_TYPE=RelWithDebInfo \
