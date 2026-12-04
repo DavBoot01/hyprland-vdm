@@ -1031,7 +1031,7 @@ The rules are rewritten after every reload (as today), when a desktop is created
 
 ### Wallpapers
 
-The wallpaper of an output is the wallpaper of the desktop it shows, or the defaults' for a static slot, or none. It changes when a group switches, a desktop's wallpaper changes (runtime, reload), the slots change (hot-plug, a profile), or the desktop shown is renumbered. Every time the wallpaper of at least one output changes, the plugin posts **`vdm.wallpapers`** with every managed output:
+The wallpaper of an output is the wallpaper of the desktop it shows, or the defaults' for a static slot, or none. It changes when a group switches, a desktop's wallpaper changes (runtime, reload), the slots change (hot-plug, a profile), or the desktop shown is renumbered. Every time the wallpaper of at least one output changes, the plugin posts **`vdm.wallpapers`** with every managed output; it also posts it once after loading. Each of those changes is announced by another event (`vdm.desktop`, `vdm.desktops`, `vdm.layout`, `vdm.profile`, `vdm.ready`), so the plugin computes the list after every event it posts and compares it with the last one sent, instead of tracking every cause:
 
 ```json
 {"v":1,"seq":42,"outputs":[
@@ -1050,7 +1050,7 @@ The whole list, not the outputs that changed: a script applies it as it is, with
 | Configuration | `vdm.desktop(n, spec)`; the property fields as defaults in `vdm.desktops`. |
 | `vdctl` | `desktop <n\|current> set <field>=<value>…`, `desktop <n\|current> reset [<field>…]`; JSON `op: "desktop"`. |
 | Lua | `vdm.set_properties(n, spec)`, `vdm.reset_properties(n, fields)`. |
-| `vdstatus` | `desktops[].properties` (the resolved fields that are set, and `runtime`: the fields set at runtime); `slots[].wallpaper`. |
+| `vdstatus` | `desktops[].properties` (the resolved fields that are set) and `desktops[].runtime` (the names of the fields set at runtime); `slots[].wallpaper`. The text form lists the properties after each desktop, runtime fields marked with `*`. |
 | Events | `vdm.wallpapers` (`outputs[]`: `connector`, `output`, `desktop`, `wallpaper`); `vdm.desktops` with cause `properties` and the desktop, when its properties change. |
 | Session | The runtime properties, by desktop, as runtime names. |
 | Schemas | `vdctl`, `vdstatus`, `events`. |
