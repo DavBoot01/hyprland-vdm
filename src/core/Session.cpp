@@ -49,6 +49,12 @@ std::string toJson(const SSession &s) {
     for (const auto &[desktop, name] : s.names)
         names[std::to_string(desktop)] = name;
 
+    json properties = json::object();
+    for (const auto &[desktop, runtime] : s.properties)
+        properties[std::to_string(desktop)] = {
+            {"set", json::parse(propertiesJson(runtime.properties))},
+            {"replaces_configured", runtime.replacesConfigured}};
+
     json groups = json::array();
     for (const auto &g : s.groups) {
         groups.push_back({{"name", g.name},
@@ -86,7 +92,7 @@ std::string toJson(const SSession &s) {
         {"instance", s.instance},
         {"saved_at", s.savedAt},
         {"plugin", s.plugin},
-        {"desktops", {{"count", s.count}, {"names", names}}},
+        {"desktops", {{"count", s.count}, {"names", names}, {"properties", properties}}},
         {"groups", groups},
         {"forced_profile", s.forcedProfile ? json(*s.forcedProfile) : json(nullptr)},
         {"lid", lid},
@@ -126,6 +132,20 @@ std::expected<SSession, std::string> fromJson(std::string_view text) {
                     if (std::from_chars(key.data(), end, desktop).ptr != end || desktop < 1)
                         return std::unexpected("desktop name key '" + key + "' is not a number");
                     s.names[desktop] = name.get<std::string>();
+                }
+            }
+            if (const auto p = it->find("properties"); p != it->end() && p->is_object()) {
+                for (const auto &[key, entry] : p->items()) {
+                    int desktop = 0;
+                    const auto *end = key.data() + key.size();
+                    if (std::from_chars(key.data(), end, desktop).ptr != end || desktop < 1)
+                        return std::unexpected("desktop properties key '" + key +
+                                               "' is not a number");
+                    auto set = propertiesFromJson(entry.at("set").dump());
+                    if (!set)
+                        return std::unexpected("properties of desktop " + key + ": " + set.error());
+                    s.properties[desktop] = {std::move(*set),
+                                             value(entry, "replaces_configured", false)};
                 }
             }
         }
@@ -173,6 +193,9 @@ SDesktopsRestore planDesktops(const SSession &session, int starting, int minCoun
     for (const auto &[desktop, name] : session.names)
         if (desktop >= 1 && desktop <= out.count)
             out.names.emplace(desktop, name);
+    for (const auto &[desktop, runtime] : session.properties)
+        if (desktop >= 1 && desktop <= out.count)
+            out.properties.emplace(desktop, runtime);
     for (const auto &g : session.groups) {
         if (std::ranges::find(groups, g.name) == groups.end() || g.active < 1 ||
             g.active > out.count)

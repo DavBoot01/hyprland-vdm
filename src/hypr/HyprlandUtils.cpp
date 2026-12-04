@@ -18,6 +18,7 @@
 #include <hyprland/src/config/shared/monitor/MonitorRuleManager.hpp>
 #include <hyprland/src/config/shared/monitor/Parser.hpp>
 #include <hyprland/src/config/shared/workspace/WorkspaceRuleManager.hpp>
+#include <hyprland/src/config/supplementary/propRefresher/PropRefresher.hpp>
 #include <hyprland/src/desktop/history/WindowHistoryTracker.hpp>
 #include <hyprland/src/desktop/rule/Engine.hpp>
 #include <hyprland/src/desktop/rule/windowRule/WindowRule.hpp>
@@ -44,6 +45,7 @@
 #include <aquamarine/backend/Backend.hpp>
 #include <aquamarine/input/Input.hpp>
 #include <filesystem>
+#include <map>
 #include <fstream>
 
 #include <algorithm>
@@ -587,8 +589,54 @@ bool CHyprlandUtils::setWorkspacePersistent(WorkspaceId id, bool persistent) {
     return applyWorkspacePersistentFlag(findWorkspace(id), persistent);
 }
 
+namespace {
+
+/** @brief The rule's property fields: those set in @p p, and none of the others. */
+void applyProperties(Config::CWorkspaceRule &rule, const VDM::SDesktopProperties &p) {
+    const auto gaps = [](const std::optional<VDM::SGaps> &g) -> std::optional<Config::CCssGapData> {
+        if (!g)
+            return std::nullopt;
+        return Config::CCssGapData(g->top, g->right, g->bottom, g->left);
+    };
+    rule.m_layout = p.layout;
+    rule.m_layoutopts = p.layoutOpts.value_or(std::map<std::string, std::string>{});
+    rule.m_gapsIn = gaps(p.gapsIn);
+    rule.m_gapsOut = gaps(p.gapsOut);
+    rule.m_borderSize = p.borderSize ? std::optional<int64_t>(*p.borderSize) : std::nullopt;
+    rule.m_noRounding = p.noRounding;
+    rule.m_noShadow = p.noShadow;
+    rule.m_decorate = p.decorate;
+}
+
+/** @brief Whether the rule's property fields are those of @p p. */
+bool sameProperties(const Config::CWorkspaceRule &rule, const VDM::SDesktopProperties &p) {
+    Config::CWorkspaceRule wanted;
+    applyProperties(wanted, p);
+    const auto sameGaps = [](const std::optional<Config::CCssGapData> &a,
+                             const std::optional<Config::CCssGapData> &b) {
+        if (a.has_value() != b.has_value())
+            return false;
+        return !a || (a->m_top == b->m_top && a->m_right == b->m_right &&
+                      a->m_bottom == b->m_bottom && a->m_left == b->m_left);
+    };
+    return rule.m_layout == wanted.m_layout && rule.m_layoutopts == wanted.m_layoutopts &&
+           sameGaps(rule.m_gapsIn, wanted.m_gapsIn) && sameGaps(rule.m_gapsOut, wanted.m_gapsOut) &&
+           rule.m_borderSize == wanted.m_borderSize && rule.m_noRounding == wanted.m_noRounding &&
+           rule.m_noShadow == wanted.m_noShadow && rule.m_decorate == wanted.m_decorate;
+}
+
+/** @brief Hyprland lays the workspaces out again and updates the windows' decorations. */
+void refreshForProperties() {
+    if (auto &refresher = Config::Supplementary::refresher())
+        refresher->scheduleRefresh(Config::Supplementary::REFRESH_LAYOUTS |
+                                   Config::Supplementary::REFRESH_WINDOW_STATES);
+}
+
+} // namespace
+
 bool CHyprlandUtils::setManagedWorkspaceRule(WorkspaceId id, std::string_view monitorName,
-                                             std::string_view defaultName) {
+                                             std::string_view defaultName,
+                                             const VDM::SDesktopProperties &properties) {
     auto &ruleMgr = Config::workspaceRuleMgr();
     if (!ruleMgr || !toNumberedID(id) || monitorName.empty())
         return false;
@@ -598,6 +646,10 @@ bool CHyprlandUtils::setManagedWorkspaceRule(WorkspaceId id, std::string_view mo
         rule.m_isPersistent = true;
         if (!defaultName.empty())
             rule.m_defaultName = std::string(defaultName);
+        if (!sameProperties(rule, properties)) {
+            applyProperties(rule, properties);
+            refreshForProperties();
+        }
     };
 
     // Our rule survives until the next config reload, which clears all rules.

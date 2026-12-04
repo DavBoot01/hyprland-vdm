@@ -9,6 +9,7 @@
  * and the rule that decides whether an instance may use a file written by another one.
  */
 
+#include "core/DesktopProperties.hpp"
 #include "core/Geometry.hpp"
 #include "core/Homes.hpp"
 
@@ -55,6 +56,7 @@ struct SSession {
     std::string plugin;                         ///< Plugin version that wrote it.
     int count = 0;                              ///< Number of desktops (0: unknown).
     std::map<int, std::string> names;           ///< Runtime names by desktop ("" = its number).
+    std::map<int, SRuntimeProperties> properties; ///< Runtime properties by desktop (v0.9).
     std::vector<SSessionGroup> groups;
     std::optional<std::string> forcedProfile;
     std::optional<bool> lidClosed;              ///< Lid override: closed or open; none = auto.
@@ -71,6 +73,7 @@ namespace Session {
 struct SDesktopsRestore {
     int count = 0;
     std::map<int, std::string> names;
+    std::map<int, SRuntimeProperties> properties;
     std::vector<SSessionGroup> groups;
 
     bool operator==(const SDesktopsRestore &) const = default;

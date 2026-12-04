@@ -661,7 +661,7 @@ void CVirtualDesktopManager::ensureWorkspace(Scheme::WorkspaceId id, const std::
                                              const std::string &name) {
     // The rule is what keeps the workspace persistent and on its output across Hyprland's
     // reconciliation passes (configuration reloads, output changes).
-    if (!m_hypr->setManagedWorkspaceRule(id, connector, name))
+    if (!m_hypr->setManagedWorkspaceRule(id, connector, name, propertiesOf(id)))
         AppLog::logWarn(std::format("sync: failed to install the rule of workspace {}", id));
 
     if (!m_hypr->workspaceExists(id)) {
@@ -680,6 +680,14 @@ void CVirtualDesktopManager::ensureWorkspace(Scheme::WorkspaceId id, const std::
         (void)m_hypr->renameWorkspace(id, name);
     if (!m_hypr->moveWorkspaceToMonitor(id, connector, /*silent=*/true))
         AppLog::logWarn(std::format("sync: failed to place workspace {} on {}", id, connector));
+}
+
+SDesktopProperties CVirtualDesktopManager::propertiesOf(Scheme::WorkspaceId id) const {
+    const auto at = m_model.locate(id);
+    if (!at)
+        return {};
+    const auto *slot = m_model.slotForLane(at->lane);
+    return m_model.properties(slot && slot->isStatic ? 0 : at->desktop);
 }
 
 void CVirtualDesktopManager::retireLane(const SSlot &gone) {
@@ -1221,6 +1229,39 @@ Result<void> CVirtualDesktopManager::renameDesktop(int desktop, const std::strin
     return {};
 }
 
+Result<void> CVirtualDesktopManager::desktopProperties(const SPropertiesCommand &command) {
+    if (!m_hypr || !m_configApplied || m_model.slots().empty())
+        return fail(eErrorCode::NotReady, "the plugin has not set up its desktops yet");
+    int desktop = 0;
+    if (command.desktop) {
+        desktop = *command.desktop;
+    } else {
+        const auto group =
+            m_model.targetGroup(std::nullopt, std::nullopt, m_hypr->getFocusedMonitorName());
+        desktop = m_model.activeDesktop(group ? *group : std::string(MAIN_GROUP));
+    }
+    SDesktopProperties set = command.set;
+    if (set.wallpaper)
+        set.wallpaper = expandHome(*set.wallpaper, std::getenv("HOME") ? std::getenv("HOME") : "");
+    const auto before = m_model.properties(desktop);
+    auto changed = command.reset ? m_model.resetProperties(desktop, *command.reset)
+                                 : m_model.setProperties(desktop, set);
+    if (!changed)
+        return changed;
+    if (m_model.properties(desktop) == before)
+        return {};
+    for (const auto *slot : m_model.managedSlots()) {
+        if (slot->isStatic)
+            continue;
+        ensureWorkspace(m_model.workspaceId(desktop, *slot), slot->connector,
+                        m_model.workspaceName(desktop, *slot));
+    }
+    AppLog::logInfo(std::format("properties: desktop {} now has {}", desktop,
+                                propertiesJson(m_model.properties(desktop))));
+    postDesktops("properties", desktop);
+    return {};
+}
+
 void CVirtualDesktopManager::postDesktops(std::string_view cause,
                                           std::optional<int> desktop) const {
     Events::post("desktops", {{"desktops", desktopList()},
@@ -1469,6 +1510,8 @@ Result<void> CVirtualDesktopManager::execute(const SVdctlCommand &command) {
                 return sessionAction(c.action);
             } else if constexpr (std::is_same_v<T, SLayoutCommand>) {
                 return layoutAction(c.action);
+            } else if constexpr (std::is_same_v<T, SPropertiesCommand>) {
+                return desktopProperties(c);
             } else {
                 return applyRules(c.window);
             }

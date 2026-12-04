@@ -209,3 +209,18 @@ TEST(DesktopModelProperties, RestoredFromASessionForDesktopsThatExist) {
     EXPECT_EQ(m.runtimeProperties().size(), 1U);
     EXPECT_EQ(m.runtimeProperties().at(2), session[2]);
 }
+
+TEST(DesktopProperties, JsonReadsBackWhatItWrites) {
+    SDesktopProperties p = layout("master");
+    p.layoutOpts = std::map<std::string, std::string>{{"orientation", "left"}};
+    p.gapsIn = SGaps{1, 2, 3, 4};
+    p.borderSize = 0;
+    p.decorate = false;
+    p.wallpaper = "/a \"b\".jpg";
+    EXPECT_EQ(propertiesFromJson(propertiesJson(p)), p);
+    EXPECT_EQ(propertiesFromJson(R"({"gaps_out":"0 8","layout_opts":{"n":2,"b":true}})")->gapsOut,
+              (SGaps{0, 8, 0, 8}));
+    EXPECT_FALSE(propertiesFromJson(R"({"gaps_in":[1,2]})"));
+    EXPECT_FALSE(propertiesFromJson(R"({"decorate":"no"})"));
+    EXPECT_FALSE(propertiesFromJson("[]"));
+}
