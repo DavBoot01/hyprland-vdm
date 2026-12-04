@@ -36,13 +36,18 @@ end
 
 or by hand with `just load` / `just reload` / `just unload`.
 
+On Arch Linux, `pkg/arch/PKGBUILD` builds a package of a released version (`cd pkg/arch && makepkg -si`), which installs the plugin as `/usr/lib/hyprland-vdm/libhyprland-vdm.so`: load that path instead. Rebuild the package after every Hyprland update.
+
 ## Development
+
+Continuous integration: build and unit tests on every push and pull request (`.github/workflows/ci.yml`); the smoke tests on a self-hosted runner (`smoke.yml`, see [dbg/runner](dbg/runner/README.md)).
 
 | Command | Does |
 |---|---|
 | `just unit` | Unit tests of the pure logic (`src/core`), through CTest. |
 | `just smoke [-r] [-w] [-p] [-k]` | End-to-end checks in a nested Hyprland with three outputs; never touches the running session. |
 | `just smoke-all` | Unit tests and every smoke scenario. |
+| `just smoke-container [-r] [-w] [-p]` | The same, in a podman container under a headless compositor: nothing on the screen. See [dbg/runner](dbg/runner/README.md). |
 | `just tidy` | clang-tidy on all sources. |
 
 Source layout:
@@ -56,7 +61,7 @@ Source layout:
 | `src/ipc` | hyprctl commands, queries and events. |
 | `src/log` | Logging. |
 | `tests/unit` | GoogleTest unit tests. |
-| `dbg` | Nested test configuration, smoke test and helpers. |
+| `dbg` | Nested test configuration, smoke test and helpers; `dbg/runner`: container and CI runner. |
 
 ## License
 
