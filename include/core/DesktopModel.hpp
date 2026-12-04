@@ -219,6 +219,45 @@ public:
      *         already shows is skipped. */
     void restoreRuntimeNames(const std::map<int, std::string> &names);
 
+    /**
+     * @brief The properties of @p desktop: runtime over configured over the defaults; the
+     *        defaults alone for 0 (a static slot) or a desktop that does not exist.
+     */
+    SDesktopProperties properties(int desktop) const;
+
+    /**
+     * @brief Sets properties of @p desktop until the next configure(); the fields set in
+     *        @p properties replace the runtime ones, the others stay.
+     *
+     * Errors: unknown desktop (not_found); a value validate() refuses (bad_argument).
+     */
+    Result<void> setProperties(int desktop, const SDesktopProperties &properties);
+
+    /**
+     * @brief Drops runtime properties of @p desktop: the fields named, or every one when
+     *        @p fields is empty; what is configured applies again.
+     *
+     * Errors: unknown desktop (not_found); an unknown field (bad_argument).
+     */
+    Result<void> resetProperties(int desktop, const std::vector<std::string> &fields);
+
+    /** @brief Properties given at runtime (set, renumbering), by desktop. */
+    const std::map<int, SRuntimeProperties> &runtimeProperties() const {
+        return m_runtimeProperties;
+    }
+
+    /** @brief Runtime properties from a session, for the desktops that exist. */
+    void restoreRuntimeProperties(const std::map<int, SRuntimeProperties> &properties);
+
+    /** @brief The desktop a slot shows (nullopt for a static slot) and its wallpaper. */
+    struct SSlotWallpaper {
+        std::optional<int> desktop;
+        std::optional<std::string> wallpaper;
+
+        bool operator==(const SSlotWallpaper &) const = default;
+    };
+    SSlotWallpaper wallpaperOf(const SSlot &slot) const;
+
     /** @brief The previous desktop of @p group from a session (nullopt: none). Ignored when
      *         it does not exist or is the active one. */
     void setPreviousDesktop(std::string_view group, std::optional<int> desktop);
@@ -306,6 +345,8 @@ private:
     std::map<std::string, int, std::less<>> m_previous;
     /// vdm.rename and renumbering; "" names a desktop by its number. Cleared by configure().
     std::map<int, std::string> m_runtimeNames;
+    /// Properties set at runtime and moved by renumbering. Cleared by configure().
+    std::map<int, SRuntimeProperties> m_runtimeProperties;
     std::vector<int> m_outputLanes; ///< Lanes of output-bound declarations.
     std::vector<SSlotSpec> m_specs; ///< Last setSlots(), re-applied by configure().
     bool m_fromProfile = false;

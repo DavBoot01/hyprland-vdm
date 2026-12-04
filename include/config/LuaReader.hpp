@@ -30,6 +30,13 @@ namespace VDM::Lua {
  */
 std::expected<SDesktopsConfig, std::vector<std::string>> readDesktops(lua_State *L, int index);
 
+/**
+ * @brief Reads a desktop's properties (vdm.desktop's spec, vdm.set_properties): layout,
+ *        layout_opts, gaps_in, gaps_out, border_size, no_rounding, no_shadow, decorate,
+ *        wallpaper ("~/" expanded with $HOME). Unknown fields are errors.
+ */
+std::expected<SDesktopProperties, std::vector<std::string>> readProperties(lua_State *L, int index);
+
 /** @brief Reads the vdm.output() spec table; the name and cross-checks are the caller's. */
 std::expected<SOutputDecl, std::vector<std::string>> readOutput(lua_State *L, int index);
 
