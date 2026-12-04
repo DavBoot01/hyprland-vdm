@@ -14,7 +14,8 @@
     { "$ref": "#/$defs/create" },
     { "$ref": "#/$defs/destroy" },
     { "$ref": "#/$defs/lid" },
-    { "$ref": "#/$defs/session" }
+    { "$ref": "#/$defs/session" },
+    { "$ref": "#/$defs/layout" }
   ],
   "$defs": {
     "desktop": { "type": "integer", "minimum": 1 },
@@ -149,6 +150,16 @@
       "properties": {
         "op": { "const": "session" },
         "action": { "enum": ["save", "forget"] }
+      },
+      "required": ["op", "action"],
+      "additionalProperties": false
+    },
+    "layout": {
+      "type": "object",
+      "description": "edit suspends the plugin's displays handling while they are arranged by hand; cancel ends it and applies the selection again (not_applicable when not editing). A configuration reload or a change of the connected displays also ends it (v0.8).",
+      "properties": {
+        "op": { "const": "layout" },
+        "action": { "enum": ["edit", "cancel"] }
       },
       "required": ["op", "action"],
       "additionalProperties": false

@@ -225,6 +225,7 @@ json profile() {
                                     {"kind", matchKindName(selection->kind)},
                                     {"forced", selection->forced}}
                              : json(nullptr);
+    j["editing"] = manager.editingLayout();
     j["outputs"] = json::array();
     for (const auto &o : CHyprlandUtils::get().getConnectedOutputs()) {
         json entry = {{"connector", o.connector}, {"make", o.make},       {"model", o.model},
@@ -285,6 +286,8 @@ std::string profileText(const json &p) {
                                : p["profile"]["name"].get<std::string>(),
                            p["profile"]["kind"].get<std::string>(),
                            p["profile"]["forced"].get<bool>() ? ", forced" : "");
+    if (p.value("editing", false))
+        out << "layout: arranged by hand (vdctl layout edit): capture, then reload or cancel\n";
     for (const auto &o : p.at("outputs")) {
         out << std::format("{}: {} {} {}", o["connector"].get<std::string>(),
                            o["make"].get<std::string>(), o["model"].get<std::string>(),

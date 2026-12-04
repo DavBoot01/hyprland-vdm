@@ -69,10 +69,24 @@ std::string handleVdprofile(OutputFormat format, const std::string &args) {
             list.push_back(line);
         return nlohmann::json{{"lines", list}}.dump();
     }
+    if (arg && *arg == "capture") {
+        // The profile name is the rest of the line: names may contain spaces.
+        const auto at = args.find("capture");
+        std::string name = args.substr(at + std::string_view("capture").size());
+        const auto first = name.find_first_not_of(" \t");
+        name = first == std::string::npos ? "" : name.substr(first, name.find_last_not_of(" \t") - first + 1);
+        if (name.empty())
+            return formatError(format == OutputFormat::FORMAT_JSON,
+                               {eErrorCode::BadArgument, "capture: usage capture <profile name>"});
+        const auto captured = CVirtualDesktopManager::getInstance().captureLayout(name);
+        if (format != OutputFormat::FORMAT_JSON)
+            return captured.text();
+        return nlohmann::json{{"lines", captured.lines}, {"warnings", captured.warnings}}.dump();
+    }
     if (arg)
-        return formatError(
-            format == OutputFormat::FORMAT_JSON,
-            {eErrorCode::BadArgument, std::format("unknown argument '{}' (identify?)", *arg)});
+        return formatError(format == OutputFormat::FORMAT_JSON,
+                           {eErrorCode::BadArgument,
+                            std::format("unknown argument '{}' (identify or capture?)", *arg)});
     const auto profile = Queries::profile();
     return format == OutputFormat::FORMAT_JSON ? profile.dump() : Queries::profileText(profile);
 }

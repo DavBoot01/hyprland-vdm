@@ -81,10 +81,11 @@ A request is one line written to socket1; Hyprland answers and closes the connec
 | `vdctl destroy [<n>\|current]` | Remove a desktop, by default the active desktop of the focused output's group; its windows go to the previous desktop and the following desktops are renumbered (*from v0.5*). |
 | `vdctl lid <closed\|open\|auto>` | Override the lid state, or follow the lid switch again; `not_applicable` without an output declared with `lid = true` (*from v0.6*). Never queued. |
 | `vdctl session <save\|forget>` | `save` writes the session file now; `forget` drops the places still waiting for a window; `not_applicable` with `persist = false` or when another Hyprland instance owns the file (*from v0.7*). Never queued. |
+| `vdctl layout <edit\|cancel>` | `edit` suspends the plugin's handling of the displays while they are arranged by hand with other tools (no selection, `vdctl profile` refused, no override warning); `cancel` ends it and puts the outputs back to the profile (`not_applicable` when not editing). A configuration reload ends it too, and a change of the connected displays or of the lid cancels it. `edit` is `not_applicable` without output or profile declarations. See [Capturing a layout](configuration.md#capturing-a-layout) (*from v0.8*). Never queued. |
 | `vdctl <json>` | Any of the above as a JSON object. |
 | `vdstatus` | Snapshot of the plugin state. |
 | `vdwindows [n]` | Desktops with their outputs and window geometry. |
-| `vdprofile [identify]` | Connected outputs, selected profile and slots; `identify` prints a `vdm.output(...)` line for each display. |
+| `vdprofile [identify\|capture <name>]` | Connected outputs, selected profile and slots; `identify` prints a `vdm.output(...)` line for each display; `capture` prints the profile `<name>` for the displays as they are now (*from v0.8*). |
 | `vdrules` | Application rules and where each one places windows now. |
 | `vdsession` | The session file and the places waiting for a window (*from v0.7*). |
 
@@ -197,7 +198,11 @@ For one desktop, or all, the workspace of every slot with its windows (also `vdm
 
 The connected displays and the selected profile, for checking a monitor configuration. For every display: connector, `make`, `model`, `serial`, `enabled`, the `declaration` it was recognised as (`null` for unknown displays), whether it is an `extra` output, and the planned `mode`, `scale`, `position` and `mirror_of`; managed displays also report their `slot`, `group` (`null` when static) and `static`. `profile` is `null` when no output or profile is declared. `profiles` lists every declared profile in declaration order, each with `applicable`: whether every output it lists is connected, which is what forcing it with `vdctl profile <name>` needs (since v0.4.1). `warnings` lists identity ties and twins. *From v0.6* the lid output carries `"lid_closed": true` while the lid keeps it out of the selection.
 
+*From v0.8* `editing` is `true` while the displays are arranged by hand (`vdctl layout edit`).
+
 `vdprofile identify` prints one `vdm.output(...)` line per connected display, ready to paste into `hyprland.lua`: EDID fields when the display reports them, its connector otherwise, named after its declaration or its connector. In JSON: `{"lines": [...]}`.
+
+`vdprofile capture <name>` (*from v0.8*) prints, ready to paste, a `vdm.output(...)` line for every display no declaration recognises and a `vdm.profile(<name>, …)` block for the displays as they are now: positions, the settings that differ from the declarations, disabled and mirroring outputs, slots from left to right. Warnings come first as `-- warning:` comment lines. In JSON: `{"lines": [...], "warnings": [...]}`. What it prints is described in [design.md](design.md#what-is-captured).
 
 ### vdrules
 
@@ -225,7 +230,7 @@ Each event is one line on socket2: `vdm.<topic>>>` followed by a compact JSON ob
 | `vdm.desktop` | A group changed desktop | `group`, `desktop`, `previous`, `cause` (`plugin`; `external` for a [native change](design.md#native-workspace-changes); `renumber` when a `destroy` gave the same windows another number, *from v0.5*). Treat an unknown cause like `plugin`. |
 | `vdm.desktops` | Desktop names or count changed | `desktops` (`[{index, name}]`); *from v0.5* `count`, `cause` (`config`, `rename`, `create`, `destroy`, `spare`) and `desktop` (the desktop created, destroyed or renamed, else `null`) |
 | `vdm.layout` | Slots, groups or output geometry changed | — (query `vdstatus`) |
-| `vdm.profile` | A profile selection was applied | `name`, `kind`, `forced` |
+| `vdm.profile` | A profile selection was applied; *from v0.8* also when the editing of the layout starts or ends | `name`, `kind`, `forced`, `editing` (*from v0.8*) |
 | `vdm.windows` | Windows on managed workspaces changed | `workspaces` (ids touched) |
 | `vdm.notice` | A notification is issued and `notify_via` includes `events` | `level`, `code`, `message` |
 | `vdm.lid` | The lid state the plugin uses changed, with an output declared with `lid = true` (*from v0.6*) | `closed`, `source` (`device`, `acpi`, `manual`) |
@@ -252,7 +257,7 @@ vdm.desktop>>{"v":1,"seq":42,"group":"main","desktop":3,"previous":2,"cause":"pl
 | `events` | `vdm.notice` events only: the client (e.g. yk-qshell) shows them in its own style. |
 | `both` | Both. |
 
-Notifications have three levels (info, warn, error). Desktop changes are notified only when `desktops.notify` is on, profile changes follow `defaults.notify`, and warnings and errors are always issued, but the same one at most once every 10 seconds. Every notification has a stable `code` (e.g. `profile_applied`, `rule_conflict`, `unknown_output`) that clients can use to filter or translate it. *From v0.6* windows going back to their display are notified as `windows_restored` (info, following `defaults.notify`), and the profile notification says when the lid is closed. *From v0.7* a restored session is notified as `session_restored` (info, following `defaults.notify`), a session file that cannot be used as `session_ignored` (warning) and a failed write as `session_not_written` (error).
+Notifications have three levels (info, warn, error). Desktop changes are notified only when `desktops.notify` is on, profile changes follow `defaults.notify`, and warnings and errors are always issued, but the same one at most once every 10 seconds. Every notification has a stable `code` (e.g. `profile_applied`, `rule_conflict`, `unknown_output`) that clients can use to filter or translate it. *From v0.6* windows going back to their display are notified as `windows_restored` (info, following `defaults.notify`), and the profile notification says when the lid is closed. *From v0.7* a restored session is notified as `session_restored` (info, following `defaults.notify`), a session file that cannot be used as `session_ignored` (warning) and a failed write as `session_not_written` (error). *From v0.8* the editing of the layout is notified as `layout_editing` (info, following `defaults.notify`) and its cancellation by a change of the connected displays or of the lid as `layout_edit_cancelled` (info, always).
 
 ## Lua functions
 
@@ -269,6 +274,8 @@ Configuration functions (`vdm.output`, `vdm.profile`, `vdm.defaults`, `vdm.deskt
 | `vdm.use_profile(name)` | runtime | Force a profile; `"auto"` goes back to automatic selection. |
 | `vdm.lid(state)` | runtime | As `vdctl lid`: `"closed"`, `"open"` or `"auto"`. *From v0.6.* |
 | `vdm.session(action)` | runtime | As `vdctl session`: `"save"` or `"forget"`. *From v0.7.* |
+| `vdm.layout(action)` | runtime | As `vdctl layout`: `"edit"` or `"cancel"`. *From v0.8.* |
+| `vdm.capture(name)` | runtime | As `vdprofile capture`: returns the text. *From v0.8.* |
 | `vdm.focus_window(address)` | runtime | As `vdctl focus`. |
 | `vdm.swap_windows(a, b)` | runtime | As `vdctl swap`. |
 | `vdm.exec(command, opts)` | runtime | As `vdctl exec`: `opts.desktop`, `opts.slot`, `opts.output` or `opts.group`, `opts.follow`. |
@@ -300,7 +307,7 @@ The interface (commands, query answers, event names and payloads) has an API ver
 
 - Within one API version only additions happen: new fields, events, operations and error codes. Removing something or changing its meaning means a new version.
 - Clients ignore fields and `vdm.*` events they do not know.
-- The JSON schemas in [`schema/`](schema/) are part of the interface: `vdctl` (the JSON command form), `response` (command answers), `vdstatus`, `vdwindows`, `vdrules`, `vdsession` (*from v0.7*) and `events`. The smoke test validates the plugin's answers and events against them, and every change to the interface updates them together with this document.
+- The JSON schemas in [`schema/`](schema/) are part of the interface: `vdctl` (the JSON command form), `response` (command answers), `vdstatus`, `vdwindows`, `vdrules`, `vdsession` (*from v0.7*), `vdprofile` (*from v0.8*, with `identify` and `capture`) and `events`. The smoke test validates the plugin's answers and events against them, and every change to the interface updates them together with this document.
 
 ## Examples
 

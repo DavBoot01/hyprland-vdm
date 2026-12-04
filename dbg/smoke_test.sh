@@ -1391,6 +1391,89 @@ check "vdprofile nope → bad_argument" jqok '.code == "bad_argument"' <<<"$(hcj
 extra_config ''
 reload_config
 
+# Capturing a layout (v0.8): arranged by hand in the editing mode, captured, pasted, reloaded.
+LAYOUT_OUTPUTS='vdm.output("one", { connector = "WAYLAND-1", mode = "1920x1080", scale = 1 })
+vdm.output("two", { connector = "WAYLAND-2", mode = "1280x720", scale = 1 })
+vdm.output("three", { connector = "WAYLAND-3", mode = "1920x1080", scale = 1.5 })'
+LAYOUT_ROW='vdm.profile("row", { outputs = { { output = "one", position = "0x0" },
+    { output = "two", position = "1920x0" }, { output = "three", position = "3200x0" } } })'
+extra_config "$LAYOUT_OUTPUTS
+$LAYOUT_ROW"
+reload_config
+wait_for "row selected" "hcj vdprofile | jq -e '.profile.name == \"row\" and .profile.kind == \"exact\"' >/dev/null" 5
+check "vdprofile validates" schema_ok vdprofile <<<"$(hcj vdprofile)"
+check "vdprofile identify validates" schema_ok vdprofile identify <<<"$(hcj vdprofile identify)"
+check "layout cancel without editing → not_applicable" jqok '.code == "not_applicable"' <<<"$(hcj vdctl layout cancel)"
+events_start
+check "vdctl layout edit answers ok" jqok '.ok == true' <<<"$(hcj vdctl layout edit)"
+expect_vdm_event "vdm.profile reports the editing" profile '.name == "row" and .editing == true'
+check "vdprofile.editing is true" jqok '.editing == true' <<<"$(hcj vdprofile)"
+check "vdprofile text says the layout is arranged by hand" grep -q '^layout: arranged by hand' <<<"$(hc vdprofile)"
+check "vdctl profile while editing → not_applicable" jqok '.code == "not_applicable"' <<<"$(hcj vdctl profile row)"
+log_mark
+# By hand: three (1280 wide at scale 1.5) leftmost, then one, then two.
+hc eval 'hl.monitor({ output = "WAYLAND-3", mode = "1920x1080", position = "0x0", scale = 1.5 })' >/dev/null
+hc eval 'hl.monitor({ output = "WAYLAND-1", mode = "1920x1080", position = "1280x0", scale = 1 })' >/dev/null
+wl=$(hcj instances | jq -r --arg s "$HYPRLAND_INSTANCE_SIGNATURE" '.[] | select(.instance == $s) | .wl_socket')
+if command -v wlr-randr >/dev/null; then
+    WAYLAND_DISPLAY=$wl wlr-randr --output WAYLAND-2 --pos 3200,0 >/dev/null 2>&1
+    info "WAYLAND-2 moved with wlr-randr (output management)"
+else
+    hc eval 'hl.monitor({ output = "WAYLAND-2", mode = "1280x720", position = "3200x0", scale = 1 })' >/dev/null
+    info "wlr-randr not installed: WAYLAND-2 moved with hl.monitor"
+fi
+wait_for "arranged by hand" '[ "$(mon_field WAYLAND-2 .x)" = 3200 ] && [ "$(mon_field WAYLAND-3 .x)" = 0 ] && [ "$(mon_field WAYLAND-1 .x)" = 1280 ]' 5
+sleep 1
+check "no override warning while editing" test -z "$(log_since_mark | grep 'overrides the plugin')"
+captured=$(hc vdprofile capture row)
+info "capture: $(tr '\n' ' ' <<<"$captured")"
+check "vdprofile capture validates" schema_ok vdprofile capture <<<"$(hcj vdprofile capture row)"
+check "the capture replaces row" grep -qx -- '-- replaces profile "row"' <<<"$captured"
+check "slots from left to right: three, one, two" \
+    test "$(grep -o 'output = "[a-z]*"' <<<"$captured" | cut -d'"' -f2 | tr '\n' ' ')" = "three one two "
+check "positions as arranged" grep -q '{ output = "three", position = "0x0" }' <<<"$captured"
+check "a capture under another name warns about row" \
+    jqok 'any(.warnings[]; test("profile \"row\" matches these displays exactly"))' <<<"$(hcj vdprofile capture desk)"
+check "capture without a name → bad_argument" jqok '.code == "bad_argument"' <<<"$(hcj vdprofile capture)"
+check "vdm.capture runs" test -z "$(vdm 'capture("row")' | grep -i error)"
+monitor_rules_settle
+log_mark
+extra_config "$LAYOUT_OUTPUTS
+$captured"
+reload_config
+expect_vdm_event "the reload ends the editing" profile '.editing == false'
+events_stop
+check "no configuration errors with the captured profile" test -z "$(config_errors)"
+prof=$(hcj vdprofile)
+check "the captured profile is selected exactly, editing over" jqok '.profile.name == "row" and .profile.kind == "exact" and .editing == false' <<<"$prof"
+check "slots follow the captured order" \
+    jqok '[.outputs[] | {(.connector): .slot}] | add == {"WAYLAND-3": 0, "WAYLAND-1": 1, "WAYLAND-2": 2}' <<<"$prof"
+check "the outputs stay where they were arranged" \
+    test "$(mon_field WAYLAND-3 '"\(.x)"') $(mon_field WAYLAND-1 '"\(.x)"') $(mon_field WAYLAND-2 '"\(.x)"')" = "0 1280 3200"
+check "the pasted profile causes no modeset" \
+    test "$(tail -n "+$((LOG_MARK + 1))" "$LOG_CAPTURE" | grep -c 'Applying monitor rule for')" -eq 0
+# Cancel: the outputs go back to the profile.
+hc vdctl layout edit >/dev/null
+hc eval 'hl.monitor({ output = "WAYLAND-2", mode = "1280x720", position = "0x2000", scale = 1 })' >/dev/null
+wait_for "WAYLAND-2 moved away" '[ "$(mon_field WAYLAND-2 .y)" = 2000 ]' 5
+check "vdctl layout cancel answers ok" jqok '.ok == true' <<<"$(vdctl_json '{"op":"layout","action":"cancel"}')"
+wait_for "WAYLAND-2 back" '[ "$(mon_field WAYLAND-2 .x)" = 3200 ] && [ "$(mon_field WAYLAND-2 .y)" = 0 ]' 5
+check "cancel puts the outputs back to the profile" test "$(mon_field WAYLAND-2 '"\(.x),\(.y)"')" = "3200,0"
+check "editing over after cancel" jqok '.editing == false' <<<"$(hcj vdprofile)"
+# A display connected while editing cancels it.
+vdm 'layout("edit")' >/dev/null
+check "vdm.layout(\"edit\") starts the editing" jqok '.editing == true' <<<"$(hcj vdprofile)"
+log_mark
+hc output create wayland >/dev/null
+wait_for "editing cancelled" "hcj vdprofile | jq -e '.editing == false' >/dev/null" 5
+check "connecting a display cancels the editing" wait_for "the cancel in the log" "log_since_mark | grep -q 'layout: editing cancelled'" 3
+added=$(hcj monitors all | jq -r '.[].name' | grep -vE '^WAYLAND-[123]$' | head -1)
+hc output remove "$added" >/dev/null
+wait_for "back to 3" '[ "$(hcj monitors all | jq length)" -eq 3 ]' 5
+check_events_valid
+extra_config ''
+reload_config
+
 # kanshi (a wlr-output-management client) overrides monitor rules: the plugin warns.
 # Last in the section: the override stays for the rest of the nested session.
 if command -v kanshi >/dev/null; then
