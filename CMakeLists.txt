@@ -25,11 +25,16 @@ if (ENABLE_CLANG_TIDY)
     )
 endif()
 
-# Find Hyprland
+# The plugin needs Hyprland's headers; the pure core and its unit tests do not. With
+# -DVDM_BUILD_PLUGIN=OFF only those are built (CI where Hyprland is another version).
+option(VDM_BUILD_PLUGIN "Build the Hyprland plugin (needs Hyprland's development headers)" ON)
+
 find_package(PkgConfig REQUIRED)
-pkg_check_modules(HYPRLAND REQUIRED hyprland)
-pkg_check_modules(HYPRUTILS REQUIRED hyprutils)
-pkg_check_modules(DRM REQUIRED libdrm)
+if (VDM_BUILD_PLUGIN)
+    pkg_check_modules(HYPRLAND REQUIRED hyprland)
+    pkg_check_modules(HYPRUTILS REQUIRED hyprutils)
+    pkg_check_modules(DRM REQUIRED libdrm)
+endif()
 # Same Lua as Hyprland (0.57 links liblua 5.5): the plugin's functions run in its state.
 pkg_check_modules(LUA REQUIRED IMPORTED_TARGET lua5.5)
 
@@ -61,72 +66,74 @@ if (CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
     target_compile_options(vdm_core PRIVATE -fno-gnu-unique)
 endif()
 
-# Plugin source files
-add_library(${PROJECT_NAME} MODULE
-    src/main.cpp
-    src/hypr/HyprlandUtils.cpp
-    src/log/LoggerFacade.cpp
-    src/manager/VirtualDesktopManager.cpp
-    src/manager/Session.cpp
-    src/ipc/Commands.cpp
-    src/ipc/Events.cpp
-    src/ipc/Queries.cpp
-    src/ipc/Notices.cpp
-    src/config/LuaApi.cpp
-)
-target_link_libraries(${PROJECT_NAME} PRIVATE vdm_core)
+if (VDM_BUILD_PLUGIN)
+    # Plugin source files
+    add_library(${PROJECT_NAME} MODULE
+        src/main.cpp
+        src/hypr/HyprlandUtils.cpp
+        src/log/LoggerFacade.cpp
+        src/manager/VirtualDesktopManager.cpp
+        src/manager/Session.cpp
+        src/ipc/Commands.cpp
+        src/ipc/Events.cpp
+        src/ipc/Queries.cpp
+        src/ipc/Notices.cpp
+        src/config/LuaApi.cpp
+    )
+    target_link_libraries(${PROJECT_NAME} PRIVATE vdm_core)
 
-# A plugin is a MODULE: undefined symbols are allowed (Hyprland provides its own at load
-# time), so a missing definition of ours would only show up as a failed dlopen inside
-# Hyprland. Fail the build instead.
-add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
-    COMMAND sh -c "if nm -C --undefined-only \"$<TARGET_FILE:${PROJECT_NAME}>\" | grep -E ' (VDM|AppLog)::'; then echo 'undefined plugin symbols (see above)' >&2; exit 1; fi"
-    VERBATIM
-)
+    # A plugin is a MODULE: undefined symbols are allowed (Hyprland provides its own at load
+    # time), so a missing definition of ours would only show up as a failed dlopen inside
+    # Hyprland. Fail the build instead.
+    add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
+        COMMAND sh -c "if nm -C --undefined-only \"$<TARGET_FILE:${PROJECT_NAME}>\" | grep -E ' (VDM|AppLog)::'; then echo 'undefined plugin symbols (see above)' >&2; exit 1; fi"
+        VERBATIM
+    )
 
-# Wire up clang-tidy if enabled (set on target, not globally, to avoid
-# running it on FetchContent or other auto-generated targets).
-if (ENABLE_CLANG_TIDY)
-    set_target_properties(${PROJECT_NAME} vdm_core PROPERTIES
-        CXX_CLANG_TIDY "${CLANG_TIDY_CMD}"
+    # Wire up clang-tidy if enabled (set on target, not globally, to avoid
+    # running it on FetchContent or other auto-generated targets).
+    if (ENABLE_CLANG_TIDY)
+        set_target_properties(${PROJECT_NAME} vdm_core PROPERTIES
+            CXX_CLANG_TIDY "${CLANG_TIDY_CMD}"
+        )
+    endif()
+
+    # Compiler flags
+    target_compile_options(${PROJECT_NAME} PRIVATE
+        -Wall
+        -Wextra
+        -g
+    )
+
+    # GCC emits inline variables and function-local statics (our singletons) as
+    # STB_GNU_UNIQUE symbols, which make dlclose() a no-op: `hyprctl plugin unload`
+    # would leave the old code and state mapped, and a reload would reuse them.
+    # Hyprland's plugin docs require this flag for GCC builds.
+    if (CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+        target_compile_options(${PROJECT_NAME} PRIVATE -fno-gnu-unique)
+    endif()
+
+    # Include directories (our own headers)
+    target_include_directories(${PROJECT_NAME} PRIVATE
+        ${CMAKE_SOURCE_DIR}/include
+    )
+
+    # System include directories (suppress warnings from external headers)
+    target_include_directories(${PROJECT_NAME} SYSTEM PRIVATE
+        ${HYPRLAND_INCLUDE_DIRS}
+        ${HYPRUTILS_INCLUDE_DIRS}
+        ${DRM_INCLUDE_DIRS}
+        /usr/include/hyprland/protocols
+        /usr/include/hyprland/wlroots
+        /usr/include/pixman-1
+    )
+
+    # Link options
+    target_link_libraries(${PROJECT_NAME} PRIVATE
+        ${HYPRLAND_LIBRARIES}
+        ${HYPRUTILS_LINK_LIBRARIES}
     )
 endif()
-
-# Compiler flags
-target_compile_options(${PROJECT_NAME} PRIVATE
-    -Wall
-    -Wextra
-    -g
-)
-
-# GCC emits inline variables and function-local statics (our singletons) as
-# STB_GNU_UNIQUE symbols, which make dlclose() a no-op: `hyprctl plugin unload`
-# would leave the old code and state mapped, and a reload would reuse them.
-# Hyprland's plugin docs require this flag for GCC builds.
-if (CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
-    target_compile_options(${PROJECT_NAME} PRIVATE -fno-gnu-unique)
-endif()
-
-# Include directories (our own headers)
-target_include_directories(${PROJECT_NAME} PRIVATE
-    ${CMAKE_SOURCE_DIR}/include
-)
-
-# System include directories (suppress warnings from external headers)
-target_include_directories(${PROJECT_NAME} SYSTEM PRIVATE
-    ${HYPRLAND_INCLUDE_DIRS}
-    ${HYPRUTILS_INCLUDE_DIRS}
-    ${DRM_INCLUDE_DIRS}
-    /usr/include/hyprland/protocols
-    /usr/include/hyprland/wlroots
-    /usr/include/pixman-1
-)
-
-# Link options
-target_link_libraries(${PROJECT_NAME} PRIVATE
-    ${HYPRLAND_LIBRARIES}
-    ${HYPRUTILS_LINK_LIBRARIES}
-)
 
 # Unit tests for the pure logic (needs GoogleTest). Run with `ctest` or `just unit`.
 option(VDM_BUILD_TESTS "Build the unit tests" ON)
@@ -160,7 +167,11 @@ if (VDM_BUILD_TESTS)
     endif()
 endif()
 
-# Installation
-install(TARGETS ${PROJECT_NAME}
-    LIBRARY DESTINATION $ENV{HOME}/.config/hypr/plugins
-)
+# Installation: by default where `just install` puts it, for one user; a package sets
+# -DVDM_INSTALL_DIR=/usr/lib/hyprland-vdm.
+set(VDM_INSTALL_DIR "$ENV{HOME}/.config/hypr/plugins" CACHE PATH "Where the plugin is installed")
+if (VDM_BUILD_PLUGIN)
+    install(TARGETS ${PROJECT_NAME}
+        LIBRARY DESTINATION ${VDM_INSTALL_DIR}
+    )
+endif()

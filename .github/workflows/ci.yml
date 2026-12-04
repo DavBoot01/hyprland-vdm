@@ -1,0 +1,43 @@
+# Build and unit tests on GitHub's runners, in an Arch Linux container (Hyprland, Lua 5.5 and
+# GoogleTest as the plugin's users have them). The plugin itself is built only when Arch ships the
+# Hyprland version it targets; otherwise the pure core and its tests still run.
+name: ci
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    steps:
+      - name: Dependencies
+        run: |
+          pacman -Syu --noconfirm --needed base-devel cmake pkgconf git lua nlohmann-json gtest hyprland
+      - uses: actions/checkout@v4
+      - name: Hyprland version
+        id: hypr
+        run: |
+          version=$(pacman -Q hyprland | awk '{print $2}')
+          echo "Hyprland $version"
+          case "$version" in
+            0.57.*) echo "plugin=ON" >>"$GITHUB_OUTPUT" ;;
+            *) echo "plugin=OFF" >>"$GITHUB_OUTPUT"
+               echo "::warning::Arch ships Hyprland $version, the plugin targets 0.57: only the core is built" ;;
+          esac
+      - name: Configure
+        run: cmake -B build -DVDM_BUILD_PLUGIN=${{ steps.hypr.outputs.plugin }}
+      - name: Build
+        run: cmake --build build -j"$(nproc)"
+      - name: Unit tests
+        run: ctest --test-dir build --output-on-failure
+      - name: JSON schemas parse
+        run: |
+          pacman -S --noconfirm --needed jq
+          for f in docs/schema/*.json; do jq empty "$f"; done
