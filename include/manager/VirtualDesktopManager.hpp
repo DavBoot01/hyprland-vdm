@@ -312,6 +312,17 @@ private:
     /** @brief Desktops as [{index, name}], for vdm.desktops. */
     nlohmann::json desktopList() const;
 
+public:
+    /** @brief Every managed output's wallpaper, as vdm.wallpapers lists it:
+     *         [{connector, output, desktop, wallpaper}] (v0.9). */
+    nlohmann::json wallpaperList() const;
+
+private:
+    /** @brief Posts vdm.wallpapers when an output's wallpaper is not the one last posted. */
+    void postWallpapersIfChanged();
+    /// The list last posted with vdm.wallpapers (null: none yet since load).
+    nlohmann::json m_lastWallpapers;
+
     /** @brief Posts vdm.desktops: the list, count, cause and the desktop concerned. */
     void postDesktops(std::string_view cause, std::optional<int> desktop) const;
 
