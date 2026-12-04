@@ -109,6 +109,7 @@ void CVirtualDesktopManager::initialize() {
     m_plugListeners = m_hypr->onOutputsPlugged(
         [this](const std::string &connector) { onOutputConnected(connector); },
         [this](const std::string &) {
+            endLayoutEditing(true);
             // Before the first setup, outputs coming and going are Hyprland starting, not a
             // change: a forced profile restored from the session stays.
             if (!m_model.slots().empty())
@@ -202,6 +203,8 @@ void CVirtualDesktopManager::applyConfig() {
 
     // Hyprland dropped every window rule before the parse: the sync installs them again.
     m_appRulesStale = true;
+    // A reload ends the editing of the layout: the normal way after pasting a capture.
+    endLayoutEditing(false);
     applySelection();
     syncFromHyprland();
     checkOutputOverrides();
@@ -233,8 +236,10 @@ void CVirtualDesktopManager::applySelection() {
         if (changed) {
             const auto name = selection->profile.value_or("");
             const auto kind = std::string(matchKindName(selection->kind));
-            Events::post("profile",
-                         {{"name", name}, {"kind", kind}, {"forced", selection->forced}});
+            Events::post("profile", {{"name", name},
+                                     {"kind", kind},
+                                     {"forced", selection->forced},
+                                     {"editing", m_editingLayout}});
             m_hypr->emitLuaEvent("vdm.profile.applied", {name, kind});
             if (m_defaults.notify) {
                 std::string unknown;
@@ -260,7 +265,8 @@ void CVirtualDesktopManager::applySelection() {
 }
 
 void CVirtualDesktopManager::checkOutputOverrides() {
-    if (!m_selection)
+    // While the displays are arranged by hand, outputs are elsewhere on purpose.
+    if (!m_selection || m_editingLayout)
         return;
     // The plugin cannot read the output-management state (Hyprland does not export it), so it
     // compares where the outputs are with where its rules put them, once they are applied.
@@ -312,6 +318,10 @@ std::vector<std::pair<std::string, bool>> CVirtualDesktopManager::getProfileChoi
 }
 
 Result<void> CVirtualDesktopManager::useProfile(const std::string &name) {
+    if (m_editingLayout)
+        return fail(eErrorCode::NotApplicable,
+                    "the displays are being arranged by hand: capture and reload, or run "
+                    "'vdctl layout cancel' first");
     if (name == "auto") {
         m_forcedProfile.reset();
     } else {
@@ -332,6 +342,7 @@ Result<void> CVirtualDesktopManager::useProfile(const std::string &name) {
 }
 
 void CVirtualDesktopManager::onOutputConnected(const std::string &connector) {
+    endLayoutEditing(true);
     if (!m_model.slots().empty())
         m_forcedProfile.reset(); // a change of the connected displays ends the forcing
     restartDebounce();
@@ -387,6 +398,7 @@ void CVirtualDesktopManager::onLidChanged() {
     Events::post("lid", {{"closed", closed}, {"source", lid->source}});
     m_hypr->emitLuaEvent("vdm.lid.changed", {closed});
     // Like a change of the connected displays: the forcing ends, selection after the debounce.
+    endLayoutEditing(true);
     m_forcedProfile.reset();
     restartDebounce();
 }
@@ -404,6 +416,79 @@ Result<void> CVirtualDesktopManager::setLid(const std::string &state) {
     onLidChanged();
     scheduleSessionWrite();
     return {};
+}
+
+Result<void> CVirtualDesktopManager::layoutAction(const std::string &action) {
+    if (action == "edit") {
+        if (!m_selection)
+            return fail(eErrorCode::NotApplicable,
+                        "no outputs or profiles declared: Hyprland's monitor configuration "
+                        "applies, the plugin has nothing to suspend");
+        if (m_editingLayout)
+            return {};
+        m_editingLayout = true;
+        AppLog::logInfo("layout: arranged by hand, selection suspended");
+        postProfileEvent();
+        if (m_defaults.notify)
+            Notices::notify(Notices::eLevel::Info, "layout_editing",
+                            "Display layout: editing. Arrange the displays, then run 'hyprctl "
+                            "vdprofile capture <name>'");
+        return {};
+    }
+    if (action == "cancel") {
+        if (!m_editingLayout)
+            return fail(eErrorCode::NotApplicable,
+                        "the displays are not being arranged (vdctl layout edit)");
+        endLayoutEditing(false);
+        applySelection();
+        syncFromHyprland();
+        showGroups();
+        checkOutputOverrides();
+        flushQueue();
+        return {};
+    }
+    return fail(eErrorCode::BadArgument,
+                std::format("layout: '{}' is not edit or cancel", action));
+}
+
+void CVirtualDesktopManager::endLayoutEditing(bool cancelled) {
+    if (!m_editingLayout)
+        return;
+    m_editingLayout = false;
+    AppLog::logInfo(std::format("layout: editing {}", cancelled ? "cancelled" : "ended"));
+    if (cancelled)
+        Notices::notify(Notices::eLevel::Info, "layout_edit_cancelled",
+                        "Display layout: editing cancelled, the connected displays changed");
+    postProfileEvent();
+}
+
+void CVirtualDesktopManager::postProfileEvent() {
+    if (!m_selection)
+        return;
+    Events::post("profile", {{"name", m_selection->profile.value_or("")},
+                             {"kind", std::string(matchKindName(m_selection->kind))},
+                             {"forced", m_selection->forced},
+                             {"editing", m_editingLayout}});
+}
+
+SCapture CVirtualDesktopManager::captureLayout(const std::string &name) const {
+    SCaptureInput input{name, {}, m_outputDecls, m_profileDecls, lidClosed()};
+    for (const auto &o : m_hypr->getConnectedOutputs()) {
+        SCapturedOutput c;
+        c.identity = {o.connector, o.make, o.model, o.serial, o.preferredWidth, o.preferredHeight};
+        c.enabled = o.enabled;
+        c.pixelWidth = o.pixelWidth;
+        c.pixelHeight = o.pixelHeight;
+        c.refresh = o.refresh;
+        c.preferredRefresh = o.preferredRefresh;
+        c.scale = o.scale;
+        c.transform = o.transform;
+        c.vrr = o.vrr;
+        c.position = {o.x, o.y};
+        c.mirrorOf = o.mirrorOf;
+        input.outputs.push_back(std::move(c));
+    }
+    return capture(input);
 }
 
 void CVirtualDesktopManager::restartDebounce() {
@@ -1382,6 +1467,8 @@ Result<void> CVirtualDesktopManager::execute(const SVdctlCommand &command) {
                 return setLid(c.state);
             } else if constexpr (std::is_same_v<T, SSessionCommand>) {
                 return sessionAction(c.action);
+            } else if constexpr (std::is_same_v<T, SLayoutCommand>) {
+                return layoutAction(c.action);
             } else {
                 return applyRules(c.window);
             }
@@ -1395,7 +1482,8 @@ Result<bool> CVirtualDesktopManager::submit(const SVdctlCommand &command) {
     // The lid only changes state and restarts the debounce: like the switch itself, it is
     // never queued, so closing and opening within the debounce changes nothing.
     if (std::holds_alternative<SLidCommand>(command) ||
-        std::holds_alternative<SSessionCommand>(command)) {
+        std::holds_alternative<SSessionCommand>(command) ||
+        std::holds_alternative<SLayoutCommand>(command)) {
         if (auto result = execute(command); !result)
             return std::unexpected(result.error());
         return false;

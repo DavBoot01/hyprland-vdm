@@ -301,7 +301,16 @@ public:
         std::string connector;
         std::string make, model, serial;
         int preferredWidth = 0, preferredHeight = 0;
+        std::optional<double> preferredRefresh; ///< Hz, of the preferred mode.
         bool enabled = false;
+        // The current state, as `hyprctl monitors` shows it (docs/design.md, Capturing a layout).
+        int pixelWidth = 0, pixelHeight = 0; ///< Of the current mode.
+        double refresh = 0;                  ///< Hz.
+        double scale = 1;                    ///< The float Hyprland uses, in its shortest form.
+        int transform = 0;
+        bool vrr = false; ///< Adaptive sync on now.
+        int x = 0, y = 0; ///< Logical position.
+        std::optional<std::string> mirrorOf; ///< Connector it mirrors.
     };
 
     /** @brief Every connected display. */
