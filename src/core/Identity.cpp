@@ -38,9 +38,6 @@ std::optional<std::string> SIdentities::connectorOf(std::string_view declaration
     return std::nullopt;
 }
 
-namespace {
-
-/** @brief A Lua string literal. */
 std::string luaQuote(std::string_view text) {
     std::string out = "\"";
     for (const char c : text) {
@@ -54,8 +51,6 @@ std::string luaQuote(std::string_view text) {
     }
     return out + "\"";
 }
-
-} // namespace
 
 std::string identifyLine(const SConnectedOutput &output, const std::optional<std::string> &name) {
     std::string id = name.value_or("");

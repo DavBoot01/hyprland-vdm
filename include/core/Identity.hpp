@@ -42,6 +42,9 @@ bool selects(const SOutputDecl &declaration, const SConnectedOutput &output);
 /** @brief Rank of a declaration: connector 4, then the number of EDID fields given. */
 int specificity(const SOutputDecl &declaration);
 
+/** @brief A Lua string literal: quotes and backslashes escaped, newlines as \n. */
+std::string luaQuote(std::string_view text);
+
 /**
  * @brief A ready-to-paste `vdm.output(...)` line for @p output: EDID selector with the
  *        non-empty fields, or connector selector when make, model and serial are all empty.

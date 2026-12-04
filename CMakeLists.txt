@@ -56,6 +56,7 @@ add_library(vdm_core STATIC
     src/core/Homes.cpp
     src/core/Session.cpp
     src/core/Places.cpp
+    src/core/Capture.cpp
     src/config/LuaReader.cpp
 )
 target_include_directories(vdm_core PUBLIC ${CMAKE_SOURCE_DIR}/include)
@@ -156,6 +157,7 @@ if (VDM_BUILD_TESTS)
             tests/unit/HomesTest.cpp
             tests/unit/SessionTest.cpp
             tests/unit/PlacesTest.cpp
+            tests/unit/CaptureTest.cpp
         )
         target_link_libraries(vdm_unit_tests PRIVATE vdm_core GTest::gtest_main)
         target_compile_definitions(vdm_unit_tests PRIVATE
