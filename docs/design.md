@@ -862,7 +862,7 @@ Capturing does not require the mode: `vdprofile capture` reads the outputs as th
 Each profile entry names the display's declaration and gives:
 
 - `position`, always explicit (`"XxY"`), in logical pixels as Hyprland reports it;
-- `mode`, `scale`, `transform` and `vrr` only where the current value differs from the declaration's, so that a profile does not repeat what the declaration already says;
+- `mode`, `scale`, `transform` and `vrr` only where the current value differs from the declaration's, so that a profile does not repeat what the declaration already says. Two cases cannot be compared and are always written: a declaration with `scale = "auto"` (the plugin cannot know which scale auto picks), and a mode `highres` or `highrr`; a mode `preferred` is left out only when the current mode is the display's preferred one;
 - `disabled = true` for a connected display that is off;
 - `mirror_of` for a display that mirrors another, naming the other's declaration.
 
@@ -880,13 +880,13 @@ Modes are printed with the refresh rate to two decimals, as Hyprland lists them 
 - a display is recognised by a declaration that other connected displays also match (twins without serial): the captured profile is ambiguous;
 - a display reports no EDID data and gets a `connector` selector: it is recognised only on that port.
 
-An example, at the home desk with the panel turned off and the two monitors swapped with wdisplays:
+An example, at the home desk with the panel turned off and the two monitors swapped with wdisplays (`home_1` and `home_2` are declared without a scale, so it is written):
 
 ```lua
 -- replaces profile "home"
 vdm.profile("home", { outputs = {
-    { output = "home_2",   position = "0x0" },
-    { output = "home_1",   position = "2560x0" },
+    { output = "home_2", position = "0x0", scale = 1 },
+    { output = "home_1", position = "2560x0", scale = 1 },
     { output = "embedded", disabled = true },
 }, extra = { action = "mirror", mirror_of = "home_1" } })
 ```
