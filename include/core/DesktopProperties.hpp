@@ -77,6 +77,14 @@ std::string expandHome(std::string_view path, std::string_view home);
 /** @brief The JSON object of the fields that are set (gaps as [top, right, bottom, left]). */
 std::string propertiesJson(const SDesktopProperties &properties);
 
+/**
+ * @brief Reads a JSON object of properties, as propertiesJson writes it and as vdctl takes
+ *        it: gaps as a non-negative integer, a string ("0 8") or [top, right, bottom, left];
+ *        layout_opts values strings, booleans or numbers. Unknown fields are errors.
+ * @return The properties, or a message ("field 'gaps_in': …").
+ */
+std::expected<SDesktopProperties, std::string> propertiesFromJson(std::string_view text);
+
 /** @brief A desktop's properties set at runtime, and whether they hide the configured ones. */
 struct SRuntimeProperties {
     SDesktopProperties properties;

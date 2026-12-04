@@ -3,6 +3,7 @@
 #include "core/JsonUtils.hpp"
 
 #include <algorithm>
+#include <nlohmann/json.hpp>
 #include <charconv>
 #include <format>
 #include <ranges>
@@ -171,6 +172,66 @@ std::string propertiesJson(const SDesktopProperties &properties) {
     for (size_t i = 0; i < fields.size(); ++i)
         out += (i ? "," : "") + fields[i];
     return out + "}";
+}
+
+std::expected<SDesktopProperties, std::string> propertiesFromJson(std::string_view text) {
+    using json = nlohmann::json;
+    const json j = json::parse(text, nullptr, false);
+    if (j.is_discarded() || !j.is_object())
+        return std::unexpected(std::string("not a JSON object"));
+    SDesktopProperties p;
+    const auto wrong = [](std::string_view key, std::string_view what) {
+        return std::unexpected(std::format("field '{}' must be {}", key, what));
+    };
+    for (const auto &[key, v] : j.items()) {
+        if (key == "layout" || key == "wallpaper") {
+            if (!v.is_string())
+                return wrong(key, "a string");
+            (key == "layout" ? p.layout : p.wallpaper) = v.get<std::string>();
+        } else if (key == "layout_opts") {
+            if (!v.is_object())
+                return wrong(key, "an object");
+            auto &opts = p.layoutOpts.emplace();
+            for (const auto &[name, o] : v.items()) {
+                if (o.is_string())
+                    opts[name] = o.get<std::string>();
+                else if (o.is_boolean() || o.is_number())
+                    opts[name] = o.dump();
+                else
+                    return wrong("layout_opts." + name, "a string, boolean or number");
+            }
+        } else if (key == "gaps_in" || key == "gaps_out") {
+            auto &field = key == "gaps_in" ? p.gapsIn : p.gapsOut;
+            if (v.is_number_integer() && v.get<int>() >= 0) {
+                const int g = v.get<int>();
+                field = SGaps{g, g, g, g};
+            } else if (v.is_string()) {
+                const auto gaps = parseGaps(v.get<std::string>());
+                if (!gaps)
+                    return std::unexpected(std::format("field '{}': {}", key, gaps.error()));
+                field = *gaps;
+            } else if (v.is_array() && v.size() == 4 &&
+                       std::ranges::all_of(v, [](const json &n) {
+                           return n.is_number_integer() && n.get<int>() >= 0;
+                       })) {
+                field = SGaps{v[0].get<int>(), v[1].get<int>(), v[2].get<int>(), v[3].get<int>()};
+            } else {
+                return wrong(key, "a non-negative integer, a string or four integers");
+            }
+        } else if (key == "border_size") {
+            if (!v.is_number_integer())
+                return wrong(key, "an integer");
+            p.borderSize = v.get<int>();
+        } else if (key == "no_rounding" || key == "no_shadow" || key == "decorate") {
+            if (!v.is_boolean())
+                return wrong(key, "a boolean");
+            (key == "no_rounding" ? p.noRounding : key == "no_shadow" ? p.noShadow : p.decorate) =
+                v.get<bool>();
+        } else {
+            return std::unexpected(std::format("no property '{}'", key));
+        }
+    }
+    return p;
 }
 
 SDesktopProperties resolveProperties(const SDesktopProperties &defaults,

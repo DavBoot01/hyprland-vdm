@@ -18,6 +18,13 @@ SSession sample() {
     s.plugin = "0.7.0";
     s.count = 6;
     s.names = {{4, "Notes"}, {6, ""}};
+    SDesktopProperties p;
+    p.layout = "master";
+    p.layoutOpts = std::map<std::string, std::string>{{"orientation", "left"}};
+    p.gapsOut = SGaps{0, 8, 0, 8};
+    p.noShadow = false;
+    p.wallpaper = "/w/two.jpg";
+    s.properties = {{2, {p, false}}, {5, {SDesktopProperties{}, true}}};
     s.groups = {{"main", 3, 2}, {"side", 1, std::nullopt}};
     s.forcedProfile = "home";
     s.lidClosed = true;
@@ -173,4 +180,15 @@ TEST(Session, PlanDesktopsWithinBounds) {
     const auto fixed = Session::planDesktops(s, 4, 5, 5, false, {"main"});
     EXPECT_EQ(fixed.count, 5) << "a fixed count is the configuration's";
     EXPECT_EQ(fixed.groups[0].active, 4);
+}
+
+TEST(Session, PropertiesAreKeptForDesktopsThatStay) {
+    auto s = sample();
+    const auto plan = Session::planDesktops(s, 3, 3, 4, true, {"main"});
+    EXPECT_EQ(plan.properties.size(), 1U) << "desktop 5 is beyond the maximum";
+    EXPECT_EQ(plan.properties.at(2), s.properties.at(2));
+    EXPECT_NE(Session::fromJson(R"({"format":1,"desktops":{"properties":{"2":{"set":{"colour":1}}}}})")
+                  .error()
+                  .find("no property 'colour'"),
+              std::string::npos);
 }
