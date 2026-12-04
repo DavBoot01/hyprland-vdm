@@ -735,8 +735,21 @@ std::vector<CHyprlandUtils::ConnectedOutput> CHyprlandUtils::getConnectedOutputs
         if (const auto mode = monitor->m_output->preferredMode()) {
             info.preferredWidth = static_cast<int>(mode->pixelSize.x);
             info.preferredHeight = static_cast<int>(mode->pixelSize.y);
+            if (mode->refreshRate > 0)
+                info.preferredRefresh = mode->refreshRate / 1000.0;
         }
         info.enabled = monitor->m_enabled;
+        info.pixelWidth = static_cast<int>(monitor->m_pixelSize.x);
+        info.pixelHeight = static_cast<int>(monitor->m_pixelSize.y);
+        info.refresh = monitor->m_refreshRate;
+        // The shortest form of the float reads back as the same float in a rule.
+        info.scale = std::stod(std::format("{}", monitor->m_scale));
+        info.transform = static_cast<int>(monitor->m_transform);
+        info.vrr = monitor->m_output->state && monitor->m_output->state->state().adaptiveSync;
+        info.x = static_cast<int>(monitor->m_position.x);
+        info.y = static_cast<int>(monitor->m_position.y);
+        if (const auto mirrored = monitor->m_mirrorOf.lock())
+            info.mirrorOf = mirrored->m_name;
         out.push_back(std::move(info));
     }
     return out;

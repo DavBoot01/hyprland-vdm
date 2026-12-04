@@ -6,6 +6,7 @@
  */
 
 #include "core/AppRules.hpp"
+#include "core/Capture.hpp"
 #include "core/Commands.hpp"
 #include "core/DesktopModel.hpp"
 #include "core/DesktopsConfig.hpp"
@@ -90,6 +91,19 @@ public:
 
     /** @brief Whether the plugin counts the lid as closed now (false without a lid output). */
     bool lidClosed() const;
+
+    /**
+     * @brief vdctl layout (docs/design.md, Capturing a layout): "edit" suspends selection and
+     *        the override warning while the user arranges the displays with other tools;
+     *        "cancel" ends it and applies the selection again.
+     */
+    Result<void> layoutAction(const std::string &action);
+
+    /** @brief Whether the displays are being arranged by hand (vdctl layout edit). */
+    bool editingLayout() const { return m_editingLayout; }
+
+    /** @brief vdprofile capture: the profile @p name for the displays as they are now. */
+    SCapture captureLayout(const std::string &name) const;
 
     /** @brief Settings in effect (vdm.desktops or the defaults). */
     const SDesktopsConfig &getConfig() const { return m_model.config(); }
@@ -421,6 +435,18 @@ private:
 
     /** @brief vdctl lid / vdm.lid: "closed", "open", or "auto" (back to the device). */
     Result<void> setLid(const std::string &state);
+
+    // Arranging the displays by hand (docs/design.md, Capturing a layout).
+    bool m_editingLayout = false;
+
+    /**
+     * @brief Ends the editing mode, if on, without applying anything: the caller selects.
+     * @param cancelled the connected set or the lid changed: says so with a notice.
+     */
+    void endLayoutEditing(bool cancelled);
+
+    /** @brief The vdm.profile event for the current selection and editing state. */
+    void postProfileEvent();
 
     // Windows back on their display (docs/design.md, Docking).
     CHomeBook m_homes;

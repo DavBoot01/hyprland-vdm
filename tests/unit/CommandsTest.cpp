@@ -56,6 +56,15 @@ TEST(Vdctl, Session) {
     EXPECT_NE(error(R"({"op":"session"})").find("action"), std::string::npos);
 }
 
+TEST(Vdctl, Layout) {
+    EXPECT_EQ(parsed<SLayoutCommand>("layout edit").action, "edit");
+    EXPECT_EQ(parsed<SLayoutCommand>(R"({"op":"layout","action":"cancel"})").action, "cancel");
+    EXPECT_NE(error("layout").find("usage"), std::string::npos);
+    EXPECT_NE(error("layout done").find("not edit or cancel"), std::string::npos);
+    EXPECT_NE(error(R"({"op":"layout","action":"edit","x":1})").find("unknown field"),
+              std::string::npos);
+}
+
 TEST(Vdctl, MoveWords) {
     auto m = parsed<SMoveCommand>("move 3 window=0x55d1 slot=1 x=10 y=20.5 follow").request;
     EXPECT_EQ(m.desktop, 3);
