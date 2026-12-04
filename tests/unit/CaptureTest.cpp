@@ -274,6 +274,19 @@ TEST(Capture, ClosedLidLeavesThePanelOut) {
     EXPECT_EQ(c.lines.front(), "-- the lid is closed: embedded is left out of the profile");
     EXPECT_EQ(text(c).find("\"embedded\""), std::string::npos) << text(c);
 
+    // Re-capturing a profile that lists the panel: with the lid closed nothing is known of
+    // the panel, so its entry stays as it was, at its place (here last, disabled).
+    c = run("home", {embedded(), home(1, "DP-4", {2560, 0}), home(2, "DP-3", {0, 0})}, true, decls);
+    EXPECT_EQ(text(c), "-- the lid is closed: embedded keeps its entry of profile \"home\"\n"
+                       "-- replaces profile \"home\"\n"
+                       "vdm.profile(\"home\", { outputs = {\n"
+                       "    { output = \"home_2\", position = \"0x0\" },\n"
+                       "    { output = \"home_1\", position = \"2560x0\" },\n"
+                       "    { output = \"embedded\", disabled = true },\n"
+                       "}, extra = { action = \"mirror\", mirror_of = \"home_1\" } })\n");
+    const auto parsed = paste(c, decls);
+    EXPECT_TRUE(parsed.errors.empty());
+
     // Alone, the panel stays (as selection keeps it).
     c = run("alone2", {embedded()}, true, decls);
     EXPECT_NE(text(c).find("\"embedded\""), std::string::npos) << text(c);

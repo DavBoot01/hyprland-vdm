@@ -870,7 +870,7 @@ The entries are ordered from left to right: the enabled, non-mirroring displays 
 
 Modes are printed with the refresh rate to two decimals, as Hyprland lists them (`2560x1440@59.95`), so that the rule picks the same mode again; scales in the shortest form that reads back as the same number (`1.25`, `1.3333333333333333`).
 
-**With the lid closed** the laptop panel is left out of the captured profile, as selection leaves it out ([lid](#lid)), with a comment line saying so: a profile captured with the lid closed is the same as one captured with the lid open and the panel turned off by hand, without the panel.
+**With the lid closed** the laptop panel is left out of the arrangement, as selection leaves it out ([lid](#lid)): nothing is known of where it would go. When the captured profile replaces one that lists the panel, the panel's entry is kept as it was, at its place in the order, so that the profile still works with the lid open; otherwise the panel is left out. A comment line says which.
 
 **Groups, static outputs and extras.** A layout says nothing about desktop groups. When `name` is a declared profile, the entries keep the `group` and `static` of that profile's entries for the same declaration, and the profile keeps its `extra`; the text then starts with a comment saying it replaces that profile. Otherwise every output is in group `main` and no `extra` is written.
 

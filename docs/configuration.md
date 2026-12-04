@@ -266,7 +266,7 @@ vdm.profile("home", { outputs = {
 }, extra = { action = "mirror", mirror_of = "home_1" } })
 ```
 
-With the lid closed the laptop panel is left out of the captured profile, as profile selection leaves it out. A declaration with `scale = "auto"` gets the scale written in every captured entry, because the plugin cannot tell which scale auto picks.
+With the lid closed the laptop panel is left out of the arrangement, as profile selection leaves it out: re-capturing a profile that lists the panel keeps the panel's entry as it was, so the profile still works with the lid open. A declaration with `scale = "auto"` gets the scale written in every captured entry, because the plugin cannot tell which scale auto picks.
 
 ### Migrating from kanshi
 

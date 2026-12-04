@@ -104,6 +104,31 @@ std::string extraTable(const SExtraPolicy &e) {
     return std::format("{{ {} }}", join(fields));
 }
 
+/** @brief A profile entry as written in the configuration, kept as it is. */
+std::string entryLine(const SProfileEntry &e) {
+    std::vector<std::string> fields{std::format("output = {}", luaQuote(e.output))};
+    if (e.position)
+        fields.push_back(std::format("position = \"{}x{}\"", e.position->x, e.position->y));
+    if (e.disabled)
+        fields.push_back("disabled = true");
+    if (e.mirrorOf)
+        fields.push_back(std::format("mirror_of = {}", luaQuote(*e.mirrorOf)));
+    if (e.mode)
+        fields.push_back(std::format("mode = {}", luaQuote(*e.mode)));
+    if (e.scale)
+        fields.push_back(*e.scale > 0 ? std::format("scale = {}", captureScale(*e.scale))
+                                      : std::string("scale = \"auto\""));
+    if (e.transform)
+        fields.push_back(std::format("transform = {}", *e.transform));
+    if (e.vrr)
+        fields.push_back(std::format("vrr = {}", *e.vrr));
+    if (e.isStatic)
+        fields.push_back("static = true");
+    else if (e.group != "main")
+        fields.push_back(std::format("group = {}", luaQuote(e.group)));
+    return std::format("    {{ {} }},", join(fields));
+}
+
 /** @brief A name for a new declaration: after the connector, made unique. */
 std::string newDeclarationName(const SConnectedOutput &o, const std::set<std::string> &taken) {
     std::string base;
@@ -144,15 +169,14 @@ SCapture capture(const SCaptureInput &input) {
     for (const auto &o : input.outputs)
         connected.push_back(o.identity);
     auto profiles = input.profiles;
-    std::optional<std::string> lidLeftOut;
+    std::optional<std::string> lidLeftOut, lidDeclaration;
     if (input.lidClosed) {
         auto reduced = reduceForClosedLid(connected, input.declarations, input.profiles);
         if (reduced.connector) {
             lidLeftOut = reduced.connector;
+            lidDeclaration = reduced.declaration;
             connected = std::move(reduced.connected);
             profiles = std::move(reduced.profiles);
-            comments.push_back(std::format("-- the lid is closed: {} is left out of the profile",
-                                           *reduced.declaration));
         }
     }
     std::vector<const SCapturedOutput *> outputs;
@@ -241,6 +265,23 @@ SCapture capture(const SCaptureInput &input) {
             }
         }
         entries.push_back(std::format("    {{ {} }},", join(fields)));
+    }
+
+    // With the lid closed nothing is known of the panel: a profile being replaced keeps the
+    // panel's entry as it was, at its place in the order.
+    if (lidDeclaration) {
+        const auto *kept = entryOf(*lidDeclaration);
+        if (kept) {
+            const auto index = static_cast<size_t>(std::distance(
+                existing->outputs.data(), static_cast<const SProfileEntry *>(kept)));
+            entries.insert(entries.begin() + static_cast<long>(std::min(index, entries.size())),
+                           entryLine(*kept));
+            comments.push_back(std::format("-- the lid is closed: {} keeps its entry of profile {}",
+                                           *lidDeclaration, luaQuote(input.name)));
+        } else {
+            comments.push_back(
+                std::format("-- the lid is closed: {} is left out of the profile", *lidDeclaration));
+        }
     }
 
     // An earlier profile matching exactly the same displays would win over this one.
