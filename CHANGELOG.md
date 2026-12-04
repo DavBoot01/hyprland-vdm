@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.8.0 — 2026-12-04
+
+Capturing a layout: arrange the displays of a desk with any tool and get the profile to paste.
+
+- `vdctl layout edit` (`vdm.layout("edit")`) suspends the plugin's handling of the displays: no selection, `vdctl profile` refused, no `output_management_override` warning. Arrange the displays with wdisplays, wlr-randr or `hyprctl eval 'hl.monitor{…}'` (nwg-displays does not work with a Lua configuration). A configuration reload ends the editing, `vdctl layout cancel` puts the displays back to the profile, and connecting or disconnecting a display or the lid cancels it with a notice (`layout_edit_cancelled`).
+- `hyprctl vdprofile capture <name>` (`vdm.capture(name)`) prints a `vdm.output(...)` line for every display no declaration recognises and the `vdm.profile(<name>, …)` block for the displays as they are: positions, the mode, scale, transform and vrr that differ from the declarations (always with scale `auto`), displays turned off and mirroring, slots from left to right. Re-capturing an existing profile keeps its groups, static outputs and `extra`. With the lid closed the panel is left out. Warnings as comments: an earlier profile matching the same displays exactly, identical displays without serial, displays without EDID data. Pasting the text and reloading selects the profile with no modeset.
+- `vdprofile.editing`, `editing` in the `vdm.profile` event (also posted when the editing starts or ends), the `layout_editing` notice.
+- All additions within API version 1; schemas updated (`vdctl`, `events`) and a new `vdprofile` schema (state, `identify`, `capture`). The test image has wlr-randr.
+
 ## v0.7.1 — 2026-12-04
 
 Two event fixes, an Arch Linux package and continuous integration.
