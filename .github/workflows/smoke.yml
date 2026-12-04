@@ -1,0 +1,46 @@
+# End-to-end smoke tests in nested Hyprland instances, on a self-hosted runner (labels self-hosted,
+# hyprland) with podman and a GPU: GitHub's runners have neither a GPU nor a Wayland session. Each job
+# runs in the vdm-smoke container (dbg/runner), under a headless parent compositor, with the checkout
+# mounted read-only: see dbg/runner/README.md.
+#
+# The repository is public, and a self-hosted runner must never run code from a fork. This workflow is
+# therefore not triggered by pull_request (a fork could change it), only by pushes to this repository
+# and by hand. It runs only where the repository variable SMOKE_RUNNER is "true", so that without a
+# runner registered nothing waits in the queue.
+name: smoke
+
+on:
+  push:
+    branches: ["**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: smoke-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  smoke:
+    if: vars.SMOKE_RUNNER == 'true'
+    runs-on: [self-hosted, hyprland]
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      max-parallel: 1 # one nested Hyprland at a time on the runner
+      matrix:
+        flags: ["", "-r", "-w", "-r -w", "-p"]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Smoke ${{ matrix.flags }}
+        env:
+          VDM_SMOKE_OUT: ${{ runner.temp }}/vdm-smoke
+        run: dbg/runner/run.sh ${{ matrix.flags }}
+      - name: Logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: smoke-logs-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/vdm-smoke/
+          if-no-files-found: ignore

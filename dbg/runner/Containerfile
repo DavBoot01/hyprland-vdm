@@ -1,0 +1,11 @@
+# Image for the smoke tests: what a nested Hyprland needs, and mutter as a headless parent compositor
+# (no screen, no seat). Build: podman build -t vdm-smoke dbg/runner
+FROM docker.io/library/archlinux:latest
+RUN pacman -Syu --noconfirm --needed \
+        base-devel cmake pkgconf git lua nlohmann-json gtest \
+        hyprland mutter mesa kitty jq socat python python-jsonschema \
+    && pacman -Scc --noconfirm
+RUN useradd -m -u 1000 runner
+USER runner
+ENV XDG_RUNTIME_DIR=/tmp/xdg
+WORKDIR /home/runner
