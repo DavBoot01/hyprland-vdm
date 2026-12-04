@@ -69,6 +69,16 @@ std::vector<std::string> validate(const SDesktopsConfig &config) {
     if (config.nameTemplate.empty())
         error("name_template", "must not be empty");
 
+    for (auto &message : validate(config.properties))
+        errors.push_back(std::move(message));
+    for (const auto &[desktop, properties] : config.desktops) {
+        if (desktop < 1 || desktop > last)
+            errors.push_back(std::format("vdm.desktop({}): the desktop must be between 1 and {}",
+                                         desktop, std::max(last, 1)));
+        for (const auto &message : validate(properties))
+            errors.push_back(std::format("vdm.desktop({}): {}", desktop, message));
+    }
+
     if (config.swipe) {
         if (config.swipe->fingers < 2)
             error("swipe.fingers", "must be at least 2");

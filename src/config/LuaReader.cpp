@@ -8,8 +8,10 @@ extern "C" {
 }
 
 #include <algorithm>
+#include <cstdlib>
 #include <format>
 #include <limits>
+#include <map>
 #include <optional>
 #include <string_view>
 
@@ -137,6 +139,101 @@ void readSwipe(CFieldReader &reader, lua_State *L, int index, SDesktopsConfig &c
         }
     });
     config.swipe = swipe;
+}
+
+/** @brief Gaps: a non-negative integer, or a string of one to four ("5 10"). */
+std::optional<SGaps> readGaps(CFieldReader &reader, lua_State *L, std::string_view field, int index) {
+    if (lua_type(L, index) == LUA_TSTRING) {
+        auto gaps = parseGaps(lua_tostring(L, index));
+        if (!gaps) {
+            reader.error(field, gaps.error());
+            return std::nullopt;
+        }
+        return *gaps;
+    }
+    const auto value = reader.integer(field, index);
+    if (!value)
+        return std::nullopt;
+    if (*value < 0) {
+        reader.error(field, "must not be negative");
+        return std::nullopt;
+    }
+    return SGaps{*value, *value, *value, *value};
+}
+
+/** @brief layout_opts: names to strings, booleans or numbers, kept as strings. */
+std::optional<std::map<std::string, std::string>> readLayoutOpts(CFieldReader &reader,
+                                                                 lua_State *L, int index) {
+    if (!lua_istable(L, index)) {
+        reader.error("layout_opts", std::format("expected a table, got {}", typeName(L, index)));
+        return std::nullopt;
+    }
+    std::map<std::string, std::string> opts;
+    bool ok = true;
+    reader.forEachField("layout_opts", index, [&](std::string_view key, int value) {
+        const auto field = std::format("layout_opts.{}", key);
+        switch (lua_type(L, value)) {
+        case LUA_TSTRING:
+            opts[std::string(key)] = lua_tostring(L, value);
+            break;
+        case LUA_TBOOLEAN:
+            opts[std::string(key)] = lua_toboolean(L, value) ? "true" : "false";
+            break;
+        case LUA_TNUMBER:
+            opts[std::string(key)] = lua_isinteger(L, value)
+                                         ? std::to_string(lua_tointeger(L, value))
+                                         : std::format("{}", lua_tonumber(L, value));
+            break;
+        default:
+            reader.error(field, std::format("expected a string, boolean or number, got {}",
+                                            typeName(L, value)));
+            ok = false;
+        }
+    });
+    if (!ok)
+        return std::nullopt;
+    return opts;
+}
+
+/**
+ * @brief Reads @p key into @p properties when it is a property field (v0.9).
+ * @return false when @p key is not one.
+ */
+bool readPropertyField(CFieldReader &reader, lua_State *L, std::string_view key, int value,
+                       SDesktopProperties &properties) {
+    if (key == "layout") {
+        if (auto v = reader.string(key, value))
+            properties.layout = std::move(*v);
+    } else if (key == "layout_opts") {
+        if (auto v = readLayoutOpts(reader, L, value))
+            properties.layoutOpts = std::move(*v);
+    } else if (key == "gaps_in") {
+        if (auto v = readGaps(reader, L, key, value))
+            properties.gapsIn = *v;
+    } else if (key == "gaps_out") {
+        if (auto v = readGaps(reader, L, key, value))
+            properties.gapsOut = *v;
+    } else if (key == "border_size") {
+        if (auto v = reader.integer(key, value))
+            properties.borderSize = *v;
+    } else if (key == "no_rounding") {
+        if (auto v = reader.boolean(key, value))
+            properties.noRounding = *v;
+    } else if (key == "no_shadow") {
+        if (auto v = reader.boolean(key, value))
+            properties.noShadow = *v;
+    } else if (key == "decorate") {
+        if (auto v = reader.boolean(key, value))
+            properties.decorate = *v;
+    } else if (key == "wallpaper") {
+        if (auto v = reader.string(key, value)) {
+            const char *home = std::getenv("HOME");
+            properties.wallpaper = expandHome(*v, home ? home : "");
+        }
+    } else {
+        return false;
+    }
+    return true;
 }
 
 /** @brief vdm.desktops{ dynamic = { spare, shrink_delay_ms } | false }. */
@@ -482,7 +579,7 @@ std::expected<SDesktopsConfig, std::vector<std::string>> readDesktops(lua_State 
         } else if (key == "notify") {
             if (auto v = reader.boolean(key, value))
                 config.notify = *v;
-        } else {
+        } else if (!readPropertyField(reader, L, key, value, config.properties)) {
             reader.error(key, "unknown field");
         }
     });
@@ -611,6 +708,25 @@ std::expected<SPlacementSpec, std::vector<std::string>> readPlacement(lua_State 
     if (!errors.empty())
         return std::unexpected(std::move(errors));
     return spec;
+}
+
+std::expected<SDesktopProperties, std::vector<std::string>> readProperties(lua_State *L, int index) {
+    CFieldReader reader(L);
+    SDesktopProperties properties;
+    if (!lua_istable(L, index)) {
+        reader.error("spec", std::format("expected a table, got {}", typeName(L, index)));
+        return std::unexpected(reader.takeErrors());
+    }
+    reader.forEachField("spec", index, [&](std::string_view key, int value) {
+        if (!readPropertyField(reader, L, key, value, properties))
+            reader.error(key, "unknown field");
+    });
+    auto errors = reader.takeErrors();
+    if (errors.empty())
+        errors = validate(properties);
+    if (!errors.empty())
+        return std::unexpected(std::move(errors));
+    return properties;
 }
 
 } // namespace VDM::Lua

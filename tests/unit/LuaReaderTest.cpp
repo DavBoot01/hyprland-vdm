@@ -235,3 +235,61 @@ TEST(LuaReader, ChecksAVariableNumberOfDesktops) {
     EXPECT_TRUE(mentionsIn("{ max = 3, names = { 'a', 'b', 'a' } }", "used more than once"));
     EXPECT_TRUE(read("{ max = 2, names = { 'a', 'b', 'a' } }")) << "names beyond max are ignored";
 }
+
+namespace {
+
+std::expected<SDesktopProperties, std::vector<std::string>> readProperties(const std::string &table) {
+    std::unique_ptr<lua_State, decltype(&lua_close)> L(luaL_newstate(), &lua_close);
+    luaL_openlibs(L.get());
+    const std::string code = "return " + table;
+    if (luaL_dostring(L.get(), code.c_str()) != LUA_OK)
+        ADD_FAILURE() << lua_tostring(L.get(), -1);
+    const int top = lua_gettop(L.get());
+    auto result = Lua::readProperties(L.get(), -1);
+    EXPECT_EQ(lua_gettop(L.get()), top) << "stack not balanced";
+    return result;
+}
+
+} // namespace
+
+TEST(LuaReaderProperties, ReadsEveryField) {
+    setenv("HOME", "/home/u", 1);
+    const auto p = readProperties(R"({ layout = "master", layout_opts = { orientation = "left",
+        mfact = 0.6, new_on_top = true, n = 2 }, gaps_in = 3, gaps_out = "0 8", border_size = 1,
+        no_rounding = true, no_shadow = false, decorate = false, wallpaper = "~/w/a.jpg" })");
+    ASSERT_TRUE(p) << p.error().front();
+    EXPECT_EQ(p->layout, "master");
+    EXPECT_EQ(p->layoutOpts, (std::map<std::string, std::string>{
+                                 {"orientation", "left"}, {"mfact", "0.6"}, {"new_on_top", "true"}, {"n", "2"}}));
+    EXPECT_EQ(p->gapsIn, (SGaps{3, 3, 3, 3}));
+    EXPECT_EQ(p->gapsOut, (SGaps{0, 8, 0, 8}));
+    EXPECT_EQ(p->borderSize, 1);
+    EXPECT_EQ(p->noRounding, true);
+    EXPECT_EQ(p->noShadow, false);
+    EXPECT_EQ(p->decorate, false);
+    EXPECT_EQ(p->wallpaper, "/home/u/w/a.jpg");
+    EXPECT_TRUE(readProperties("{}")->empty());
+}
+
+TEST(LuaReaderProperties, Errors) {
+    const auto p = readProperties(R"({ layout = 3, gaps_in = -1, gaps_out = "a b", border_size = -2,
+        layout_opts = { x = {} }, colour = "red" })");
+    ASSERT_FALSE(p);
+    const auto &e = p.error();
+    EXPECT_TRUE(mentions(e, "field 'layout': expected a string"));
+    EXPECT_TRUE(mentions(e, "field 'gaps_in': must not be negative"));
+    EXPECT_TRUE(mentions(e, "field 'gaps_out': 'a' is not an integer"));
+    EXPECT_TRUE(mentions(e, "field 'layout_opts.x': expected a string, boolean or number"));
+    EXPECT_TRUE(mentions(e, "field 'colour': unknown field"));
+    EXPECT_TRUE(mentions(readProperties("{ border_size = -2 }").error(), "field 'border_size': must not be negative"));
+    EXPECT_FALSE(readProperties("3"));
+}
+
+TEST(LuaReader, DesktopsTakeThePropertiesAsDefaults) {
+    const auto c = read(R"({ count = 3, layout = "dwindle", gaps_out = 10, wallpaper = "/w.jpg" })");
+    ASSERT_TRUE(c) << c.error().front();
+    EXPECT_EQ(c->properties.layout, "dwindle");
+    EXPECT_EQ(c->properties.gapsOut, (SGaps{10, 10, 10, 10}));
+    EXPECT_EQ(c->properties.wallpaper, "/w.jpg");
+    EXPECT_TRUE(mentions(read("{ border_size = -1 }").error(), "field 'border_size'"));
+}

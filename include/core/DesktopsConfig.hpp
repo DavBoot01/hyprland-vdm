@@ -5,8 +5,10 @@
  * @brief Settings declared with vdm.desktops() and their validation. Pure, unit-tested.
  */
 
+#include "core/DesktopProperties.hpp"
 #include "core/WorkspaceScheme.hpp"
 
+#include <map>
 #include <optional>
 #include <string>
 #include <vector>
@@ -50,6 +52,10 @@ struct SDesktopsConfig {
     std::string nameTemplate = "{name}:{target}";
     std::optional<SSwipeConfig> swipe; ///< nullopt: disabled.
     bool notify = false;
+    /// Defaults of every desktop's properties (v0.9): the property fields of vdm.desktops.
+    SDesktopProperties properties;
+    /// vdm.desktop(n, spec) by desktop number (v0.9).
+    std::map<int, SDesktopProperties> desktops;
 
     bool operator==(const SDesktopsConfig &) const = default;
 
