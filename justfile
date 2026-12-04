@@ -53,6 +53,11 @@ smoke-all: build
     done
     exit $rc
 
+# Unit and smoke tests in a container with a headless parent compositor: nothing on the screen.
+# Same flags as smoke. Needs podman and /dev/dri. Output in build/smoke.
+smoke-container *flags:
+    dbg/runner/run.sh {{flags}}
+
 # Run clang-tidy on all sources (uses a separate build dir to avoid
 # polluting the normal build cache with the extra clang-tidy overhead).
 tidy:
