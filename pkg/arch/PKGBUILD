@@ -2,7 +2,7 @@
 # The plugin uses Hyprland's internal C++ API: it is tied to the Hyprland version it was built
 # against, and must be rebuilt (pkgrel bump) after every Hyprland update.
 pkgname=hyprland-vdm
-pkgver=0.8.0
+pkgver=0.9.0
 pkgrel=1
 pkgdesc="Virtual desktops for Hyprland: every monitor switches together; monitor profiles"
 arch=(x86_64 aarch64)
@@ -11,7 +11,7 @@ license=(BSD-3-Clause)
 depends=("hyprland>=0.57" "hyprland<0.58" lua)
 makedepends=(cmake pkgconf nlohmann-json gtest)
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('08ed7b91d501e0b79ab5386f801f445130688f64e979e7429de2cc4fa8d2e7cd')
+sha256sums=('SKIP') # set after the v0.9.0 tag is published
 
 build() {
     cmake -B build -S "$pkgname-$pkgver" -DCMAKE_BUILD_TYPE=RelWithDebInfo \
