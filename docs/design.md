@@ -2,7 +2,7 @@
 
 This document explains how hyprland-vdm works: the concepts it is built on, how it reacts to the displays connected to the machine, and why it was designed this way. The configuration options are listed in [configuration.md](configuration.md); the interface for external applications is described in [ipc.md](ipc.md).
 
-> **Status.** This is the design as implemented in v0.7, with [sessions](#sessions). [Capturing a layout](#capturing-a-layout) is planned for v0.8.
+> **Status.** This is the design as implemented in v0.8, with [capturing a layout](#capturing-a-layout).
 
 ## Contents
 
@@ -822,7 +822,7 @@ Smoke tests (nested instance, `XDG_STATE_HOME` of its own):
 
 ## Capturing a layout
 
-*Planned for v0.8. Decided 2026-12-04 with the owner.*
+*From v0.8. Decided 2026-12-04 with the owner.*
 
 Writing a profile by hand means reading EDID strings, modes with their exact refresh rate, scales and pixel positions, and getting the arithmetic of the positions right. `vdprofile identify` already prints the `vdm.output` lines; the rest is still typed. With **capturing**, the user arranges the displays of a desk with any tool (wdisplays, wlr-randr, `hyprctl`), and the plugin prints the `vdm.profile` for that arrangement, with the declarations it needs, ready to paste into `hyprland.lua`.
 
@@ -834,11 +834,11 @@ Decided with the owner:
 
 ### The editing mode
 
-`vdctl layout edit` (also `vdm.layout("edit")`) starts the mode. While it lasts the plugin:
+`vdctl layout edit` (also `vdm.layout("edit")`) starts the mode; without output or profile declarations it is `not_applicable`, since Hyprland's own monitor configuration applies and there is nothing to suspend. While it lasts the plugin:
 
 - applies no selection: its monitor rules stay as they are, and a configuration change of its own (forcing a profile) is refused with `not_applicable`;
 - does not warn about outputs that are not where its rules put them (`output_management_override`);
-- keeps the desktops, slots and workspaces as they are: moving a display does not move workspaces or windows.
+- keeps the desktops and workspaces as they are: moving, scaling or rotating a display changes nothing in them. A display turned off loses its slot, as when it is unplugged: its windows wait for it on another slot ([windows back on their display](#windows-back-on-their-display)) and go back when a profile turns it on again or the editing is cancelled. Freezing the slots instead was rejected: the model would keep a slot whose output Hyprland no longer shows.
 
 The user then moves, scales, rotates, mirrors or turns off displays with any tool: wlr-output-management clients (wdisplays, wlr-randr) override the plugin's rules, and `hyprctl eval 'hl.monitor{…}'` replaces the rule for that output. nwg-displays does not work with a Lua configuration ([spike](#what-hyprland-057-gives-spike-1)).
 
@@ -940,7 +940,7 @@ All within API version 1:
 | Lua | `vdm.layout(action)`, as `vdctl layout`; `vdm.capture(name)` returns the text. |
 | `vdprofile` | `editing` (boolean). |
 | `vdm.profile` event | `editing` (boolean), and posted also when the mode starts or ends. |
-| Notices | `layout_editing` (info, follows `defaults.notify`); `layout_edit_cancelled` (info: the connected set or the lid changed). |
+| Notices | `layout_editing` (info, follows `defaults.notify`); `layout_edit_cancelled` (info, always shown: the connected set or the lid changed, and an arrangement not yet captured is lost). |
 
 Schemas to update together: `vdctl.schema.json` (`layout`), `events.schema.json` (`vdm.profile.editing`), and a new `vdprofile.schema.json` (the query has none yet), covering `vdprofile`, `identify` and `capture`. Documents: `configuration.md` (a section on capturing, and step 2 of [migrating from kanshi](configuration.md#migrating-from-kanshi)), `ipc.md`, this document.
 

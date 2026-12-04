@@ -1,0 +1,93 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "vdprofile",
+  "description": "Answers of `hyprctl -j vdprofile`: the connected displays and the selected profile; `vdprofile identify` and `vdprofile capture <name>` (v0.8) under $defs. API version 1.",
+  "type": "object",
+  "properties": {
+    "api": { "const": 1 },
+    "seq": { "type": "integer", "minimum": 0 },
+    "profile": {
+      "description": "null when no output or profile is declared.",
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "properties": {
+            "name": { "type": "string", "description": "Empty in fallback." },
+            "kind": { "enum": ["exact", "partial", "fallback"] },
+            "forced": { "type": "boolean" }
+          },
+          "required": ["name", "kind", "forced"],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "editing": { "type": "boolean", "description": "The displays are being arranged by hand (vdctl layout edit, v0.8)." },
+    "outputs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "connector": { "type": "string", "minLength": 1 },
+          "make": { "type": "string" },
+          "model": { "type": "string" },
+          "serial": { "type": "string" },
+          "enabled": { "type": "boolean" },
+          "declaration": { "type": ["string", "null"] },
+          "extra": { "type": "boolean" },
+          "mode": { "type": "string" },
+          "scale": { "oneOf": [ { "type": "number", "minimum": 0.01 }, { "const": "auto" } ] },
+          "position": {
+            "type": "object",
+            "properties": { "x": { "type": "integer" }, "y": { "type": "integer" } },
+            "required": ["x", "y"],
+            "additionalProperties": false
+          },
+          "mirror_of": { "type": ["string", "null"] },
+          "lid_closed": { "const": true, "description": "The lid keeps this output out of the selection (v0.6)." },
+          "slot": { "type": "integer", "minimum": 0 },
+          "group": { "type": ["string", "null"], "description": "null for a static slot." },
+          "static": { "type": "boolean" }
+        },
+        "required": ["connector", "make", "model", "serial", "enabled", "declaration"],
+        "additionalProperties": false
+      }
+    },
+    "profiles": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "name": { "type": "string", "minLength": 1 },
+          "applicable": { "type": "boolean" }
+        },
+        "required": ["name", "applicable"],
+        "additionalProperties": false
+      }
+    },
+    "warnings": { "type": "array", "items": { "type": "string" } }
+  },
+  "required": ["api", "seq", "profile", "editing", "outputs", "profiles", "warnings"],
+  "additionalProperties": false,
+  "$defs": {
+    "identify": {
+      "description": "Answer of `hyprctl -j vdprofile identify`: one vdm.output line per connected display.",
+      "type": "object",
+      "properties": {
+        "lines": { "type": "array", "items": { "type": "string", "pattern": "^vdm\\.output\\(" } }
+      },
+      "required": ["lines"],
+      "additionalProperties": false
+    },
+    "capture": {
+      "description": "Answer of `hyprctl -j vdprofile capture <name>` (v0.8): the Lua text line by line, comments included, and its warnings.",
+      "type": "object",
+      "properties": {
+        "lines": { "type": "array", "items": { "type": "string" } },
+        "warnings": { "type": "array", "items": { "type": "string" } }
+      },
+      "required": ["lines", "warnings"],
+      "additionalProperties": false
+    }
+  }
+}

@@ -493,6 +493,38 @@ int sessionImpl(lua_State *L) {
     return 0;
 }
 
+constexpr char LAYOUT[] = "layout";
+
+/** @brief hl.plugin.vdm.layout("edit" | "cancel"). */
+int layoutImpl(lua_State *L) {
+    int results = 0;
+    if (!inRuntimePhase(L, LAYOUT, results))
+        return results;
+    if (lua_type(L, 1) != LUA_TSTRING)
+        return raise(L, LAYOUT, "usage: layout(\"edit\") or layout(\"cancel\")");
+    const std::string_view action = lua_tostring(L, 1);
+    if (action != "edit" && action != "cancel")
+        return raise(L, LAYOUT, "usage: layout(\"edit\") or layout(\"cancel\")");
+    const SLayoutCommand command{std::string(action)};
+    if (const auto result = CVirtualDesktopManager::getInstance().submit(command); !result)
+        return raise(L, LAYOUT, result.error().message);
+    return 0;
+}
+
+constexpr char CAPTURE[] = "capture";
+
+/** @brief hl.plugin.vdm.capture(name): the profile for the displays as they are, as text. */
+int captureImpl(lua_State *L) {
+    int results = 0;
+    if (!inRuntimePhase(L, CAPTURE, results))
+        return results;
+    if (lua_type(L, 1) != LUA_TSTRING || lua_rawlen(L, 1) == 0)
+        return raise(L, CAPTURE, "usage: capture(profile_name)");
+    const auto text = CVirtualDesktopManager::getInstance().captureLayout(lua_tostring(L, 1)).text();
+    lua_pushlstring(L, text.data(), text.size());
+    return 1;
+}
+
 constexpr char SWAP_WINDOWS[] = "swap_windows";
 
 /** @brief hl.plugin.vdm.swap_windows(a, b). */
@@ -706,6 +738,10 @@ void registerFunctions() {
         AppLog::logError("failed to register hl.plugin.vdm.lid");
     if (!hypr.addLuaFunction(SESSION, &entry<sessionImpl, SESSION>))
         AppLog::logError("failed to register hl.plugin.vdm.session");
+    if (!hypr.addLuaFunction(LAYOUT, &entry<layoutImpl, LAYOUT>))
+        AppLog::logError("failed to register hl.plugin.vdm.layout");
+    if (!hypr.addLuaFunction(CAPTURE, &entry<captureImpl, CAPTURE>))
+        AppLog::logError("failed to register hl.plugin.vdm.capture");
     if (!hypr.addLuaFunction(SWAP_WINDOWS, &entry<swapWindowsImpl, SWAP_WINDOWS>))
         AppLog::logError("failed to register hl.plugin.vdm.swap_windows");
     if (!hypr.addLuaFunction(WORKSPACE, &entry<workspaceImpl, WORKSPACE>))

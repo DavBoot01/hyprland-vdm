@@ -70,9 +70,10 @@
         "seq": { "$ref": "#/$defs/seq" },
         "name": { "type": "string" },
         "kind": { "enum": ["exact", "partial", "fallback"] },
-        "forced": { "type": "boolean" }
+        "forced": { "type": "boolean" },
+        "editing": { "type": "boolean", "description": "The displays are being arranged by hand (vdctl layout edit); the event is also posted when that starts or ends (v0.8)." }
       },
-      "required": ["v", "seq", "name", "kind", "forced"]
+      "required": ["v", "seq", "name", "kind", "forced", "editing"]
     },
     "lid": {
       "type": "object",

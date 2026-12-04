@@ -245,12 +245,35 @@ hl.on("vdm.lid.changed", function(closed) print("lid " .. (closed and "closed" o
 
 With the profiles of the example above and the lid closed: `work` becomes `work_1` and `work_2`, `home` stays `home_1` and `home_2`, `home_portable` becomes `portable` alone, and `alone` is never chosen.
 
+### Capturing a layout
+
+*Available from v0.8.* Instead of writing a profile by hand, arrange the displays of a desk and let the plugin print the profile (see [design.md](design.md#capturing-a-layout)):
+
+1. `hyprctl vdctl layout edit` (or `vdm.layout("edit")`): the plugin stops applying its profiles and stops warning about outputs that are not where it put them. Desktops and windows stay as they are.
+2. Arrange the displays with any tool that works with Hyprland 0.57: wdisplays or wlr-randr (output management), or `hyprctl eval 'hl.monitor({ output = "DP-3", position = "2560x0", scale = 1 })'`. nwg-displays does not work with a Lua configuration. Close wdisplays when done: while it is open it keeps overriding the plugin.
+3. `hyprctl vdprofile capture <name>` prints a `vdm.output(...)` line for each display no declaration recognises and the `vdm.profile(<name>, …)` block: positions, the mode, scale, transform and vrr that differ from the declarations, displays turned off (`disabled = true`) and mirroring (`mirror_of`). Slots go from left to right. With the name of an existing profile, its groups, static outputs and `extra` are kept and the text says it replaces it.
+4. Paste the text into the plugin section (replacing the old profile, if any) and reload: the editing ends and the new profile is selected, with the displays where they are.
+
+`hyprctl vdctl layout cancel` ends the editing without capturing: the displays go back to the active profile. Connecting or disconnecting a display, or closing the lid, cancels it too. Warnings come first in the text as comments: another profile declared before that matches the same displays exactly (it would win), identical displays without serial, displays without EDID data.
+
+```text
+$ hyprctl vdprofile capture home
+-- replaces profile "home"
+vdm.profile("home", { outputs = {
+    { output = "home_2", position = "0x0", scale = 1 },
+    { output = "home_1", position = "2560x0", scale = 1 },
+    { output = "embedded", disabled = true },
+}, extra = { action = "mirror", mirror_of = "home_1" } })
+```
+
+With the lid closed the laptop panel is left out of the captured profile, as profile selection leaves it out. A declaration with `scale = "auto"` gets the scale written in every captured entry, because the plugin cannot tell which scale auto picks.
+
 ### Migrating from kanshi
 
 kanshi and the plugin cannot run together: kanshi sets outputs through wlr-output-management, which Hyprland applies over every monitor rule, the plugin's too. The plugin warns when an output is not where its profile put it.
 
 1. Stop kanshi and keep it from starting: remove it from `hl.exec_once` (or `exec-once`), and if it runs as a service, `systemctl --user disable --now kanshi`.
-2. With every display of a setup connected, run `hyprctl vdprofile identify` and paste the `vdm.output(...)` lines into the plugin section, renaming them as you like. Displays that report no EDID data (some laptop panels) get a connector selector.
+2. With every display of a setup connected, run `hyprctl vdprofile identify` and paste the `vdm.output(...)` lines into the plugin section, renaming them as you like. Displays that report no EDID data (some laptop panels) get a connector selector. Or, with the displays arranged as kanshi had them (from v0.8), [capture the layout](#capturing-a-layout): the declarations and the profile come together.
 3. Translate each kanshi `profile` into a `vdm.profile`:
 
 | kanshi | hyprland-vdm |
