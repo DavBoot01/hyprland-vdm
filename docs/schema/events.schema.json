@@ -12,7 +12,8 @@
     { "$ref": "#/$defs/windows" },
     { "$ref": "#/$defs/notice" },
     { "$ref": "#/$defs/lid" },
-    { "$ref": "#/$defs/session" }
+    { "$ref": "#/$defs/session" },
+    { "$ref": "#/$defs/wallpapers" }
   ],
   "$defs": {
     "v": { "const": 1 },
@@ -53,8 +54,8 @@
           }
         },
         "count": { "type": "integer", "minimum": 1, "description": "Number of desktops (v0.5)." },
-        "cause": { "enum": ["config", "rename", "create", "destroy", "spare"], "description": "What changed the list (v0.5)." },
-        "desktop": { "oneOf": [ { "type": "integer", "minimum": 1 }, { "type": "null" } ], "description": "The desktop created, destroyed or renamed, else null (v0.5)." }
+        "cause": { "enum": ["config", "rename", "create", "destroy", "spare", "properties"], "description": "What changed the list (v0.5); properties: a desktop's properties changed at runtime (v0.9)." },
+        "desktop": { "oneOf": [ { "type": "integer", "minimum": 1 }, { "type": "null" } ], "description": "The desktop created, destroyed, renamed or whose properties changed, else null (v0.5)." }
       },
       "required": ["v", "seq", "desktops"]
     },
@@ -116,6 +117,28 @@
         "message": { "type": "string" }
       },
       "required": ["v", "seq", "level", "code", "message"]
+    },
+    "wallpapers": {
+      "type": "object",
+      "description": "The wallpaper of at least one output changed: every managed output with the wallpaper of the desktop it shows. Also posted once after the plugin loads (v0.9).",
+      "properties": {
+        "v": { "$ref": "#/$defs/v" },
+        "seq": { "$ref": "#/$defs/seq" },
+        "outputs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "connector": { "type": "string" },
+              "output": { "type": ["string", "null"], "description": "Output declaration name, or null." },
+              "desktop": { "type": ["integer", "null"], "minimum": 1, "description": "The desktop shown; null for a static slot." },
+              "wallpaper": { "type": ["string", "null"], "description": "Path of the image; null when none is declared." }
+            },
+            "required": ["connector", "output", "desktop", "wallpaper"]
+          }
+        }
+      },
+      "required": ["v", "seq", "outputs"]
     }
   }
 }

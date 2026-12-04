@@ -45,7 +45,28 @@
         "type": "object",
         "properties": {
           "index": { "type": "integer", "minimum": 1 },
-          "name": { "type": "string" }
+          "name": { "type": "string" },
+          "properties": {
+            "type": "object",
+            "description": "The desktop's resolved properties: the fields that are set, runtime over configured over defaults; gaps as [top, right, bottom, left], layout options as strings (v0.9).",
+            "properties": {
+              "layout": { "type": "string" },
+              "layout_opts": { "type": "object", "additionalProperties": { "type": "string" } },
+              "gaps_in": { "$ref": "#/$defs/gaps" },
+              "gaps_out": { "$ref": "#/$defs/gaps" },
+              "border_size": { "type": "integer", "minimum": 0 },
+              "no_rounding": { "type": "boolean" },
+              "no_shadow": { "type": "boolean" },
+              "decorate": { "type": "boolean" },
+              "wallpaper": { "type": "string" }
+            },
+            "additionalProperties": false
+          },
+          "runtime": {
+            "type": "array",
+            "items": { "type": "string" },
+            "description": "The fields set at runtime (vdctl desktop, vdm.set_properties), until the next reload (v0.9)."
+          }
         },
         "required": ["index", "name"]
       }
@@ -76,7 +97,8 @@
           "binding": { "enum": ["slot", "output"] },
           "lane": { "type": "integer", "minimum": 0 },
           "workspace": { "type": "integer", "minimum": 1 },
-          "geometry": { "$ref": "#/$defs/geometry" }
+          "geometry": { "$ref": "#/$defs/geometry" },
+          "wallpaper": { "type": ["string", "null"], "description": "The wallpaper of the desktop the slot shows (the defaults' for a static slot); null when none is declared (v0.9)." }
         },
         "required": ["slot", "connector", "output", "group", "static", "binding", "lane", "workspace", "geometry"]
       }
@@ -126,6 +148,7 @@
   },
   "required": ["api", "seq", "count", "stride", "max_slots", "profile", "desktops", "groups", "slots", "reserved"],
   "$defs": {
+    "gaps": { "type": "array", "items": { "type": "integer", "minimum": 0 }, "minItems": 4, "maxItems": 4 },
     "geometry": {
       "type": "object",
       "description": "Output position and size in logical pixels (UI-QRY-02).",
