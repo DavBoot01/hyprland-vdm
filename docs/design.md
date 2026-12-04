@@ -2,7 +2,7 @@
 
 This document explains how hyprland-vdm works: the concepts it is built on, how it reacts to the displays connected to the machine, and why it was designed this way. The configuration options are listed in [configuration.md](configuration.md); the interface for external applications is described in [ipc.md](ipc.md).
 
-> **Status.** This is the design as implemented in v0.7, with [sessions](#sessions).
+> **Status.** This is the design as implemented in v0.7, with [sessions](#sessions). [Capturing a layout](#capturing-a-layout) is planned for v0.8.
 
 ## Contents
 
@@ -14,6 +14,7 @@ This document explains how hyprland-vdm works: the concepts it is built on, how 
 - [Dynamic desktops](#dynamic-desktops)
 - [Docking](#docking)
 - [Sessions](#sessions)
+- [Capturing a layout](#capturing-a-layout)
 - [Lifecycle](#lifecycle)
 - [Coexistence with the user configuration](#coexistence-with-the-user-configuration)
 - [Errors, logging and compatibility](#errors-logging-and-compatibility)
@@ -109,7 +110,7 @@ Goals:
 - behave predictably when the connected displays match no profile exactly, including displays never seen before;
 - define the slot order used by the desktops.
 
-Not in the first version: lid switch handling (a closed laptop panel is still a connected output; added in v0.6, see [lid](#lid)), acting as a wlr-output-management client or server for other tools, and remembering manual changes across restarts.
+Not in the first version: lid switch handling (a closed laptop panel is still a connected output; added in v0.6, see [lid](#lid)), acting as a wlr-output-management client or server for other tools, and remembering manual changes across restarts (from v0.8 a layout arranged by hand can be [captured](#capturing-a-layout) as a profile).
 
 ### Recognising outputs
 
@@ -818,6 +819,152 @@ Smoke tests (nested instance, `XDG_STATE_HOME` of its own):
 | M7-06 | Places: the pure book (saving, matching, using once), native rules and their updates, bursts, target resolution with homes, geometry and fullscreen, `vdctl session forget`. |
 | M7-07 | Interface and documentation: `vdsession`, `vdstatus.session`, the event and notices, schemas, `configuration.md`, `ipc.md`, this document; the smoke scenarios. |
 | M7-08 | Release v0.7: changelog, a try on the owner's laptop (reboot with the usual applications), version. |
+
+## Capturing a layout
+
+*Planned for v0.8. Decided 2026-12-04 with the owner.*
+
+Writing a profile by hand means reading EDID strings, modes with their exact refresh rate, scales and pixel positions, and getting the arithmetic of the positions right. `vdprofile identify` already prints the `vdm.output` lines; the rest is still typed. With **capturing**, the user arranges the displays of a desk with any tool (wdisplays, nwg-displays, `hyprctl`), and the plugin prints the `vdm.profile` for that arrangement, with the declarations it needs, ready to paste into `hyprland.lua`.
+
+Decided with the owner:
+
+- **The result is text to paste.** The plugin never writes the user's files and keeps no profiles of its own: the configuration stays the only source of truth, as for every other declaration. Rejected: profiles saved by the plugin and applied by themselves, as GNOME does with `monitors.xml` (two sources of truth, and a profile the configuration cannot see); a generated Lua file loaded by `hyprland.lua` (the plugin would write into the configuration).
+- **Arranging is done with any tool, in an editing mode.** The plugin's monitor rules and other tools override each other, and the plugin warns when an output is not where its profile put it. `vdctl layout edit` suspends the plugin's displays handling until the arrangement is captured and the configuration reloaded, or `vdctl layout cancel`.
+- **Slots go from left to right.** The outputs of the captured profile are ordered by position, so slot 0 is the leftmost display, as one expects looking at the desk.
+
+### The editing mode
+
+`vdctl layout edit` (also `vdm.layout("edit")`) starts the mode. While it lasts the plugin:
+
+- applies no selection: its monitor rules stay as they are, and a configuration change of its own (forcing a profile) is refused with `not_applicable`;
+- does not warn about outputs that are not where its rules put them (`output_management_override`);
+- keeps the desktops, slots and workspaces as they are: moving a display does not move workspaces or windows.
+
+The user then moves, scales, rotates, mirrors or turns off displays with any tool: wlr-output-management clients (wdisplays, nwg-displays, wlr-randr) override the plugin's rules, and `hyprctl eval 'hl.monitor{…}'` adds a rule after the plugin's, which wins.
+
+The mode ends:
+
+- with a **configuration reload**, the normal way after pasting the captured profile: selection runs with the new configuration;
+- with `vdctl layout cancel` (also `vdm.layout("cancel")`): selection runs again and the outputs go back to the active profile;
+- with a **change of the connected set** or of the **lid**: the arrangement no longer describes the displays connected, so the mode is cancelled and the change is handled as usual, with a notice.
+
+The mode is not kept in the session: a restart of Hyprland or of the plugin ends it. It shows in `vdprofile` (`editing`), in the `vdm.profile` event and in a notice (`layout_editing`, info, following `defaults.notify`: "display layout: editing; arrange the displays, then run 'hyprctl vdprofile capture <name>'").
+
+Capturing does not require the mode: `vdprofile capture` reads the outputs as they are, so a layout set with `hyprctl` before can be captured too.
+
+### What is captured
+
+`vdprofile capture <name>` (also `vdm.capture(name)`, which returns the text) reads every connected display as Hyprland shows it now and prints:
+
+1. a `vdm.output(...)` line for every display no declaration recognises, as `identify` prints it, with the display's current mode, scale and transform (and `vrr` when it is on);
+2. a `vdm.profile(name, { outputs = { … } })` block.
+
+Each profile entry names the display's declaration and gives:
+
+- `position`, always explicit (`"XxY"`), in logical pixels as Hyprland reports it;
+- `mode`, `scale`, `transform` and `vrr` only where the current value differs from the declaration's, so that a profile does not repeat what the declaration already says;
+- `disabled = true` for a connected display that is off;
+- `mirror_of` for a display that mirrors another, naming the other's declaration.
+
+The entries are ordered from left to right: the enabled, non-mirroring displays by their `x`, then by their `y` (a display above another comes first); then the mirroring displays; then the disabled ones.
+
+Modes are printed as Hyprland lists them among the display's modes (`2560x1440@59.95`), so that the rule picks the same mode again; scales with the precision Hyprland uses (`1.25`, `1.333333`).
+
+**With the lid closed** the laptop panel is left out of the captured profile, as selection leaves it out ([lid](#lid)), with a comment line saying so: a profile captured with the lid closed is the same as one captured with the lid open and the panel turned off by hand, without the panel.
+
+**Groups, static outputs and extras.** A layout says nothing about desktop groups. When `name` is a declared profile, the entries keep the `group` and `static` of that profile's entries for the same declaration, and the profile keeps its `extra`; the text then starts with a comment saying it replaces that profile. Otherwise every output is in group `main` and no `extra` is written.
+
+**Warnings,** printed as comment lines at the top (and in `warnings` in JSON):
+
+- another profile, declared before, already matches exactly the same displays: the first exact match in declaration order wins, so the new profile must replace it or go before it;
+- a display is recognised by a declaration that other connected displays also match (twins without serial): the captured profile is ambiguous;
+- a display reports no EDID data and gets a `connector` selector: it is recognised only on that port.
+
+An example, at the home desk with the panel turned off and the two monitors swapped with wdisplays:
+
+```lua
+-- replaces profile "home"
+vdm.profile("home", { outputs = {
+    { output = "home_2",   position = "0x0" },
+    { output = "home_1",   position = "2560x0" },
+    { output = "embedded", disabled = true },
+}, extra = { action = "mirror", mirror_of = "home_1" } })
+```
+
+```mermaid
+sequenceDiagram
+    participant U as User
+    participant T as wdisplays / hyprctl
+    participant P as hyprland-vdm
+    participant C as hyprland.lua
+    U->>P: vdctl layout edit
+    P-->>U: notice: editing
+    U->>T: move, scale, turn off displays
+    T->>T: outputs change (the plugin does not interfere)
+    U->>P: vdprofile capture home
+    P-->>U: vdm.output and vdm.profile text
+    U->>C: paste the text
+    U->>P: configuration reload
+    P->>P: editing ends, selection with the new profile
+    Note over P: same layout, now from the configuration
+```
+
+*Capturing the layout of a desk.*
+
+### After the editing
+
+Leaving the mode puts the plugin's rules back in charge. A wlr-output-management client that set the outputs keeps overriding Hyprland's rules ([how Hyprland applies monitor rules](#how-hyprland-057-applies-monitor-rules)); whether that override lasts after the client exits, and how it is cleared, is the subject of the spike (M8-02). The design assumes the outcome below and is adjusted to what the spike finds:
+
+- after a reload with the captured profile the outputs are already where the profile puts them, so a lasting override does no harm until the next hot-plug;
+- after `cancel` the plugin applies its rules again; if an override is still in effect, the existing `output_management_override` warning says so and names the output.
+
+### Interface additions
+
+All within API version 1:
+
+| Interface | Addition |
+|---|---|
+| `vdctl layout <edit\|cancel>` | Start or end the editing mode. JSON `{"op":"layout","action":"edit"}`. `cancel` without the mode is `not_applicable`. A new op rather than words of `vdctl profile`, whose argument is a profile name. |
+| `vdprofile capture <name>` | The captured profile as text. In JSON: `{"lines": [...], "warnings": [...]}`. `name` must be a valid profile name. |
+| Lua | `vdm.layout(action)`, as `vdctl layout`; `vdm.capture(name)` returns the text. |
+| `vdprofile` | `editing` (boolean). |
+| `vdm.profile` event | `editing` (boolean), and posted also when the mode starts or ends. |
+| Notices | `layout_editing` (info, follows `defaults.notify`); `layout_edit_cancelled` (info: the connected set or the lid changed). |
+
+Schemas to update together: `vdctl.schema.json` (`layout`), `events.schema.json` (`vdm.profile.editing`), and a new `vdprofile.schema.json` (the query has none yet), covering `vdprofile`, `identify` and `capture`. Documents: `configuration.md` (a section on capturing, and step 2 of [migrating from kanshi](configuration.md#migrating-from-kanshi)), `ipc.md`, this document.
+
+Clients: the Yoke Plugin can offer "edit layout" and "capture" next to the profile list; nothing is needed for the rest.
+
+### Tests
+
+Unit tests (pure logic in `src/core`, fed with recorded `hyprctl monitors -j` data):
+
+- Ordering: left to right by `x` then `y`, mirrors and disabled outputs after; a vertical display above another.
+- Declarations: reused when a display is recognised, new `vdm.output` lines for unknown ones, EDID or connector.
+- Overrides: only the fields that differ from the declaration; modes and scales printed as Hyprland lists them.
+- Disabled, mirroring and lid-closed outputs.
+- An existing profile with the same name: `group`, `static` and `extra` kept, the "replaces" comment.
+- Warnings: an earlier exact match, twins, connector selectors.
+- The text is valid Lua that the plugin's own readers accept, and its selection reproduces the captured layout (round trip through `Selection`).
+
+Smoke tests (nested instance):
+
+- `layout edit`, move and turn off outputs with `hyprctl eval 'hl.monitor{…}'`, no `output_management_override` warning; `vdprofile capture`; write the text into the test configuration; reload: the new profile is selected as an exact match and the outputs are where they were captured, with no modeset beyond the reload's.
+- `layout cancel`: the outputs go back to the active profile.
+- A hot-plug (an output added) during the mode: the mode is cancelled with `layout_edit_cancelled`, selection runs.
+- `vdctl profile <name>` during the mode is refused.
+- A wlr-output-management client (`wlr-randr`, added to the test image) during the mode, depending on the spike.
+
+### Tasks
+
+| Task | Content |
+|---|---|
+| M8-01 | Design: this section. |
+| M8-02 | Spike: in Hyprland 0.57, moving outputs with wlr-randr and wdisplays (output management), with `hyprctl eval 'hl.monitor{…}'`, and whether nwg-displays works with a Lua configuration; whether an output-management override lasts after the client exits, and what clears it; how modes (refresh) and scales must be printed for a rule to pick them again. |
+| M8-03 | Capture, the pure part: model of the current outputs, ordering, declarations and overrides, disabled, mirrors, lid, an existing profile's groups and extra, warnings, Lua text; unit tests with the round trip. |
+| M8-04 | The editing mode: suspending selection and the override warning, ending on reload, cancel, hot-plug and lid; notices and event. |
+| M8-05 | Interface and documentation: `vdprofile capture`, `vdctl layout`, Lua functions, `vdprofile.editing`, schemas (the new `vdprofile` one), `configuration.md`, `ipc.md`, this document; the smoke scenarios. |
+| M8-06 | Release v0.8: changelog, a try at the owner's desks (home and work), version. |
 
 ## Lifecycle
 
