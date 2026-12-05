@@ -73,11 +73,18 @@ struct SSessionCommand {
 struct SLayoutCommand {
     std::string action; ///< "edit" (start arranging the displays by hand) or "cancel"
 };
+/** @brief vdctl desktop: set or reset a desktop's properties until the next reload (v0.9). */
+struct SPropertiesCommand {
+    std::optional<int> desktop; ///< nullopt: the active desktop of the focused output's group
+    SDesktopProperties set;     ///< The fields to set (with reset unset).
+    /// Set: reset these fields instead (empty: every runtime field).
+    std::optional<std::vector<std::string>> reset;
+};
 
 using SVdctlCommand =
     std::variant<SSwitchCommand, SMoveCommand, SRenameCommand, SProfileCommand, SFocusCommand,
                  SSwapCommand, SExecCommand, SApplyRulesCommand, SCreateCommand, SDestroyCommand,
-                 SLidCommand, SSessionCommand, SLayoutCommand>;
+                 SLidCommand, SSessionCommand, SLayoutCommand, SPropertiesCommand>;
 
 /**
  * @brief Parses the arguments of `vdctl` (what follows the command name).
@@ -88,7 +95,9 @@ using SVdctlCommand =
  * `swap window=<a> with=<a>`,
  * `exec [desktop=<n>] [slot=<i>|output=<o>|group=<g>] [follow] [--] <command…>`,
  * `apply_rules [window=<a>]`, `create [<name…>]`, `destroy [<n>|current]`,
- * `lid <closed|open|auto>`, `session <save|forget>`, `layout <edit|cancel>`. JSON form: one object
+ * `lid <closed|open|auto>`, `session <save|forget>`, `layout <edit|cancel>`,
+ * `desktop <n|current> set <field>=<value>…` (gaps with commas, `layout_opts.<name>=<value>`),
+ * `desktop <n|current> reset [<field>…]`. JSON form: one object
  * with an "op" field and the same parameters (see docs/schema/vdctl.schema.json).
  *
  * Errors are bad_argument; whether desktops, windows and outputs exist is checked later.

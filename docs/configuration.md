@@ -41,6 +41,7 @@ Invalid declarations raise a Lua error, shown in Hyprland's configuration error 
 | `name_template` | string | `"{name}:{target}"` | Workspace name; `{name}`, `{index}` and `{target}` are replaced. |
 | `swipe` | table \| `false` | `false` | Swipe between desktops, see [Swipe](#swipe). |
 | `notify` | boolean | `false` | Notification on every desktop change. |
+| `layout`, `layout_opts`, `gaps_in`, `gaps_out`, `border_size`, `no_rounding`, `no_shadow`, `decorate`, `wallpaper` | | unset | Defaults of every desktop's properties (v0.9), see [Desktop properties](#desktop-properties). |
 
 Keybinds use the runtime functions listed in [ipc.md](ipc.md#lua-functions):
 
@@ -83,6 +84,36 @@ for i = 1, 9 do
 end
 hl.bind("SUPER + CTRL + W", function() vdm.destroy() end)
 ```
+
+### Desktop properties
+
+*Available from v0.9.*
+
+Each desktop can have its own layout, gaps, border, decorations and wallpaper. The fields set in `vdm.desktops` are the defaults of every desktop; `vdm.desktop(n, spec)`, after `vdm.desktops` and at most once per desktop, sets those of desktop `n` (`1 … max`, also desktops that do not exist yet):
+
+| Field | Type | Notes |
+|---|---|---|
+| `layout` | string | Hyprland layout: `dwindle`, `master`, `scrolling`, `monocle`, or one a plugin adds. |
+| `layout_opts` | table | Options of the layout, as `hl.workspace_rule{ layout_opts = … }` takes them, e.g. `{ orientation = "left" }`. Set as a whole. |
+| `gaps_in`, `gaps_out` | integer \| string | Pixels; a string of one to four values as CSS margins (`"0 8"`: top and bottom 0, sides 8). |
+| `border_size` | integer | Border width in pixels, `≥ 0`. |
+| `no_rounding`, `no_shadow` | boolean | Square corners, no shadow. |
+| `decorate` | boolean | `false`: windows without decorations. |
+| `wallpaper` | string | Path of an image (`~` is the home directory). The plugin does not draw it: see below. |
+
+```lua
+vdm.desktops({ count = 5, names = { "Main", "Web", "Code", "Chat", "Media" },
+               wallpaper = "~/Pictures/Wallpapers/default.jpg" })
+vdm.desktop(3, { layout = "master", layout_opts = { orientation = "left" }, gaps_out = "0 8",
+                 wallpaper = "~/Pictures/Wallpapers/code.jpg" })
+vdm.desktop(5, { layout = "monocle", border_size = 0, no_rounding = true })
+```
+
+- The properties go into the workspace rules the plugin installs for the desktop on every lane, so they apply on every output, also to workspaces not shown. They win over `hl.workspace_rule` with selectors (`m[DP-2]`, `w[t1]`) for the fields they set; a field left unset keeps Hyprland's value (the selector rules, then the general settings). Static outputs get the defaults only.
+- When a desktop is destroyed, the following ones keep their own properties under their new number; the defaults stay for every number.
+- At runtime, until the next reload: `hyprctl vdctl desktop <n|current> set layout=scrolling gaps_out=0,8` and `reset [field…]`, or `vdm.set_properties(n, spec)` and `vdm.reset_properties(n, fields)`. With `persist`, they come back with the session. See [ipc.md](ipc.md#commands).
+
+**Wallpapers.** The plugin keeps out of the wallpaper tool: it posts which wallpaper each output should have (`vdstatus` `slots[].wallpaper` and the `vdm.wallpapers` event, with every output, whenever one changes) and a script applies it. [`contrib/wallpaper/vdm-wallpaper.sh`](../contrib/wallpaper/README.md) is an example for hyprpaper.
 
 ## Monitor profiles
 
@@ -272,7 +303,7 @@ With the lid closed the laptop panel is left out of the arrangement, as profile 
 
 kanshi and the plugin cannot run together: kanshi sets outputs through wlr-output-management, which Hyprland applies over every monitor rule, the plugin's too. The plugin warns when an output is not where its profile put it.
 
-1. Stop kanshi and keep it from starting: remove it from `hl.exec_once` (or `exec-once`), and if it runs as a service, `systemctl --user disable --now kanshi`.
+1. Stop kanshi and keep it from starting: remove it from your autostart (`hl.on("hyprland.start", …)` or `exec-once`), and if it runs as a service, `systemctl --user disable --now kanshi`.
 2. With every display of a setup connected, run `hyprctl vdprofile identify` and paste the `vdm.output(...)` lines into the plugin section, renaming them as you like. Displays that report no EDID data (some laptop panels) get a connector selector. Or, with the displays arranged as kanshi had them (from v0.8), [capture the layout](#capturing-a-layout): the declarations and the profile come together.
 3. Translate each kanshi `profile` into a `vdm.profile`:
 
@@ -318,7 +349,7 @@ What comes back:
 - after a plugin reload, the windows waiting to go back to a display that went away;
 - after a restart, a *place* for every window that was open: the next window that opens with the same class and initial title (else the same class) goes to the same desktop on the same display, floating geometry and fullscreen included. Each place is used once and waits until a window takes it; `hyprctl vdctl session forget` drops the ones still waiting. A window launched with `vdctl exec` goes where the launch says, and places win over application rules.
 
-The plugin does not launch applications: start them as usual (`hl.exec_once`, autostart) and they find their place. A file written by a Hyprland instance that is still running is neither read nor written (`session_ignored` warning); an unreadable file is renamed `session.json.bad`. `hyprctl vdsession` shows the file and the places waiting, see [ipc.md](ipc.md#vdsession).
+The plugin does not launch applications: start them as usual (autostart) and they find their place. A file written by a Hyprland instance that is still running is neither read nor written (`session_ignored` warning); an unreadable file is renamed `session.json.bad`. `hyprctl vdsession` shows the file and the places waiting, see [ipc.md](ipc.md#vdsession).
 
 ## Swipe
 

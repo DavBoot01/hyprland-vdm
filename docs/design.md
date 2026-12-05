@@ -2,7 +2,7 @@
 
 This document explains how hyprland-vdm works: the concepts it is built on, how it reacts to the displays connected to the machine, and why it was designed this way. The configuration options are listed in [configuration.md](configuration.md); the interface for external applications is described in [ipc.md](ipc.md).
 
-> **Status.** This is the design as implemented in v0.8, with [capturing a layout](#capturing-a-layout).
+> **Status.** This is the design as implemented in v0.9, with [desktop properties](#desktop-properties).
 
 ## Contents
 
@@ -15,6 +15,7 @@ This document explains how hyprland-vdm works: the concepts it is built on, how 
 - [Docking](#docking)
 - [Sessions](#sessions)
 - [Capturing a layout](#capturing-a-layout)
+- [Desktop properties](#desktop-properties)
 - [Lifecycle](#lifecycle)
 - [Coexistence with the user configuration](#coexistence-with-the-user-configuration)
 - [Errors, logging and compatibility](#errors-logging-and-compatibility)
@@ -976,6 +977,115 @@ Smoke tests (nested instance):
 | M8-04 | The editing mode: suspending selection and the override warning, ending on reload, cancel, hot-plug and lid; notices and event. |
 | M8-05 | Interface and documentation: `vdprofile capture`, `vdctl layout`, Lua functions, `vdprofile.editing`, schemas (the new `vdprofile` one), `configuration.md`, `ipc.md`, this document; the smoke scenarios. |
 | M8-06 | Release v0.8: changelog, a try at the owner's desks (home and work), version. |
+
+## Desktop properties
+
+*Planned for v0.9. Decided 2026-12-05 with the owner.*
+
+Every desktop looks the same today: the layout, the gaps and the decorations are Hyprland's global ones. With **desktop properties** a desktop has its own: a `Code` desktop tiled with `master`, a `Media` desktop without gaps or borders, a wallpaper for each desktop. The properties go with the desktop: switching shows them on every output of the group at once.
+
+Decided with the owner:
+
+- **What a desktop can have:** a layout and its options, gaps and border size, decorations (rounding, shadow, decorations off), and a wallpaper.
+- **Declared with `vdm.desktop(n, spec)`**, one call per desktop, with defaults for every desktop in `vdm.desktops`. Rejected: a table of properties inside `vdm.desktops` (one long declaration, and the desktop's number far from what it gets).
+- **Changed at runtime until the next reload**, as renaming: `vdctl desktop`, the Lua function, the options bubble of yk-qshell.
+- **The plugin does not set the wallpaper.** It declares the wallpaper of every output in its state and in an event, `vdm.wallpapers`, and a script applies it with the tool the user has (hyprpaper, swww, swaybg, a shell). The repository carries an example script for hyprpaper, `contrib/wallpaper/`. Rejected: the plugin talking to hyprpaper itself (a dependency on a program and its IPC, which changed in hyprpaper 0.8, and nothing for users of other tools).
+
+### Declaring the properties
+
+```lua
+vdm.desktops({ min = 3, max = 9, names = { "Main", "Web", "Code", "Chat", "Media" },
+    layout = "dwindle", wallpaper = "~/Pictures/Wallpapers/default.jpg" })   -- defaults
+vdm.desktop(3, { layout = "master", layout_opts = { orientation = "left" } })
+vdm.desktop(5, { gaps_in = 0, gaps_out = 0, border_size = 0, no_rounding = true,
+    wallpaper = "~/Pictures/Wallpapers/cinema.jpg" })
+```
+
+| Field | Type | Meaning |
+|---|---|---|
+| `layout` | string | Hyprland's tiled layout: `dwindle`, `master`, `scrolling`, or one a layout plugin registers. |
+| `layout_opts` | table | The layout's options by name (`orientation` for master, `direction` for scrolling), string, boolean or number values. |
+| `gaps_in`, `gaps_out` | number or string | As Hyprland takes them: one number, or `"top right bottom left"`. |
+| `border_size` | integer | Border width in pixels. |
+| `no_rounding`, `no_shadow`, `decorate` | boolean | Rounding off, shadow off, decorations on or off. |
+| `wallpaper` | string | Anything the wallpaper script understands, usually a path; a leading `~/` is expanded. The plugin does not read it. |
+
+The field names are those of Hyprland's `hl.workspace_rule`, so a user who knows one knows the other. `vdm.desktop` can be called only from the configuration file, after `vdm.desktops`, at most once per desktop, for `1 ≤ n ≤ max`: a desktop that does not exist yet (above the current number) gets its properties when it is created. Unknown fields and wrong types are configuration errors, as everywhere. A field not set anywhere is left to Hyprland: the plugin sets in its rule only the fields a desktop has.
+
+**Resolution**, field by field: the value set at runtime, else the desktop's `vdm.desktop`, else the default in `vdm.desktops`, else none (Hyprland's). Static slots have no desktop: their workspace gets the defaults only.
+
+### How they are applied
+
+The plugin already owns a workspace rule for every workspace of every active lane ([persistence](#persistence)): `persistent`, `monitor`, `default_name`. The properties of desktop `d` are written into the rules of desktop `d`'s workspaces on every lane, so Hyprland applies them by itself, on every output, whether the workspace is shown or not:
+
+- **gaps, border and decorations** are read from the rule whenever Hyprland lays the workspace out;
+- **the layout** is chosen from the rule when the workspace is created, and changed by `updateWorkspaceLayouts`, which moves the windows into the new layout.
+
+After changing its rules the plugin schedules Hyprland's refresh of layouts and windows, once per change however many rules it touched.
+
+The rules are rewritten after every reload (as today), when a desktop is created, and when one is removed: **the properties follow the desktops' windows**, as names do. When desktop `k` is destroyed and `k + 1 … n` become `k … n − 1`, the properties set by `vdm.desktop` and at runtime shift down with them; the defaults stay. A user workspace rule on a single id of the reserved range is already overridden with a warning; rules with selectors (`w[tv1]`, `f[1]`, as for smart gaps) are merged by Hyprland with the plugin's, and the desktop's fields win ([spike](#what-hyprland-057-gives-spike-2)).
+
+### Runtime changes
+
+`vdctl desktop <n> set <field>=<value>…` and `vdctl desktop <n> reset [<field>…]` (`current` for the active desktop of the focused output's group), in JSON `{"op":"desktop","desktop":n,"set":{…}}` and `{"op":"desktop","desktop":n,"reset":[…]}` (an empty list resets every field). Lua: `vdm.set_properties(n, spec)` and `vdm.reset_properties(n, fields)`. A value set at runtime lasts until the next reload and is kept in the session, as runtime names; `reset` drops it, so the configured value applies again. Values are checked as in the configuration; a wrong one is `bad_argument`. Never queued: a change while outputs settle is applied to the rules at once and to the workspaces when they exist.
+
+### Wallpapers
+
+The wallpaper of an output is the wallpaper of the desktop it shows, or the defaults' for a static slot, or none. It changes when a group switches, a desktop's wallpaper changes (runtime, reload), the slots change (hot-plug, a profile), or the desktop shown is renumbered. Every time the wallpaper of at least one output changes, the plugin posts **`vdm.wallpapers`** with every managed output; it also posts it once after loading. Each of those changes is announced by another event (`vdm.desktop`, `vdm.desktops`, `vdm.layout`, `vdm.profile`, `vdm.ready`), so the plugin computes the list after every event it posts and compares it with the last one sent, instead of tracking every cause:
+
+```json
+{"v":1,"seq":42,"outputs":[
+  {"connector":"DP-4","output":"home_1","desktop":3,"wallpaper":"/home/u/Pictures/Wallpapers/code.jpg"},
+  {"connector":"eDP-1","output":"embedded","desktop":null,"wallpaper":null}]}
+```
+
+The whole list, not the outputs that changed: a script applies it as it is, with no state of its own. `vdstatus.slots[].wallpaper` gives the same at any time, for a script that starts later. `null` means no wallpaper is declared: the script leaves that output alone (or applies its own default).
+
+**The example script**, `contrib/wallpaper/vdm-wallpaper.sh`: reads `vdstatus` once, then follows `vdm.wallpapers` on socket2 and sets each output's wallpaper with `hyprctl hyprpaper wallpaper` (no `preload` since hyprpaper 0.8), skipping outputs whose wallpaper did not change. It needs `jq` and `socat`. It is an example, outside the plugin and its tests' guarantees; a script that rotates wallpapers (as the owner's `wallpaper-changer.sh`) must leave the outputs with a declared wallpaper alone, or the two fight.
+
+### Interface additions
+
+| Where | Addition |
+|---|---|
+| Configuration | `vdm.desktop(n, spec)`; the property fields as defaults in `vdm.desktops`. |
+| `vdctl` | `desktop <n\|current> set <field>=<value>…`, `desktop <n\|current> reset [<field>…]`; JSON `op: "desktop"`. |
+| Lua | `vdm.set_properties(n, spec)`, `vdm.reset_properties(n, fields)`. |
+| `vdstatus` | `desktops[].properties` (the resolved fields that are set) and `desktops[].runtime` (the names of the fields set at runtime); `slots[].wallpaper`. The text form lists the properties after each desktop, runtime fields marked with `*`. |
+| Events | `vdm.wallpapers` (`outputs[]`: `connector`, `output`, `desktop`, `wallpaper`); `vdm.desktops` with cause `properties` and the desktop, when its properties change. |
+| Session | The runtime properties, by desktop, as runtime names. |
+| Schemas | `vdctl`, `vdstatus`, `events`. |
+| Repository | `contrib/wallpaper/` with the example script and its README. |
+
+All additions within API version 1.
+
+### What Hyprland 0.57 gives (spike)
+
+Tried on 2026-12-05 (M10-02), in the test container with three kitty windows on workspace 1, and hyprpaper on the owner's machine:
+
+- **Every field is honoured on a workspace that has windows**, shown or hidden: `layout` (dwindle to master and back, the windows re-laid in the new layout), `layout_opts` (master `orientation = "top"`), `gaps_in`, `gaps_out`, `border_size`. A hidden workspace gets the new layout when it is shown.
+- **A rule alone changes nothing on screen**: Hyprland re-reads workspace rules when it lays a workspace out. `hl.workspace_rule` schedules a refresh after adding its rule (`REFRESH_MONITOR_STATES | REFRESH_WINDOW_STATES`); the plugin, after changing its rules, schedules `REFRESH_LAYOUTS | REFRESH_WINDOW_STATES` through the same refresher: layouts updated (`updateWorkspaceLayouts`), monitors recalculated, window data and decorations updated. Not the monitor states, which would reload the monitor rules.
+- **The rule added last wins, field by field**: Hyprland merges every rule matching a workspace in their order. The plugin adds its rules after the configuration is read, so a desktop's fields win over the user's rules with selectors (`w[tv1]` for smart gaps); the fields a desktop does not set are left to them. A rule added later at runtime (`hyprctl eval 'hl.workspace_rule{…}'`) wins over the plugin's.
+- **A runtime `hl.workspace_rule` on a single id of the reserved range is merged into the plugin's rule** (Hyprland's `replaceOrAdd` finds it by its workspace string), not added beside it; the plugin rewrites its fields at the next change of properties, slots or configuration, so such a change does not last. In the configuration the user's rule comes first and is already reported as a conflict.
+- **hyprpaper 0.8.5**: `hyprctl hyprpaper wallpaper "<monitor>,<path>"` sets a wallpaper at once (a few milliseconds), with no `preload`; `preload`, `unload` and `listloaded` are no longer requests (`invalid hyprpaper request`), `listactive` lists what each monitor shows.
+
+### Tests
+
+- **Unit:** parsing and validation of the fields (types, ranges, unknown fields, `layout_opts` values, `~/` expansion); resolution (runtime, desktop, defaults, none; static slots); properties shifting on destroy; the wallpapers list for groups, static slots and outputs without a slot; which changes post `vdm.wallpapers` and which do not; the session round trip of runtime properties; `vdctl desktop` parsing.
+- **Smoke:** a desktop with `master` and one with no gaps, read back from `hyprctl workspacerules -j` and from window geometry; switching and `vdm.wallpapers` on every output; `vdctl desktop set/reset` and a reload undoing it; destroy shifting properties; schemas of `vdstatus` and the events.
+
+### Tasks
+
+| Task | Content |
+|---|---|
+| M10-01 | Design: this section. |
+| M10-02 | Spike: layouts, gaps, decorations and `layout_opts` changed live through the plugin's rules; merging with user rules with selectors; hyprpaper 0.8.5's requests. |
+| M10-03 | Properties, the pure part: fields, validation, resolution, shifting on destroy, the wallpapers list; unit tests. |
+| M10-04 | Applying: the plugin's workspace rules, re-layout, layout update; `vdm.desktop` and the defaults in the configuration; runtime `set` and `reset`, the session. |
+| M10-05 | Wallpapers: `vdm.wallpapers`, `vdstatus.slots[].wallpaper`, the example script in `contrib/wallpaper/`. |
+| M10-06 | Interface and documentation: `vdctl desktop`, Lua functions, `vdstatus`, events, schemas, `configuration.md`, `ipc.md`, this document; the smoke scenarios. |
+| M10-07 | Release v0.9: changelog, a try on the owner's machine, version. |
+
+After the release, as for v0.8: the Yoke Plugin (the properties in `desktops.status`, a command to set them) and yk-qshell (a layout picker in the options bubble).
 
 ## Lifecycle
 

@@ -153,6 +153,10 @@ public:
     /** @brief Renames a desktop and its workspaces on every lane, until the next reload. */
     Result<void> renameDesktop(int desktop, const std::string &name);
 
+    /** @brief Sets or resets a desktop's properties until the next reload (v0.9): the rules
+     *         of its workspaces on every lane change, and Hyprland lays them out again. */
+    Result<void> desktopProperties(const SPropertiesCommand &command);
+
     /**
      * @brief Adds a desktop at the end: its workspaces on every managed lane, adopted with
      *        their windows if they exist. Nothing switches, focus does not move.
@@ -308,6 +312,17 @@ private:
     /** @brief Desktops as [{index, name}], for vdm.desktops. */
     nlohmann::json desktopList() const;
 
+public:
+    /** @brief Every managed output's wallpaper, as vdm.wallpapers lists it:
+     *         [{connector, output, desktop, wallpaper}] (v0.9). */
+    nlohmann::json wallpaperList() const;
+
+private:
+    /** @brief Posts vdm.wallpapers when an output's wallpaper is not the one last posted. */
+    void postWallpapersIfChanged();
+    /// The list last posted with vdm.wallpapers (null: none yet since load).
+    nlohmann::json m_lastWallpapers;
+
     /** @brief Posts vdm.desktops: the list, count, cause and the desktop concerned. */
     void postDesktops(std::string_view cause, std::optional<int> desktop) const;
 
@@ -405,6 +420,10 @@ private:
     /** @brief Creates (or adopts) a managed workspace, persistent and on @p connector. */
     void ensureWorkspace(Scheme::WorkspaceId id, const std::string &connector,
                          const std::string &name);
+
+    /** @brief The properties the rule of @p id carries: its desktop's, or the defaults alone
+     *         for a static slot's workspace. */
+    SDesktopProperties propertiesOf(Scheme::WorkspaceId id) const;
 
     /** @brief The window @p address names (canonical form), or the focused one. */
     Result<CHyprlandUtils::WindowInfo>

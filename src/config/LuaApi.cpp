@@ -152,6 +152,44 @@ int desktopsImpl(lua_State *L) {
     return results;
 }
 
+constexpr char DESKTOP[] = "desktop";
+
+/** @brief hl.plugin.vdm.desktop(n, spec): the properties of one desktop (v0.9). */
+int desktopImpl(lua_State *L) {
+    auto &hypr = CHyprlandUtils::get();
+    if (!hypr.isParsingConfig())
+        return raise(L, DESKTOP, "configuration function, call it from the configuration file");
+    const auto where = callerLocation(L);
+    const int desktop = lua_isinteger(L, 1) ? static_cast<int>(lua_tointeger(L, 1)) : 0;
+    const auto report = [&](std::string_view message) {
+        g_declarations.hasErrors = true;
+        hypr.reportConfigError(
+            std::format("{} hl.plugin.vdm.{}({}): {}", where, DESKTOP, desktop, message));
+    };
+    if (!g_declarations.desktops) {
+        report("call vdm.desktops first");
+        return 0;
+    }
+    auto &config = *g_declarations.desktops;
+    if (desktop < 1 || desktop > config.maxDesktops()) {
+        report(std::format("the first argument must be a desktop number from 1 to {}",
+                           config.maxDesktops()));
+        return 0;
+    }
+    if (config.desktops.contains(desktop)) {
+        report("called more than once for this desktop");
+        return 0;
+    }
+    auto properties = readProperties(L, 2);
+    if (!properties) {
+        for (const auto &error : properties.error())
+            report(error);
+        return 0;
+    }
+    config.desktops[desktop] = std::move(*properties);
+    return 0;
+}
+
 /**
  * @brief Body of vdm.output / vdm.profile: (name, spec), read, checked against the earlier
  *        declarations by @p check, then appended to @p list.
@@ -397,6 +435,58 @@ int renameImpl(lua_State *L) {
     const SRenameCommand command{static_cast<int>(lua_tointeger(L, 1)), lua_tostring(L, 2)};
     if (const auto result = CVirtualDesktopManager::getInstance().submit(command); !result)
         return raise(L, RENAME, result.error().message);
+    return 0;
+}
+
+constexpr char SET_PROPERTIES[] = "set_properties";
+
+/** @brief hl.plugin.vdm.set_properties(desktop, spec): until the next reload (v0.9). */
+int setPropertiesImpl(lua_State *L) {
+    int results = 0;
+    if (!inRuntimePhase(L, SET_PROPERTIES, results))
+        return results;
+    if (!lua_isinteger(L, 1) || !lua_istable(L, 2))
+        return raise(L, SET_PROPERTIES, "usage: set_properties(desktop, { field = value, … })");
+    auto properties = readProperties(L, 2);
+    if (!properties)
+        return raise(L, SET_PROPERTIES, properties.error().front());
+    if (properties->empty())
+        return raise(L, SET_PROPERTIES, "give at least one property");
+    SPropertiesCommand command;
+    command.desktop = static_cast<int>(lua_tointeger(L, 1));
+    command.set = std::move(*properties);
+    if (const auto result = CVirtualDesktopManager::getInstance().submit(command); !result)
+        return raise(L, SET_PROPERTIES, result.error().message);
+    return 0;
+}
+
+constexpr char RESET_PROPERTIES[] = "reset_properties";
+
+/** @brief hl.plugin.vdm.reset_properties(desktop, fields?): every runtime field without. */
+int resetPropertiesImpl(lua_State *L) {
+    int results = 0;
+    if (!inRuntimePhase(L, RESET_PROPERTIES, results))
+        return results;
+    constexpr auto usage = "usage: reset_properties(desktop) or reset_properties(desktop, { \"layout\", … })";
+    if (!lua_isinteger(L, 1) || !(lua_isnoneornil(L, 2) || lua_istable(L, 2)))
+        return raise(L, RESET_PROPERTIES, usage);
+    SPropertiesCommand command;
+    command.desktop = static_cast<int>(lua_tointeger(L, 1));
+    command.reset.emplace();
+    if (lua_istable(L, 2)) {
+        const auto n = lua_rawlen(L, 2);
+        for (lua_Integer i = 1; i <= static_cast<lua_Integer>(n); ++i) {
+            lua_rawgeti(L, 2, i);
+            if (lua_type(L, -1) != LUA_TSTRING) {
+                lua_pop(L, 1);
+                return raise(L, RESET_PROPERTIES, usage);
+            }
+            command.reset->emplace_back(lua_tostring(L, -1));
+            lua_pop(L, 1);
+        }
+    }
+    if (const auto result = CVirtualDesktopManager::getInstance().submit(command); !result)
+        return raise(L, RESET_PROPERTIES, result.error().message);
     return 0;
 }
 
@@ -714,6 +804,8 @@ void registerFunctions() {
     auto &hypr = CHyprlandUtils::get();
     if (!hypr.addLuaFunction(DESKTOPS, &entry<desktopsImpl, DESKTOPS>))
         AppLog::logError("failed to register hl.plugin.vdm.desktops");
+    if (!hypr.addLuaFunction(DESKTOP, &entry<desktopImpl, DESKTOP>))
+        AppLog::logError("failed to register hl.plugin.vdm.desktop");
     if (!hypr.addLuaFunction(DEFAULTS, &entry<defaultsImpl, DEFAULTS>))
         AppLog::logError("failed to register hl.plugin.vdm.defaults");
     if (!hypr.addLuaFunction(OUTPUT, &entry<outputImpl, OUTPUT>))
@@ -730,6 +822,10 @@ void registerFunctions() {
         AppLog::logError("failed to register hl.plugin.vdm.create");
     if (!hypr.addLuaFunction(DESTROY, &entry<destroyImpl, DESTROY>))
         AppLog::logError("failed to register hl.plugin.vdm.destroy");
+    if (!hypr.addLuaFunction(SET_PROPERTIES, &entry<setPropertiesImpl, SET_PROPERTIES>))
+        AppLog::logError("failed to register hl.plugin.vdm.set_properties");
+    if (!hypr.addLuaFunction(RESET_PROPERTIES, &entry<resetPropertiesImpl, RESET_PROPERTIES>))
+        AppLog::logError("failed to register hl.plugin.vdm.reset_properties");
     if (!hypr.addLuaFunction(RENAME, &entry<renameImpl, RENAME>))
         AppLog::logError("failed to register hl.plugin.vdm.rename");
     if (!hypr.addLuaFunction(USE_PROFILE, &entry<useProfileImpl, USE_PROFILE>))

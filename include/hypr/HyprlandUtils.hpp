@@ -13,6 +13,8 @@
 
 #include <hyprland/src/plugins/PluginAPI.hpp>
 
+#include "core/DesktopProperties.hpp"
+
 #include <cstdint>
 #include <expected>
 #include <functional>
@@ -234,10 +236,14 @@ public:
      * onConfigReloaded().
      *
      * @param defaultName Name Hyprland gives the workspace when it creates it itself.
+     * @param properties The desktop's properties (v0.9): the rule carries the fields that are
+     *        set and none of the others. When they change, Hyprland's layouts and windows are
+     *        refreshed (once, however many rules changed before the next frame).
      * @return true if the rule is installed.
      */
     bool setManagedWorkspaceRule(WorkspaceId id, std::string_view monitorName,
-                                 std::string_view defaultName = "");
+                                 std::string_view defaultName = "",
+                                 const VDM::SDesktopProperties &properties = {});
 
     /**
      * @brief Disables every rule installed by setManagedWorkspaceRule() and drops the

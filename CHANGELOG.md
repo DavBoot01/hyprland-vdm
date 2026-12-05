@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.9.0 — 2026-12-05
+
+Desktop properties: each desktop can have its own layout, gaps, border, decorations and wallpaper.
+
+- The fields `layout`, `layout_opts`, `gaps_in`, `gaps_out`, `border_size`, `no_rounding`, `no_shadow`, `decorate` and `wallpaper` in `vdm.desktops` are the defaults of every desktop; `vdm.desktop(n, spec)` sets those of one desktop. They go into the plugin's workspace rules on every lane, so they apply on every output, also to workspaces not shown, and win over selector rules for the fields they set. Static outputs get the defaults only. A destroyed desktop's followers keep their own properties under their new number.
+- At runtime, until the next reload: `vdctl desktop <n|current> set <field>=<value>…` and `reset [<field>…]` (JSON `op: "desktop"`), `vdm.set_properties` and `vdm.reset_properties`. The layout changes at once; the session keeps them.
+- Wallpapers stay outside the plugin: `vdstatus.slots[].wallpaper` and the new `vdm.wallpapers` event (every output, whenever one changes) say which wallpaper each output should have, and `contrib/wallpaper/vdm-wallpaper.sh` is an example that applies it with hyprpaper.
+- `vdstatus.desktops[].properties` and `runtime`; `vdm.desktops` with cause `properties`.
+- All additions within API version 1; schemas updated (`vdctl`, `vdstatus`, `events`).
+
 ## v0.8.0 — 2026-12-04
 
 Capturing a layout: arrange the displays of a desk with any tool and get the profile to paste.

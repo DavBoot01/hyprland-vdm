@@ -15,12 +15,38 @@
     { "$ref": "#/$defs/destroy" },
     { "$ref": "#/$defs/lid" },
     { "$ref": "#/$defs/session" },
-    { "$ref": "#/$defs/layout" }
+    { "$ref": "#/$defs/layout" },
+    { "$ref": "#/$defs/desktop_properties" }
   ],
   "$defs": {
     "desktop": { "type": "integer", "minimum": 1 },
     "address": { "type": "string", "pattern": "^(0x)?[0-9a-fA-F]+$" },
     "output": { "type": "string", "minLength": 1, "description": "Connector name or output declaration name." },
+    "gaps": {
+      "oneOf": [
+        { "type": "integer", "minimum": 0 },
+        { "type": "string", "pattern": "^ *[0-9]+( +[0-9]+){0,3} *$" },
+        { "type": "array", "items": { "type": "integer", "minimum": 0 }, "minItems": 4, "maxItems": 4 }
+      ],
+      "description": "Pixels: one value for every side, a string of one to four values as CSS margins (\"0 8\"), or [top, right, bottom, left]."
+    },
+    "properties": {
+      "type": "object",
+      "description": "Desktop properties (v0.9); every field is optional.",
+      "properties": {
+        "layout": { "type": "string", "minLength": 1 },
+        "layout_opts": { "type": "object", "additionalProperties": { "type": ["string", "boolean", "number"] } },
+        "gaps_in": { "$ref": "#/$defs/gaps" },
+        "gaps_out": { "$ref": "#/$defs/gaps" },
+        "border_size": { "type": "integer", "minimum": 0 },
+        "no_rounding": { "type": "boolean" },
+        "no_shadow": { "type": "boolean" },
+        "decorate": { "type": "boolean" },
+        "wallpaper": { "type": "string", "minLength": 1, "description": "Path of an image; a leading ~ is the home directory." }
+      },
+      "additionalProperties": false
+    },
+    "field": { "enum": ["layout", "layout_opts", "gaps_in", "gaps_out", "border_size", "no_rounding", "no_shadow", "decorate", "wallpaper"] },
     "switch": {
       "type": "object",
       "properties": {
@@ -162,6 +188,19 @@
         "action": { "enum": ["edit", "cancel"] }
       },
       "required": ["op", "action"],
+      "additionalProperties": false
+    },
+    "desktop_properties": {
+      "type": "object",
+      "description": "Sets or resets a desktop's properties until the next reload; desktop \"current\" or absent: the active desktop of the focused output's group. reset [] resets every field set at runtime (v0.9).",
+      "properties": {
+        "op": { "const": "desktop" },
+        "desktop": { "oneOf": [ { "$ref": "#/$defs/desktop" }, { "const": "current" } ] },
+        "set": { "allOf": [ { "$ref": "#/$defs/properties" } ], "minProperties": 1 },
+        "reset": { "type": "array", "items": { "$ref": "#/$defs/field" } }
+      },
+      "required": ["op"],
+      "oneOf": [ { "required": ["set"] }, { "required": ["reset"] } ],
       "additionalProperties": false
     }
   }

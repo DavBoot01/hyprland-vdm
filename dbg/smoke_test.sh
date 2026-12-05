@@ -1071,6 +1071,95 @@ check_user_rules_untouched
 check_rule_conflicts
 check_windows
 
+section "desktop properties"
+# plugin_rule <id>: the plugin's own rule of workspace <id> (its default name ends in :<slot>).
+plugin_rule() {
+    hcj workspacerules | jq -c --arg w "$1" '[.[] | select(.workspaceString == $w and .enabled != false
+        and ((.defaultName // "") | test(":[0-9]+$")))] | last'
+}
+tiled_layout() { ws_json "$1" | jq -r .tiledLayout; }
+wallpapers_of() { event_payload vdm.wallpapers | jq -r '[.outputs[] | .wallpaper // "-"] | join(",")'; }
+default_layout=$(tiled_layout 1)
+vdm 'switch(1)' >/dev/null
+events_start
+extra_config 'vdm.desktops({ wallpaper = "~/default.jpg", gaps_out = 0 })
+vdm.desktop(2, { layout = "master", layout_opts = { orientation = "left" }, gaps_in = "1 2",
+                 border_size = 0, no_shadow = true, wallpaper = "/w/two.jpg" })'
+reload_config
+check "no configuration errors" test -z "$(config_errors)"
+rule=$(plugin_rule 2)
+check "desktop 2's rule carries its properties ($rule)" \
+    jqok '.gapsIn == [1,2,1,2] and .gapsOut == [0,0,0,0] and .borderSize == 0 and .shadow == false' <<<"$rule"
+check "desktop 2's rule on lane 2 too" jqok '.gapsIn == [1,2,1,2]' <<<"$(plugin_rule 202)"
+rule=$(plugin_rule 3)
+check "desktop 3 has the defaults only ($rule)" jqok '.gapsOut == [0,0,0,0] and (has("gapsIn") | not) and (has("borderSize") | not)' <<<"$rule"
+wait_for "layout of desktop 2" '[ "$(tiled_layout 2)" = master ]'
+check "desktop 2 is laid out with master ($(tiled_layout 2))" test "$(tiled_layout 2)" = master
+check "desktop 1 keeps the default layout ($(tiled_layout 1))" test "$(tiled_layout 1)" = "$default_layout"
+status=$(hcj vdstatus)
+check "vdstatus validates against the schema" schema_ok vdstatus <<<"$status"
+check "vdstatus desktops[1].properties" \
+    jqok '.desktops[1].properties | .layout == "master" and .layout_opts.orientation == "left" and .wallpaper == "/w/two.jpg"' <<<"$status"
+check "the home directory is expanded" jqok --arg h "$HOME/default.jpg" '.desktops[0].properties.wallpaper == $h' <<<"$status"
+check "vdstatus slots[].wallpaper" jqok --arg h "$HOME/default.jpg" '[.slots[].wallpaper] | all(. == $h)' <<<"$status"
+expect_vdm_event "vdm.wallpapers after the reload" wallpapers "[.outputs[].wallpaper] | all(. == \"$HOME/default.jpg\")"
+
+events_start
+vdm 'switch(2)' >/dev/null
+expect_vdm_event "switching to desktop 2 changes the wallpapers" wallpapers '[.outputs[] | .desktop == 2 and .wallpaper == "/w/two.jpg"] | all'
+n=$(vdm_events | grep -c '^vdm.wallpapers>>')
+vdm 'switch(2)' >/dev/null
+hc vdctl desktop 2 set decorate=true >/dev/null
+sleep 0.5
+check "no vdm.wallpapers when no wallpaper changes" test "$(vdm_events | grep -c '^vdm.wallpapers>>')" -eq "$n"
+
+events_start
+out=$(hc vdctl desktop current set layout=dwindle gaps_out=4,8 wallpaper=/w/night.jpg)
+check "vdctl desktop current set ($out)" test "$out" = ok
+wait_for "runtime layout" '[ "$(tiled_layout 2)" = dwindle ]'
+check "the runtime layout applies at once ($(tiled_layout 2))" test "$(tiled_layout 2)" = dwindle
+check "the runtime gaps are in the rule" jqok '.gapsOut == [4,8,4,8] and .gapsIn == [1,2,1,2]' <<<"$(plugin_rule 102)"
+expect_vdm_event "vdm.desktops with cause properties" desktops '.cause == "properties" and .desktop == 2'
+expect_vdm_event "vdm.wallpapers with the runtime wallpaper" wallpapers '[.outputs[].wallpaper] | all(. == "/w/night.jpg")'
+check "vdstatus lists the runtime fields" \
+    jqok '.desktops[1].runtime == ["layout", "gaps_out", "decorate", "wallpaper"]' <<<"$(hcj vdstatus)"
+answer=$(vdctl_json '{"op":"desktop","desktop":2,"reset":["layout"]}')
+check "JSON reset ($answer)" jqok '.ok == true' <<<"$answer"
+wait_for "configured layout back" '[ "$(tiled_layout 2)" = master ]'
+check "reset gives back the configured layout ($(tiled_layout 2))" test "$(tiled_layout 2)" = master
+out=$(vdm 'set_properties(3, { border_size = 7 })')
+check "vdm.set_properties ($out)" jqok '.borderSize == 7' <<<"$(plugin_rule 3)"
+out=$(vdm 'reset_properties(3)')
+check "vdm.reset_properties" jqok 'has("borderSize") | not' <<<"$(plugin_rule 3)"
+for bad in 'desktop 9 set layout=master|no desktop 9' 'desktop 2 set gaps_in=-1|negative' \
+           'desktop 2 set colour=red|no property'; do
+    out=$(hc vdctl "${bad%%|*}")
+    check "vdctl ${bad%%|*} fails (${out:0:50})" grep -q "${bad#*|}" <<<"$out"
+done
+out=$(vdm 'set_properties(2, { border_size = "x" })')
+check "vdm.set_properties with a wrong value fails (${out:0:60})" grep -q "border_size" <<<"$out"
+check_events_valid
+
+extra_config 'vdm.desktop(2, { layout = "master" })'
+reload_config
+check "vdm.desktop before vdm.desktops reported" grep -q "call vdm.desktops first" <<<"$(config_errors)"
+extra_config 'vdm.desktops({}); vdm.desktop(9, { layout = "master" }); vdm.desktop(2, {}); vdm.desktop(2, {})
+vdm.desktop(3, { gaps_in = "a" })'
+reload_config
+errors=$(config_errors)
+check "desktop out of range reported" grep -q "vdm.desktop(9): the first argument must be a desktop number from 1 to $DESKTOPS" <<<"$errors"
+check "second vdm.desktop for a desktop reported" grep -q "vdm.desktop(2): called more than once" <<<"$errors"
+check "wrong gaps reported" grep -q "vdm.desktop(3): field 'gaps_in'" <<<"$errors"
+extra_config ''
+reload_config
+check "no configuration errors after the fix" test -z "$(config_errors)"
+check "a reload drops the runtime properties" jqok '[.desktops[] | .runtime | length] | all(. == 0)' <<<"$(hcj vdstatus)"
+check "no property left in the rules" jqok 'has("gapsOut") or has("gapsIn") or has("borderSize") | not' <<<"$(plugin_rule 2)"
+wait_for "default layout back" '[ "$(tiled_layout 2)" = "$default_layout" ]'
+check "desktop 2 back to the default layout ($(tiled_layout 2))" test "$(tiled_layout 2)" = "$default_layout"
+vdm 'switch(1)' >/dev/null
+check_managed_workspaces
+
 section "monitor hot-plug"
 extra_config 'vdm.defaults({ notify_via = "events" })'
 reload_config

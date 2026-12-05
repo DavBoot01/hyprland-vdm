@@ -118,6 +118,7 @@ void CVirtualDesktopManager::restoreSessionDesktops() {
     if (m_model.config().variable())
         m_model.setCount(plan.count);
     m_model.restoreRuntimeNames(plan.names);
+    m_model.restoreRuntimeProperties(plan.properties);
     m_sessionGroups = plan.groups;
 }
 
@@ -301,6 +302,7 @@ SSession CVirtualDesktopManager::sessionSnapshot() const {
     s.plugin = PLUGIN_VERSION;
     s.count = m_model.count();
     s.names = m_model.runtimeNames();
+    s.properties = m_model.runtimeProperties();
     for (const auto &group : m_model.groups())
         s.groups.push_back({group, m_model.activeDesktop(group), m_model.previousDesktop(group)});
     s.forcedProfile = m_forcedProfile;

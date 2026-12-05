@@ -1,5 +1,6 @@
 #include "core/Commands.hpp"
 
+#include <algorithm>
 #include <charconv>
 #include <format>
 #include <map>
@@ -126,6 +127,18 @@ Result<SVdctlCommand> finish(SVdctlCommand command) {
     if (auto *l = std::get_if<SLayoutCommand>(&command);
         l && l->action != "edit" && l->action != "cancel")
         return bad(std::format("layout: '{}' is not edit or cancel", l->action));
+    if (auto *p = std::get_if<SPropertiesCommand>(&command)) {
+        if (p->reset) {
+            for (const auto &f : *p->reset)
+                if (!std::ranges::contains(SDesktopProperties::fieldNames(), f))
+                    return bad(std::format("desktop: no property '{}'", f));
+        } else {
+            if (p->set.empty())
+                return bad("desktop: set needs at least one <field>=<value>");
+            if (const auto errors = validate(p->set); !errors.empty())
+                return bad("desktop: " + errors.front());
+        }
+    }
     return command;
 }
 
@@ -191,11 +204,51 @@ Result<SVdctlCommand> parseExecWords(std::string_view text,
     return finish(exec);
 }
 
+/** @brief Sets @p key of @p p from the text of a vdctl word (gaps with commas). */
+Result<void> propertyFromText(SDesktopProperties &p, std::string_view key, std::string_view text) {
+    const auto boolean = [&](std::optional<bool> &field) -> Result<void> {
+        if (text != "true" && text != "false")
+            return bad(std::format("{}: '{}' is not true or false", key, text));
+        field = text == "true";
+        return {};
+    };
+    if (key == "layout") {
+        p.layout = std::string(text);
+    } else if (key.starts_with("layout_opts.") && key.size() > 12) {
+        if (!p.layoutOpts)
+            p.layoutOpts.emplace();
+        (*p.layoutOpts)[std::string(key.substr(12))] = std::string(text);
+    } else if (key == "gaps_in" || key == "gaps_out") {
+        std::string spaced(text);
+        std::ranges::replace(spaced, ',', ' ');
+        const auto gaps = parseGaps(spaced);
+        if (!gaps)
+            return bad(std::format("{}: {}", key, gaps.error()));
+        (key == "gaps_in" ? p.gapsIn : p.gapsOut) = *gaps;
+    } else if (key == "border_size") {
+        const auto n = number<int>(text);
+        if (!n)
+            return bad(std::format("border_size: '{}' is not an integer", text));
+        p.borderSize = *n;
+    } else if (key == "no_rounding") {
+        return boolean(p.noRounding);
+    } else if (key == "no_shadow") {
+        return boolean(p.noShadow);
+    } else if (key == "decorate") {
+        return boolean(p.decorate);
+    } else if (key == "wallpaper") {
+        p.wallpaper = std::string(text);
+    } else {
+        return bad(std::format("desktop: no property '{}'", key));
+    }
+    return {};
+}
+
 Result<SVdctlCommand> parseWords(std::string_view text) {
     const auto args = words(text);
     if (args.empty())
         return bad("missing operation: switch, move, rename, profile, focus, swap, exec, "
-                   "apply_rules, create, destroy, lid, session or layout");
+                   "apply_rules, create, destroy, lid, session, layout or desktop");
     const auto op = args[0];
 
     if (op == "switch") {
@@ -311,6 +364,32 @@ Result<SVdctlCommand> parseWords(std::string_view text) {
         if (args.size() != 2)
             return bad("layout: usage layout <edit|cancel>");
         return finish(SLayoutCommand{std::string(args[1])});
+    }
+    if (op == "desktop") {
+        if (args.size() < 3 || (args[2] != "set" && args[2] != "reset"))
+            return bad("desktop: usage desktop <n|current> set <field>=<value>… | reset [<field>…]");
+        SPropertiesCommand command;
+        if (args[1] != "current") {
+            auto d = desktopNumber(args[1]);
+            if (!d)
+                return std::unexpected(d.error());
+            command.desktop = *d;
+        }
+        if (args[2] == "reset") {
+            command.reset.emplace();
+            for (size_t i = 3; i < args.size(); ++i)
+                command.reset->emplace_back(args[i]);
+            return finish(command);
+        }
+        for (size_t i = 3; i < args.size(); ++i) {
+            const auto eq = args[i].find('=');
+            if (eq == std::string_view::npos || eq == 0 || eq + 1 >= args[i].size())
+                return bad(std::format("desktop: '{}' is not <field>=<value>", args[i]));
+            if (auto ok = propertyFromText(command.set, args[i].substr(0, eq), args[i].substr(eq + 1));
+                !ok)
+                return std::unexpected(ok.error());
+        }
+        return finish(command);
     }
     return bad(std::format("unknown operation '{}'", op));
 }
@@ -510,6 +589,38 @@ Result<SVdctlCommand> parseJson(std::string_view text) {
         if (!a)
             return std::unexpected(a.error());
         return finish(SLayoutCommand{*a});
+    }
+    if (*op == "desktop") {
+        if (auto ok = onlyFields(j, {"op", "desktop", "set", "reset"}); !ok)
+            return std::unexpected(ok.error());
+        SPropertiesCommand command;
+        if (j.contains("desktop") && j.at("desktop") != "current") {
+            VDM_FIELD(desktop, int, j, "desktop");
+            if (!desktop)
+                return bad("field 'desktop' must be a number or \"current\"");
+            command.desktop = desktop;
+        }
+        if (j.contains("set") == j.contains("reset"))
+            return bad("give either 'set' or 'reset'");
+        if (j.contains("reset")) {
+            if (!j.at("reset").is_array())
+                return bad("field 'reset' must be an array of field names");
+            command.reset.emplace();
+            for (const auto &f : j.at("reset")) {
+                if (!f.is_string())
+                    return bad("field 'reset' must be an array of field names");
+                command.reset->push_back(f.get<std::string>());
+            }
+            return finish(command);
+        }
+        const auto &set = j.at("set");
+        if (!set.is_object())
+            return bad("field 'set' must be an object");
+        auto properties = propertiesFromJson(set.dump());
+        if (!properties)
+            return bad("desktop: set: " + properties.error());
+        command.set = std::move(*properties);
+        return finish(command);
     }
     return bad(std::format("unknown operation '{}'", *op));
 }

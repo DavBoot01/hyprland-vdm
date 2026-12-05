@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.19)
 project(hyprland-vdm
-    VERSION 0.8.0
+    VERSION 0.9.0
     DESCRIPTION "Virtual Desktop Manager for Hyprland"
     LANGUAGES CXX
 )
@@ -57,6 +57,7 @@ add_library(vdm_core STATIC
     src/core/Session.cpp
     src/core/Places.cpp
     src/core/Capture.cpp
+    src/core/DesktopProperties.cpp
     src/config/LuaReader.cpp
 )
 target_include_directories(vdm_core PUBLIC ${CMAKE_SOURCE_DIR}/include)
@@ -158,6 +159,7 @@ if (VDM_BUILD_TESTS)
             tests/unit/SessionTest.cpp
             tests/unit/PlacesTest.cpp
             tests/unit/CaptureTest.cpp
+            tests/unit/DesktopPropertiesTest.cpp
         )
         target_link_libraries(vdm_unit_tests PRIVATE vdm_core GTest::gtest_main)
         target_compile_definitions(vdm_unit_tests PRIVATE

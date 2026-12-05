@@ -65,6 +65,52 @@ TEST(Vdctl, Layout) {
               std::string::npos);
 }
 
+TEST(Vdctl, DesktopProperties) {
+    auto c = parsed<SPropertiesCommand>(
+        "desktop 3 set layout=master layout_opts.orientation=left gaps_out=0,8 border_size=0 "
+        "no_shadow=true wallpaper=/w/a.jpg");
+    EXPECT_EQ(c.desktop, 3);
+    EXPECT_FALSE(c.reset);
+    EXPECT_EQ(c.set.layout, "master");
+    EXPECT_EQ(c.set.layoutOpts, (std::map<std::string, std::string>{{"orientation", "left"}}));
+    EXPECT_EQ(c.set.gapsOut, (SGaps{0, 8, 0, 8}));
+    EXPECT_EQ(c.set.borderSize, 0);
+    EXPECT_EQ(c.set.noShadow, true);
+    EXPECT_EQ(c.set.wallpaper, "/w/a.jpg");
+
+    auto r = parsed<SPropertiesCommand>("desktop current reset layout gaps_out");
+    EXPECT_FALSE(r.desktop);
+    EXPECT_EQ(r.reset, (std::vector<std::string>{"layout", "gaps_out"}));
+    EXPECT_EQ(parsed<SPropertiesCommand>("desktop 2 reset").reset, std::vector<std::string>{});
+
+    auto j = parsed<SPropertiesCommand>(
+        R"({"op":"desktop","desktop":2,"set":{"layout":"scrolling","gaps_in":4,"gaps_out":"0 8",
+            "layout_opts":{"direction":"right","n":2,"b":true},"decorate":false}})");
+    EXPECT_EQ(j.desktop, 2);
+    EXPECT_EQ(j.set.gapsIn, (SGaps{4, 4, 4, 4}));
+    EXPECT_EQ(j.set.gapsOut, (SGaps{0, 8, 0, 8}));
+    EXPECT_EQ(j.set.layoutOpts,
+              (std::map<std::string, std::string>{{"direction", "right"}, {"n", "2"}, {"b", "true"}}));
+    EXPECT_EQ(j.set.decorate, false);
+    EXPECT_EQ(parsed<SPropertiesCommand>(R"({"op":"desktop","desktop":"current","reset":[]})").reset,
+              std::vector<std::string>{});
+
+    EXPECT_NE(error("desktop 2").find("usage"), std::string::npos);
+    EXPECT_NE(error("desktop 2 set").find("at least one"), std::string::npos);
+    EXPECT_NE(error("desktop 2 set colour=red").find("no property 'colour'"), std::string::npos);
+    EXPECT_NE(error("desktop 2 set no_shadow=yes").find("not true or false"), std::string::npos);
+    EXPECT_NE(error("desktop 2 set gaps_in=-1").find("negative"), std::string::npos);
+    EXPECT_NE(error("desktop 2 set layout=").find("<field>=<value>"), std::string::npos);
+    EXPECT_NE(error("desktop 2 set border_size=-1").find("must not be negative"), std::string::npos);
+    EXPECT_NE(error("desktop 2 reset colour").find("no property 'colour'"), std::string::npos);
+    EXPECT_NE(error("desktop two set layout=master").find("not a desktop number"), std::string::npos);
+    EXPECT_NE(error(R"({"op":"desktop","desktop":2})").find("either 'set' or 'reset'"), std::string::npos);
+    EXPECT_NE(error(R"({"op":"desktop","desktop":2,"set":{"gaps_in":true}})").find("set: field 'gaps_in'"),
+              std::string::npos);
+    EXPECT_NE(error(R"({"op":"desktop","desktop":2,"set":{"layout":"a"},"reset":[]})").find("either"),
+              std::string::npos);
+}
+
 TEST(Vdctl, MoveWords) {
     auto m = parsed<SMoveCommand>("move 3 window=0x55d1 slot=1 x=10 y=20.5 follow").request;
     EXPECT_EQ(m.desktop, 3);

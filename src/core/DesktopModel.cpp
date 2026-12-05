@@ -52,6 +52,7 @@ bool naturalLess(std::string_view a, std::string_view b) {
 void CDesktopModel::configure(const SDesktopsConfig &config) {
     m_config = config;
     m_runtimeNames.clear();
+    m_runtimeProperties.clear();
     setCount(m_count == 0 ? m_config.minDesktops() : m_count);
 
     if (m_fromProfile) {
@@ -67,6 +68,7 @@ void CDesktopModel::configure(const SDesktopsConfig &config) {
 void CDesktopModel::setCount(int count) {
     m_count = std::clamp(count, m_config.minDesktops(), std::max(m_config.maxDesktops(), 1));
     std::erase_if(m_runtimeNames, [&](const auto &entry) { return entry.first > m_count; });
+    std::erase_if(m_runtimeProperties, [&](const auto &entry) { return entry.first > m_count; });
     // A group whose desktop no longer exists moves to the last one.
     for (auto &[group, desktop] : m_active)
         desktop = std::clamp(desktop, 1, m_count);
@@ -167,10 +169,23 @@ void CDesktopModel::destroy(const SDestroyPlan &plan) {
             explicitNames.push_back(std::nullopt);
     }
     explicitNames.erase(explicitNames.begin() + (plan.desktop - 1));
+    // Properties follow their windows too: what desktop d + 1 had of its own (configured and
+    // runtime, not the defaults) becomes desktop d's, hiding what is configured for d.
+    std::vector<SDesktopProperties> explicitProperties;
+    for (int d = 1; d <= m_count; ++d) {
+        const auto *runtime = m_runtimeProperties.contains(d) ? &m_runtimeProperties.at(d) : nullptr;
+        const auto configured = m_config.desktops.find(d);
+        explicitProperties.push_back(resolveProperties(
+            {}, configured != m_config.desktops.end() ? &configured->second : nullptr, runtime));
+    }
+    explicitProperties.erase(explicitProperties.begin() + (plan.desktop - 1));
     --m_count;
     for (int d = plan.desktop; d <= m_count; ++d)
         m_runtimeNames[d] = explicitNames[static_cast<size_t>(d - 1)].value_or("");
     std::erase_if(m_runtimeNames, [&](const auto &entry) { return entry.first > m_count; });
+    for (int d = plan.desktop; d <= m_count; ++d)
+        m_runtimeProperties[d] = {explicitProperties[static_cast<size_t>(d - 1)], true};
+    std::erase_if(m_runtimeProperties, [&](const auto &entry) { return entry.first > m_count; });
     for (auto &[group, active] : m_active)
         active = renumbered(active, plan.desktop);
     // The previous desktop follows its windows; one that became the active desktop is gone.
@@ -283,6 +298,59 @@ Result<void> CDesktopModel::rename(int desktop, std::string name) {
                         std::format("desktop {} is already called '{}'", other, name));
     m_runtimeNames[desktop] = std::move(name);
     return {};
+}
+
+SDesktopProperties CDesktopModel::properties(int desktop) const {
+    if (desktop < 1 || desktop > m_count)
+        return m_config.properties;
+    const auto configured = m_config.desktops.find(desktop);
+    const auto runtime = m_runtimeProperties.find(desktop);
+    return resolveProperties(m_config.properties,
+                             configured != m_config.desktops.end() ? &configured->second : nullptr,
+                             runtime != m_runtimeProperties.end() ? &runtime->second : nullptr);
+}
+
+Result<void> CDesktopModel::setProperties(int desktop, const SDesktopProperties &properties) {
+    if (desktop < 1 || desktop > m_count)
+        return fail(eErrorCode::NotFound,
+                    std::format("no desktop {} (there are {})", desktop, m_count));
+    if (const auto errors = validate(properties); !errors.empty())
+        return fail(eErrorCode::BadArgument, errors.front());
+    m_runtimeProperties[desktop].properties.overlay(properties);
+    return {};
+}
+
+Result<void> CDesktopModel::resetProperties(int desktop, const std::vector<std::string> &fields) {
+    if (desktop < 1 || desktop > m_count)
+        return fail(eErrorCode::NotFound,
+                    std::format("no desktop {} (there are {})", desktop, m_count));
+    for (const auto &field : fields)
+        if (!std::ranges::contains(SDesktopProperties::fieldNames(), field))
+            return fail(eErrorCode::BadArgument, std::format("no property '{}'", field));
+    const auto it = m_runtimeProperties.find(desktop);
+    if (it == m_runtimeProperties.end())
+        return {};
+    if (fields.empty())
+        it->second.properties = {};
+    else
+        it->second.properties.reset(fields);
+    // A desktop renumbered keeps hiding what is configured for its new number.
+    if (it->second.properties.empty() && !it->second.replacesConfigured)
+        m_runtimeProperties.erase(it);
+    return {};
+}
+
+void CDesktopModel::restoreRuntimeProperties(const std::map<int, SRuntimeProperties> &properties) {
+    for (const auto &[desktop, runtime] : properties)
+        if (desktop >= 1 && desktop <= m_count && validate(runtime.properties).empty())
+            m_runtimeProperties[desktop] = runtime;
+}
+
+CDesktopModel::SSlotWallpaper CDesktopModel::wallpaperOf(const SSlot &slot) const {
+    if (slot.isStatic)
+        return {std::nullopt, m_config.properties.wallpaper};
+    const int desktop = activeDesktop(slot.group);
+    return {desktop, properties(desktop).wallpaper};
 }
 
 std::vector<const SSlot *> CDesktopModel::managedSlots() const {
