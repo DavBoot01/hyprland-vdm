@@ -17,6 +17,7 @@ This document explains how hyprland-vdm works: the concepts it is built on, how 
 - [Capturing a layout](#capturing-a-layout)
 - [Desktop properties](#desktop-properties)
 - [Scratchpads](#scratchpads)
+- [Sticky windows](#sticky-windows)
 - [Lifecycle](#lifecycle)
 - [Coexistence with the user configuration](#coexistence-with-the-user-configuration)
 - [Errors, logging and compatibility](#errors-logging-and-compatibility)
@@ -1179,6 +1180,94 @@ Tried on 2026-12-06 (M11-02), in the test container with two outputs and hyprlan
 | M11-06 | Release v0.10: changelog, a try on the owner's machine, version. |
 
 After the release, as before: the Yoke Plugin (scratchpads in `desktops.status`, a toggle command) and yk-qshell.
+
+## Sticky windows
+
+*Planned for v0.11. Decided 2026-12-06 with the owner.*
+
+Some windows are wanted on every desktop: a music player, a video call, a chat kept at hand. Hyprland can **pin** a window, which then shows on every workspace of its output, but only a floating one, and pinning is lost on the next restart. A **sticky window** of hyprland-vdm follows its output from desktop to desktop, floating or tiled: when the output's group switches, the window is on the new desktop too.
+
+Decided with the owner:
+
+- **Made sticky by a key or by a rule**: a binding toggles the focused window (`vdm.toggle_sticky()`), and an application rule with `sticky = true` makes matching windows sticky when they open. Rejected: only one of the two (a key alone cannot cover an application opened every day; a rule alone cannot cover a window wanted for a while).
+- **Floating and tiled**: a tiled window is sticky too, keeping its place in the layout of every desktop as far as the layout allows. Rejected: floating only, which Hyprland's pin already gives.
+- **Moving it to a desktop unsticks it**: `vdctl move` (or a binding that moves windows to a desktop) means "put it there", so the window stays on that desktop as an ordinary window. Rejected: staying sticky and only changing the output it follows, which would make a move to a desktop do nothing visible.
+
+### Declaring and toggling
+
+```lua
+hl.bind("SUPER + P", function() vdm.toggle_sticky() end)
+vdm.app_rule({ match = { class = "^(Spotify|mpv)$" }, sticky = true })
+```
+
+- `vdm.toggle_sticky(address?)` toggles the focused window, or the one given; `vdctl sticky <on|off|toggle> [window=<address>]` does the same from a script.
+- `sticky = true` in `vdm.app_rule` makes a matching window sticky when it opens. Such a rule has no `desktop`: the window opens on the current desktop of the output it opens on, like a window with no rule, and then follows it. `slot`, `output` and `group` still choose the output. `follow` does not apply.
+- A window on a static output can be made sticky, but has nothing to follow: static outputs have no desktops. It follows again when it is on a managed output.
+- A window in a scratchpad cannot be sticky (`not_applicable`); moving a sticky window into a scratchpad unsticks it.
+
+### Following the switches
+
+A sticky window belongs to **its output**, the one it is on: when the workspace shown on that output changes to another desktop of the plugin, the window goes with it. Outputs are independent: a sticky window on the laptop panel follows the panel's slot, not the other outputs of the group. Moved to another output (with the mouse, `movewindow mon:`), it follows that one.
+
+- **Floating windows are pinned**: the plugin pins them with Hyprland's own pin, which moves them with the workspace at every change, with no animation and above the tiled windows. A sticky window made tiled is unpinned and followed by the plugin; made floating again, it is pinned again.
+- **Tiled windows are moved by the plugin**: on a switch, before showing the new workspaces, the plugin moves each sticky tiled window of an output from the workspace it leaves to the one it shows, so the window is already in the new desktop when it appears. Native changes (`sync_external`) are followed after the fact, when Hyprland reports them.
+- **Fullscreen** is kept: a sticky window fullscreen on one desktop is fullscreen on the next (to be confirmed by the spike, since Hyprland does not pin a fullscreen window).
+- Workspaces outside the plugin's desktops (a workspace the user opened by number beyond the reserved range, a special workspace) are not followed: the window stays on the last desktop it was on until the output shows a desktop again.
+
+### What sticky does not change
+
+- **A sticky window does not make a desktop occupied**: it is on every desktop, so spare desktops and `vdctl destroy` ignore it. Destroying the desktop it is on leaves it on the output's new current desktop.
+- `vdwindows` lists it on the desktop where it is at the moment, with `sticky: true`; clients that draw previews can show it on every desktop.
+- **Unsticking** leaves the window where it is: on the desktop shown at that moment.
+- Closing the window ends it; reopening the application makes it sticky again only through a rule.
+
+### Sessions
+
+A sticky window is saved as a place with `sticky: true` and its display: reopened after a restart, it goes to the current desktop of that display and is sticky again. The window's own rule, if any, would make it sticky anyway.
+
+### Interface additions
+
+| Where | Addition |
+|---|---|
+| Configuration | `sticky` in `vdm.app_rule` (then without `desktop` and `follow`). |
+| `vdctl` | `sticky <on\|off\|toggle> [window=<address>]`; JSON `op: "sticky"`, `action`, `window`. |
+| Lua | `vdm.toggle_sticky(address?)`. |
+| `vdwindows` | `sticky` on every window. |
+| `vdstatus` | `sticky` (the addresses of the sticky windows, with their connector). |
+| `vdrules` | `sticky` on every rule. |
+| Events | `vdm.sticky` (`address`, `sticky`, `connector`, `cause`: `toggle`, `rule`, `move`, `scratchpad`, `session`, `closed`) when a window becomes sticky or stops being sticky. |
+| Session | `sticky` in a place. |
+| Schemas | `vdctl`, `vdstatus`, `vdwindows`, `vdrules`, `vdsession`, `events`. |
+
+All additions within API version 1. **What changes for existing users**: nothing without `toggle_sticky` or a rule with `sticky`. The plugin pins and unpins only the windows it made sticky; a window the user pins with Hyprland's own `pin` is left alone, as it is today.
+
+### What Hyprland 0.57 gives (spike)
+
+To be tried (M12-02). From the sources of Hyprland 0.57.2: `pinWindow` refuses a window that is not floating or is fullscreen ("Window does not qualify to be pinned"); `CMonitor::changeWorkspace`, when not internal, moves the pinned windows of the old workspace to the new one (`assignToSpace`), and the plugin's switch calls it with `internal = false`, so pinned windows follow the plugin's switches. Questions for the spike:
+
+- moving a tiled window to a hidden workspace just before the switch: where it lands in the layout (dwindle, master, scrolling), and whether the switch animation shows it already there;
+- a fullscreen tiled window moved the same way: does it stay fullscreen on the new workspace;
+- a rule matching windows when they open: whether a tag set by a Hyprland window rule (`tag = "+vdm-sticky"`) is readable when the plugin sees the window open, so the plugin can leave the matching to Hyprland;
+- a pinned window and focus: which window has the focus after a switch (Hyprland keeps a pinned focused window focused);
+- floating changes (`togglefloating`) on a pinned window, and the events the plugin can follow for them.
+
+### Tests
+
+- **Unit:** which windows follow which output on a switch (groups, several outputs, static outputs, workspaces outside the desktops); unsticking on move and on scratchpad; emptiness ignoring sticky windows; rules with `sticky` (validation: no `desktop`, no `follow`); the session round trip of a sticky place; `vdctl sticky` parsing.
+- **Smoke:** toggle on a floating kitty (pinned, follows a switch, unsticks); a tiled kitty following switches forth and back; two outputs, each following its own; a rule making a window sticky when it opens; `vdctl move` unsticking; a sticky window not keeping a spare desktop; a native workspace change followed; schemas of `vdstatus`, `vdwindows`, `vdrules` and the events.
+
+### Tasks
+
+| Task | Content |
+|---|---|
+| M12-01 | Design: this section. |
+| M12-02 | Spike: pin, moving tiled and fullscreen windows across a switch, tags from window rules at map time, focus, in Hyprland 0.57. |
+| M12-03 | Sticky windows, the pure part: the sticky set, who follows which output, unsticking, emptiness, rules, session places; unit tests. |
+| M12-04 | Applying: pin and unpin, moving tiled windows on switches and native changes, floating changes, rules at map time, closing, sessions. |
+| M12-05 | Interface and documentation: `vdctl sticky`, Lua, `vdstatus`, `vdwindows`, `vdrules`, events, schemas, `configuration.md`, `ipc.md`, this document; the smoke scenarios. |
+| M12-06 | Release v0.11: changelog, a try on the owner's machine, version. |
+
+After the release, as before: the Yoke Plugin (sticky windows in the windows list, a toggle command) and yk-qshell.
 
 ## Lifecycle
 
