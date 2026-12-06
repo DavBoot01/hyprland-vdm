@@ -123,6 +123,10 @@
         "away": {
           "type": "boolean",
           "description": "Its display has no slot now: group main, with a home."
+        },
+        "scratchpad": {
+          "type": "string",
+          "description": "The scratchpad of its desktop the window was in (v0.10)."
         }
       },
       "required": [

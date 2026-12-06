@@ -84,6 +84,8 @@ A request is one line written to socket1; Hyprland answers and closes the connec
 | `vdctl layout <edit\|cancel>` | `edit` suspends the plugin's handling of the displays while they are arranged by hand with other tools (no selection, `vdctl profile` refused, no override warning); `cancel` ends it and puts the outputs back to the profile (`not_applicable` when not editing). A configuration reload ends it too, and a change of the connected displays or of the lid cancels it. `edit` is `not_applicable` without output or profile declarations. See [Capturing a layout](configuration.md#capturing-a-layout) (*from v0.8*). Never queued. |
 | `vdctl desktop <n\|current> set <field>=<value>…` | Set [properties](configuration.md#desktop-properties) of a desktop until the next reload: `layout`, `layout_opts.<name>`, `gaps_in`, `gaps_out` (one to four values separated by commas, `0,8`), `border_size`, `no_rounding`, `no_shadow`, `decorate` (`true` or `false`), `wallpaper`. Its workspaces on every lane change at once (*from v0.9*). |
 | `vdctl desktop <n\|current> reset [<field>…]` | Drop the fields set at runtime, all of them without a field: the configured values apply again (*from v0.9*). |
+| `vdctl scratchpad toggle <name>` | Summon the current desktop's [scratchpad](configuration.md#scratchpads) on the focused output (running its command when it is empty), bring it there from another output, or dismiss it (*from v0.10*). |
+| `vdctl scratchpad move <name> [window=<address>]` | Put the focused window, or the one given, into the current desktop's scratchpad; one already in it goes back to the current desktop on the focused output (*from v0.10*). |
 | `vdctl <json>` | Any of the above as a JSON object. |
 | `vdstatus` | Snapshot of the plugin state. |
 | `vdwindows [n]` | Desktops with their outputs and window geometry. |
@@ -95,7 +97,7 @@ A request is one line written to socket1; Hyprland answers and closes the connec
 
 In `exec`, the command is the rest of the line from its first word that is not an option; put `--` before it when it starts with `follow` or an option-like word. hyprctl reads `--long` options as its own unless they come after `--`: `hyprctl vdctl exec desktop=2 -- kitty --class notes`.
 
-Programs should use the JSON form, which has no quoting issues. The object has an `op` field (`switch`, `move`, `rename`, `profile`, `focus`, `swap`, `exec`, `apply_rules`, `create`, `destroy`, `lid`, `session`, `layout`, `desktop`) and the same parameters as the word form (`exec` takes the command in `command`, `lid` its state in `state`, `session` and `layout` their action in `action`; `desktop` takes either `set`, an object of properties, or `reset`, an array of field names):
+Programs should use the JSON form, which has no quoting issues. The object has an `op` field (`switch`, `move`, `rename`, `profile`, `focus`, `swap`, `exec`, `apply_rules`, `create`, `destroy`, `lid`, `session`, `layout`, `desktop`, `scratchpad`) and the same parameters as the word form (`exec` takes the command in `command`, `lid` its state in `state`, `session` and `layout` their action in `action`; `desktop` takes either `set`, an object of properties, or `reset`, an array of field names; `scratchpad` takes `action`, `name` and `window`):
 
 ```sh
 hyprctl -j vdctl '{"op":"move","desktop":3,"window":"0x55d1c2a0b3f0","output":"DP-2","follow":false}'
@@ -163,6 +165,7 @@ State of desktops, groups, slots and profile (also `vdm.status()` in Lua):
 - Without monitor profiles declared, every slot is in group `main`, `profile.kind` is `fallback` and `output` is `null`.
 - *From v0.6:* `groups[].previous` is the desktop the group showed before its last change (the target of `switch last`), or `null`. `lid` is `null` without an output declared with `lid = true`; otherwise its declaration name, whether the plugin counts the lid as `closed`, and the `source` of that state: `device` (the lid switch), `acpi` (read at load) or `manual` (`vdctl lid`).
 - *From v0.9:* `desktops[].properties` are the desktop's [properties](configuration.md#desktop-properties) that are set, runtime over configured over defaults (gaps as `[top, right, bottom, left]`, layout options as strings); `desktops[].runtime` names the fields set at runtime. `slots[].wallpaper` is the wallpaper of the desktop the slot shows (the defaults' for a static slot), or `null`.
+- *From v0.10:* `scratchpads` lists the scratchpads declared with `vdm.scratchpad`, `[{name, exec}]` (`exec` `null` without a command); `desktops[].scratchpads` the desktop's scratchpads that have windows, `[{name, windows}]` (the number of windows); `slots[].scratchpad` the plugin's scratchpad open on the output, `{desktop, name}`, or `null`.
 
 ### vdwindows
 
@@ -199,6 +202,7 @@ For one desktop, or all, the workspace of every slot with its windows (also `vdm
 - `fullscreen` is `none`, `maximized` or `fullscreen`; `group` lists the addresses of the window's group (Hyprland window groups, not desktop groups) or is `null`; `focus` is the position in Hyprland's focus history (0 = most recent).
 - `home` (*from v0.6*) is the display the window goes back to when it gets a slot again (declaration name, make/model/serial, or connector), or `null`: see [Docking](configuration.md#docking).
 - Static slots appear under desktop 1 only. Windows on unmanaged workspaces are not listed.
+- *From v0.10:* `desktops[].scratchpads` lists the desktop's [scratchpads](configuration.md#scratchpads) that have windows: `name`, `open` (the connector it is open on, or `null`) and `windows`, positioned relative to the output they are on.
 - Addresses are the values `hyprctl clients` prints, so clients can match them with Hyprland's own objects. In Quickshell the same window is a `HyprlandToplevel`, which `ScreencopyView` can draw for live previews: images never go through the plugin.
 
 ### vdprofile
@@ -217,7 +221,7 @@ The application rules declared with `vdm.app_rule`, in declaration order (*from 
 
 ### vdsession
 
-The session (*from v0.7*, see [configuration.md](configuration.md#sessions)), or `"session": null` with `persist = false`. `file` is the path the plugin uses, `writable` is `false` when another Hyprland instance owns it, `saved_at` is when this instance last wrote it (milliseconds since the epoch, `null` before), and `restored` says how the plugin started: `restart`, `reload` or `null` (nothing to restore). `pending` lists the places waiting for a window, in the order they are taken: `class`, initial `title`, `desktop`, the `display` identity, and where a window taking it would go now: `workspace` and `output` (`null` before the first setup), with `away` when its display has no slot and the place uses group `main`.
+The session (*from v0.7*, see [configuration.md](configuration.md#sessions)), or `"session": null` with `persist = false`. `file` is the path the plugin uses, `writable` is `false` when another Hyprland instance owns it, `saved_at` is when this instance last wrote it (milliseconds since the epoch, `null` before), and `restored` says how the plugin started: `restart`, `reload` or `null` (nothing to restore). `pending` lists the places waiting for a window, in the order they are taken: `class`, initial `title`, `desktop`, the `display` identity, and where a window taking it would go now: `workspace` and `output` (`null` before the first setup), with `away` when its display has no slot and the place uses group `main`; a window that was in a scratchpad has its `scratchpad` (*from v0.10*).
 
 ```json
 { "api": 1, "seq": 12, "session": { "file": "/home/u/.local/state/hyprland-vdm/session.json", "writable": true, "saved_at": 1796323753000, "restored": "restart",
@@ -241,6 +245,7 @@ Each event is one line on socket2: `vdm.<topic>>>` followed by a compact JSON ob
 | `vdm.windows` | Windows on managed workspaces changed | `workspaces` (ids touched) |
 | `vdm.notice` | A notification is issued and `notify_via` includes `events` | `level`, `code`, `message` |
 | `vdm.lid` | The lid state the plugin uses changed, with an output declared with `lid = true` (*from v0.6*) | `closed`, `source` (`device`, `acpi`, `manual`) |
+| `vdm.scratchpad` | A scratchpad of the plugin opened or closed on an output (*from v0.10*); a move is a close on one output and an open on the other | `desktop`, `name`, `connector`, `open`, `cause`: `toggle`, `switch`, `destroy`, or `native` (a special workspace toggled by Hyprland's own dispatchers) |
 | `vdm.wallpapers` | The wallpaper of at least one output changed (a switch, a desktop's wallpaper, the slots), and once after the plugin loads (*from v0.9*) | `outputs`: every managed output, `[{connector, output, desktop, wallpaper}]`; `desktop` is `null` for a static slot, `wallpaper` `null` when none is declared. See [contrib/wallpaper](../contrib/wallpaper/README.md). |
 | `vdm.session` | The plugin restored a session, or the places waiting for a window changed (*from v0.7; for the places waiting from v0.7.1*) | `restored` (`restart`, `reload`; `null` when a place was taken or the places were forgotten), `pending` (places waiting) |
 
@@ -269,7 +274,7 @@ Notifications have three levels (info, warn, error). Desktop changes are notifie
 
 ## Lua functions
 
-Configuration functions (`vdm.output`, `vdm.profile`, `vdm.defaults`, `vdm.desktops`, `vdm.desktop`, `vdm.app_rule`, see [configuration.md](configuration.md)) work only while the configuration is being parsed; runtime functions only outside it. Calling a function in the wrong phase or with invalid arguments raises a Lua error naming the function.
+Configuration functions (`vdm.output`, `vdm.profile`, `vdm.defaults`, `vdm.desktops`, `vdm.desktop`, `vdm.app_rule`, `vdm.scratchpad`, see [configuration.md](configuration.md)) work only while the configuration is being parsed; runtime functions only outside it. Calling a function in the wrong phase or with invalid arguments raises a Lua error naming the function.
 
 | Function | When | Does |
 |---|---|---|
@@ -286,6 +291,8 @@ Configuration functions (`vdm.output`, `vdm.profile`, `vdm.defaults`, `vdm.deskt
 | `vdm.capture(name)` | runtime | As `vdprofile capture`: returns the text. *From v0.8.* |
 | `vdm.set_properties(desktop, spec)` | runtime | As `vdctl desktop <n> set`: `spec` has the fields of `vdm.desktop`. *From v0.9.* |
 | `vdm.reset_properties(desktop, fields)` | runtime | As `vdctl desktop <n> reset`: `fields` is a list of field names, optional. *From v0.9.* |
+| `vdm.toggle_scratchpad(name)` | runtime | As `vdctl scratchpad toggle`. *From v0.10.* |
+| `vdm.move_to_scratchpad(name, address)` | runtime | As `vdctl scratchpad move`; `address` is optional. *From v0.10.* |
 | `vdm.focus_window(address)` | runtime | As `vdctl focus`. |
 | `vdm.swap_windows(a, b)` | runtime | As `vdctl swap`. |
 | `vdm.exec(command, opts)` | runtime | As `vdctl exec`: `opts.desktop`, `opts.slot`, `opts.output` or `opts.group`, `opts.follow`. |

@@ -13,7 +13,8 @@
     { "$ref": "#/$defs/notice" },
     { "$ref": "#/$defs/lid" },
     { "$ref": "#/$defs/session" },
-    { "$ref": "#/$defs/wallpapers" }
+    { "$ref": "#/$defs/wallpapers" },
+    { "$ref": "#/$defs/scratchpad" }
   ],
   "$defs": {
     "v": { "const": 1 },
@@ -139,6 +140,20 @@
         }
       },
       "required": ["v", "seq", "outputs"]
+    },
+    "scratchpad": {
+      "type": "object",
+      "description": "A scratchpad of the plugin opened, moved or closed on an output. A move is a close on one output and an open on the other (v0.10).",
+      "properties": {
+        "v": { "$ref": "#/$defs/v" },
+        "seq": { "$ref": "#/$defs/seq" },
+        "desktop": { "type": "integer", "minimum": 1 },
+        "name": { "type": "string", "pattern": "^[a-z0-9_-]{1,32}$" },
+        "connector": { "type": "string" },
+        "open": { "type": "boolean" },
+        "cause": { "enum": ["toggle", "switch", "destroy", "native"] }
+      },
+      "required": ["v", "seq", "desktop", "name", "connector", "open", "cause"]
     }
   }
 }

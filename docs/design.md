@@ -251,7 +251,7 @@ Switching a group to desktop `d` creates, for every slot of the group, the works
 
 The group to switch is the one given explicitly; otherwise the group of the given output (an error if that output is static or unmanaged); otherwise the group of the focused output; otherwise `main`. A bar on a specific monitor should pass its output, so that clicking it switches the right group.
 
-Switching never moves keyboard focus to another output and never warps the cursor. `next` and `prev` move from the group's active desktop and wrap around when `wrap` is on. The fullscreen state of windows is untouched (each workspace keeps its own), a special workspace open on an output of the group stays open above the new workspace, and pinned windows stay on their output.
+Switching never moves keyboard focus to another output and never warps the cursor. `next` and `prev` move from the group's active desktop and wrap around when `wrap` is on. The fullscreen state of windows is untouched (each workspace keeps its own), a special workspace open on an output of the group stays open above the new workspace (but for the left desktop's [scratchpads](#scratchpads), which close), and pinned windows stay on their output.
 
 ```mermaid
 flowchart TD
@@ -405,7 +405,7 @@ The sequence runs in one event-loop iteration, inside the guard that makes the p
 
 1. **Check.** `n > min`, otherwise `not_applicable`; `1 ≤ k ≤ n`, otherwise `not_found`. The pure model computes the plan: for every active lane that is not static, the moves `(L, k) → (L, k − 1)` (none when `k = 1`) and `(L, d) → (L, d − 1)` for `d = k + 1 … n`; the new active desktop of each group; the new names.
 2. **Remember.** The focused window, and the fullscreen mode of every window that will move.
-3. **Move windows,** lane by lane, desktops in increasing order, so that every destination has already been emptied (except the merge target `k − 1`, which keeps its own windows). Moves are silent. A Hyprland window group (tabbed) moves as one. Floating windows keep their position, since they stay on the same output; tiled windows are placed again by the layout, in focus-history order, so the dwindle or master arrangement of a shifted desktop is rebuilt rather than kept. Windows on special workspaces are on no desktop and are not touched; pinned windows stay pinned on their output.
+3. **Move windows,** lane by lane, desktops in increasing order, so that every destination has already been emptied (except the merge target `k − 1`, which keeps its own windows). Moves are silent. A Hyprland window group (tabbed) moves as one. Floating windows keep their position, since they stay on the same output; tiled windows are placed again by the layout, in focus-history order, so the dwindle or master arrangement of a shifted desktop is rebuilt rather than kept. Windows on special workspaces are on no desktop and are not touched, but for the plugin's [scratchpads](#scratchpads), which follow their desktops (v0.10); pinned windows stay pinned on their output.
 4. **Restore fullscreen.** A window that was fullscreen or maximized gets its mode back on its destination. Shifted desktops move into an emptied workspace, so this always works; on the merge target, which may already have a fullscreen window, the moved windows lose fullscreen (a workspace has at most one fullscreen window).
 5. **Show.** Every slot that showed a workspace of a desktop `≥ k` is switched to that desktop's new id: a group whose active desktop was `k` now shows `max(k − 1, 1)`; one whose active desktop was after `k` shows the same windows under the number one lower; one before `k` is untouched. Groups are handled independently, each with its own active desktop. Slots showing a desktop other than their group's (after a native change with `sync_external` off) follow the same rule, so no slot is left on a removed id.
 6. **Release.** The rule and persistence of desktop `n` are released on every lane; the workspace is empty and hidden, so Hyprland destroys it. Workspaces `k … n − 1` are renamed from `name_template`, since `{name}` and `{index}` changed.
@@ -442,7 +442,7 @@ With `dynamic = { spare = s }` the plugin keeps `s` empty desktops at the end:
 
 Spare only adds and removes at the end, so it never renumbers and never moves a window: a desktop it removes is always empty. Empty desktops in the middle stay; `destroy` removes them.
 
-A desktop is **empty** when none of its workspaces, on the active lanes that are not static, has a mapped window. Windows on special workspaces do not count, nor do pinned windows (they belong to whatever workspace their output shows). Being shown does not make a desktop occupied: switching to the last empty desktop adds nothing, opening a window there does.
+A desktop is **empty** when none of its workspaces, on the active lanes that are not static, has a mapped window. Windows on special workspaces do not count (but for those in the desktop's own [scratchpads](#scratchpads), from v0.10), nor do pinned windows (they belong to whatever workspace their output shows). Being shown does not make a desktop occupied: switching to the last empty desktop adds nothing, opening a window there does.
 
 Spare is evaluated:
 
@@ -1242,7 +1242,7 @@ Until v0.6 nothing was persisted across Hyprland restarts. From v0.7 the [sessio
 
 ## Coexistence with the user configuration
 
-- Workspaces outside the reserved range, named workspaces and special workspaces are never created, moved, renamed or switched by the plugin, and switching never opens or closes a special workspace.
+- Workspaces outside the reserved range, named workspaces and special workspaces are never created, moved, renamed or switched by the plugin, and switching never opens or closes a special workspace, with one exception from v0.10: the plugin's own [scratchpads](#scratchpads), special workspaces named `special:vdm-<n>-<name>`, which it opens, closes and fills, and which a switch closes when their desktop is left. The user's other special workspaces stay untouched.
 - If a user workspace rule targets a single id in the reserved range, the plugin's rule wins and a warning names the user rule, once per reload. Rules with selectors (`r[1-10]`, `name:…`, `m[…]`) are not conflicts; note that Hyprland does not make workspaces persistent through range selectors.
 - The plugin never changes or removes user workspace rules: it only adds and removes its own.
 - Native workspace keybinds on managed workspaces keep working and are followed through [native workspace changes](#native-workspace-changes).

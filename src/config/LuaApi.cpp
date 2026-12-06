@@ -635,6 +635,38 @@ int layoutImpl(lua_State *L) {
     return 0;
 }
 
+constexpr char TOGGLE_SCRATCHPAD[] = "toggle_scratchpad";
+constexpr char MOVE_TO_SCRATCHPAD[] = "move_to_scratchpad";
+
+/** @brief Body of toggle_scratchpad(name) and move_to_scratchpad(name, address?) (v0.10). */
+int scratchpadRuntime(lua_State *L, const char *fn, std::string_view action) {
+    int results = 0;
+    if (!inRuntimePhase(L, fn, results))
+        return results;
+    const bool move = action == "move";
+    if (lua_type(L, 1) != LUA_TSTRING || (move && !lua_isnoneornil(L, 2) && lua_type(L, 2) != LUA_TSTRING))
+        return raise(L, fn, move ? "usage: move_to_scratchpad(name, address?)"
+                                 : "usage: toggle_scratchpad(name)");
+    SScratchpadCommand command{std::string(action), lua_tostring(L, 1), std::nullopt};
+    if (move && lua_type(L, 2) == LUA_TSTRING)
+        command.window = lua_tostring(L, 2);
+    if (const auto error = checkScratchpadName(command.name))
+        return raise(L, fn, *error);
+    if (const auto result = CVirtualDesktopManager::getInstance().submit(command); !result)
+        return raise(L, fn, result.error().message);
+    return 0;
+}
+
+/** @brief hl.plugin.vdm.toggle_scratchpad(name): summon or dismiss the current desktop's. */
+int toggleScratchpadImpl(lua_State *L) {
+    return scratchpadRuntime(L, TOGGLE_SCRATCHPAD, "toggle");
+}
+
+/** @brief hl.plugin.vdm.move_to_scratchpad(name, address?): a window in, or back out. */
+int moveToScratchpadImpl(lua_State *L) {
+    return scratchpadRuntime(L, MOVE_TO_SCRATCHPAD, "move");
+}
+
 constexpr char CAPTURE[] = "capture";
 
 /** @brief hl.plugin.vdm.capture(name): the profile for the displays as they are, as text. */
@@ -870,6 +902,10 @@ void registerFunctions() {
         AppLog::logError("failed to register hl.plugin.vdm.session");
     if (!hypr.addLuaFunction(LAYOUT, &entry<layoutImpl, LAYOUT>))
         AppLog::logError("failed to register hl.plugin.vdm.layout");
+    if (!hypr.addLuaFunction(TOGGLE_SCRATCHPAD, &entry<toggleScratchpadImpl, TOGGLE_SCRATCHPAD>))
+        AppLog::logError("failed to register hl.plugin.vdm.toggle_scratchpad");
+    if (!hypr.addLuaFunction(MOVE_TO_SCRATCHPAD, &entry<moveToScratchpadImpl, MOVE_TO_SCRATCHPAD>))
+        AppLog::logError("failed to register hl.plugin.vdm.move_to_scratchpad");
     if (!hypr.addLuaFunction(CAPTURE, &entry<captureImpl, CAPTURE>))
         AppLog::logError("failed to register hl.plugin.vdm.capture");
     if (!hypr.addLuaFunction(SWAP_WINDOWS, &entry<swapWindowsImpl, SWAP_WINDOWS>))

@@ -16,7 +16,8 @@
     { "$ref": "#/$defs/lid" },
     { "$ref": "#/$defs/session" },
     { "$ref": "#/$defs/layout" },
-    { "$ref": "#/$defs/desktop_properties" }
+    { "$ref": "#/$defs/desktop_properties" },
+    { "$ref": "#/$defs/scratchpad" }
   ],
   "$defs": {
     "desktop": { "type": "integer", "minimum": 1 },
@@ -188,6 +189,18 @@
         "action": { "enum": ["edit", "cancel"] }
       },
       "required": ["op", "action"],
+      "additionalProperties": false
+    },
+    "scratchpad": {
+      "type": "object",
+      "description": "toggle summons the current desktop's scratchpad on the focused output (running its command when it is empty), moves it there or dismisses it; move puts a window (the focused one) into it, or one already in it back on the current desktop (v0.10).",
+      "properties": {
+        "op": { "const": "scratchpad" },
+        "action": { "enum": ["toggle", "move"] },
+        "name": { "type": "string", "pattern": "^[a-z0-9_-]{1,32}$" },
+        "window": { "type": "string", "minLength": 1 }
+      },
+      "required": ["op", "action", "name"],
       "additionalProperties": false
     },
     "desktop_properties": {

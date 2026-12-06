@@ -62,7 +62,7 @@ if hl.plugin.vdm then
 end
 ```
 
-The plugin owns the workspace ids `lane × stride + 1 … lane × stride + max` (1–5, 101–105, … with the defaults, where `max` is `count`). Workspaces outside this range, named workspaces and special workspaces are never touched. A user workspace rule on a single id inside the range is overridden by the plugin, with a warning.
+The plugin owns the workspace ids `lane × stride + 1 … lane × stride + max` (1–5, 101–105, … with the defaults, where `max` is `count`). Workspaces outside this range, named workspaces and special workspaces are never touched, but for the plugin's own [scratchpads](#scratchpads) (`special:vdm-…`, *from v0.10*). A user workspace rule on a single id inside the range is overridden by the plugin, with a warning.
 
 ### Dynamic desktops
 
@@ -347,9 +347,36 @@ What comes back:
 - the desktop each group shows and its previous desktop (after a plugin reload the desktop the outputs show stays);
 - a profile forced with `vdctl profile`, if it still applies, and a lid override;
 - after a plugin reload, the windows waiting to go back to a display that went away;
-- after a restart, a *place* for every window that was open: the next window that opens with the same class and initial title (else the same class) goes to the same desktop on the same display, floating geometry and fullscreen included. Each place is used once and waits until a window takes it; `hyprctl vdctl session forget` drops the ones still waiting. A window launched with `vdctl exec` goes where the launch says, and places win over application rules.
+- after a restart, a *place* for every window that was open: the next window that opens with the same class and initial title (else the same class) goes to the same desktop on the same display, floating geometry and fullscreen included; a window that was in a [scratchpad](#scratchpads) goes back into it (*from v0.10*). Each place is used once and waits until a window takes it; `hyprctl vdctl session forget` drops the ones still waiting. A window launched with `vdctl exec` goes where the launch says, and places win over application rules.
 
 The plugin does not launch applications: start them as usual (autostart) and they find their place. A file written by a Hyprland instance that is still running is neither read nor written (`session_ignored` warning); an unreadable file is renamed `session.json.bad`. `hyprctl vdsession` shows the file and the places waiting, see [ipc.md](ipc.md#vdsession).
+
+## Scratchpads
+
+*Available from v0.10.*
+
+A scratchpad is a workspace shown above the current one on an output and hidden again with a key, the usual home of a drop-down terminal. Hyprland's special workspaces are global; the plugin gives **every desktop its own**: summoned on desktop 3, `term` is desktop 3's terminal, with its own shell.
+
+```lua
+vdm.scratchpad("term", { exec = "kitty --class vdm-term" })
+vdm.scratchpad("notes", { exec = "obsidian" })
+hl.bind("SUPER + grave", function() vdm.toggle_scratchpad("term") end)
+hl.bind("SUPER + N", function() vdm.toggle_scratchpad("notes") end)
+hl.bind("SUPER + SHIFT + grave", function() vdm.move_to_scratchpad("term") end)
+```
+
+`vdm.scratchpad(name, spec)` declares a scratchpad every desktop has. The name is 1 to 32 characters among `a–z`, `0–9`, `_` and `-`; `exec` (optional) is the command run through `/bin/sh -c` when the scratchpad is summoned with no window in it.
+
+- **Toggle** (`vdm.toggle_scratchpad(name)`, `hyprctl vdctl scratchpad toggle <name>`) acts on the current desktop (the focused output's group; on a static output, group `main`'s), on the focused output: it opens the scratchpad, runs its command first when it is empty, closes it when it is open there, or brings it over when it is open on another output.
+- **Move** (`vdm.move_to_scratchpad(name, address?)`, `vdctl scratchpad move <name> [window=<address>]`) puts the focused window (or the one given) into the current desktop's scratchpad; a window already in it goes back to the current desktop on the focused output.
+- **Switching** away from a desktop closes its scratchpads open on the group's outputs; the new desktop's stay closed until summoned. Your own special workspaces are left alone.
+- When a desktop is destroyed, its scratchpads' windows go to the previous desktop's of the same name and the following desktops' are renumbered with them. A window in a scratchpad keeps its desktop from being removed by spare desktops, and a [session](#sessions) puts it back into its scratchpad after a restart.
+
+Each scratchpad is the special workspace `special:vdm-<desktop>-<name>`. How its windows look (floating, size, position) is up to your window rules, for example on the class the command sets:
+
+```lua
+hl.window_rule({ match = { class = "vdm-term" }, float = true, size = "60% 50%", center = true })
+```
 
 ## Swipe
 
