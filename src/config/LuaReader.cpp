@@ -710,6 +710,33 @@ std::expected<SPlacementSpec, std::vector<std::string>> readPlacement(lua_State 
     return spec;
 }
 
+std::expected<SScratchpadSpec, std::vector<std::string>> readScratchpad(lua_State *L, int index) {
+    CFieldReader reader(L);
+    SScratchpadSpec spec;
+    if (lua_isnoneornil(L, index))
+        return spec;
+    if (!lua_istable(L, index)) {
+        reader.error("spec", std::format("expected a table, got {}", typeName(L, index)));
+        return std::unexpected(reader.takeErrors());
+    }
+    reader.forEachField("spec", index, [&](std::string_view key, int value) {
+        if (key == "exec") {
+            if (auto v = reader.string(key, value)) {
+                if (v->find_first_not_of(" \t") == std::string::npos)
+                    reader.error(key, "must not be empty");
+                else
+                    spec.exec = std::move(*v);
+            }
+        } else {
+            reader.error(key, "unknown field");
+        }
+    });
+    auto errors = reader.takeErrors();
+    if (!errors.empty())
+        return std::unexpected(std::move(errors));
+    return spec;
+}
+
 std::expected<SDesktopProperties, std::vector<std::string>> readProperties(lua_State *L, int index) {
     CFieldReader reader(L);
     SDesktopProperties properties;

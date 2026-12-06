@@ -74,14 +74,17 @@ std::string toJson(const SSession &s) {
     const auto placesJson = [](const std::vector<SPlace> &list) {
         json out = json::array();
         for (const auto &p : list) {
-            out.push_back({{"class", p.appClass},
-                           {"initial_title", p.initialTitle},
-                           {"desktop", p.desktop},
-                           {"display", p.identity},
-                           {"static", p.isStatic},
-                           {"floating", rectJson(p.floating)},
-                           {"fullscreen", p.fullscreen},
-                           {"focus", p.focus}});
+            json place = {{"class", p.appClass},
+                          {"initial_title", p.initialTitle},
+                          {"desktop", p.desktop},
+                          {"display", p.identity},
+                          {"static", p.isStatic},
+                          {"floating", rectJson(p.floating)},
+                          {"fullscreen", p.fullscreen},
+                          {"focus", p.focus}};
+            if (p.scratchpad)
+                place["scratchpad"] = *p.scratchpad;
+            out.push_back(std::move(place));
         }
         return out;
     };
@@ -175,6 +178,8 @@ std::expected<SSession, std::string> fromJson(std::string_view text) {
                                 value<std::string>(p, "display", ""), value(p, "static", false),
                                 rectFrom(value(p, "floating", json(nullptr))),
                                 value(p, "fullscreen", 0), value(p, "focus", 0)});
+                if (const auto it = p.find("scratchpad"); it != p.end() && it->is_string())
+                    into.back().scratchpad = it->get<std::string>();
             }
         };
         readPlaces("places", s.places);

@@ -251,3 +251,23 @@ TEST(Vdctl, OkCarriesTheCreatedDesktop) {
     EXPECT_EQ(formatOk(false, 4, false, 6), "ok 6\n");
     EXPECT_EQ(formatOk(true, 4), R"({"ok":true,"seq":4})");
 }
+
+TEST(Vdctl, Scratchpad) {
+    const auto toggle = parsed<SScratchpadCommand>("scratchpad toggle term");
+    EXPECT_EQ(toggle.action, "toggle");
+    EXPECT_EQ(toggle.name, "term");
+    EXPECT_FALSE(toggle.window);
+    const auto move = parsed<SScratchpadCommand>("scratchpad move notes window=0x55d1");
+    EXPECT_EQ(move.action, "move");
+    EXPECT_EQ(move.window, "0x55d1");
+    const auto json = parsed<SScratchpadCommand>(R"({"op":"scratchpad","action":"move","name":"term"})");
+    EXPECT_EQ(json.name, "term");
+    EXPECT_FALSE(json.window);
+    EXPECT_NE(error("scratchpad toggle").find("usage"), std::string::npos);
+    EXPECT_NE(error("scratchpad open term").find("not toggle or move"), std::string::npos);
+    EXPECT_NE(error("scratchpad toggle Term").find("only a-z"), std::string::npos);
+    EXPECT_NE(error("scratchpad toggle term window=0x1").find("move only"), std::string::npos);
+    EXPECT_NE(error(R"({"op":"scratchpad","action":"toggle"})").find("name"), std::string::npos);
+    EXPECT_NE(error(R"({"op":"scratchpad","action":"toggle","name":"t","x":1})").find("unknown field"),
+              std::string::npos);
+}

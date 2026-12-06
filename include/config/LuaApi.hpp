@@ -8,6 +8,7 @@
 #include "core/AppRules.hpp"
 #include "core/DesktopsConfig.hpp"
 #include "core/MonitorConfig.hpp"
+#include "core/Scratchpads.hpp"
 
 #include <optional>
 
@@ -20,6 +21,7 @@ struct SDeclarations {
     std::vector<SOutputDecl> outputs;        ///< vdm.output, in declaration order.
     std::vector<SProfileDecl> profiles;      ///< vdm.profile, in declaration order.
     std::vector<SAppRule> appRules;          ///< vdm.app_rule, in declaration order.
+    std::vector<SScratchpadSpec> scratchpads; ///< vdm.scratchpad, in declaration order (v0.10).
     bool hasErrors = false;                  ///< Some declaration was invalid.
 };
 
