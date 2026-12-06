@@ -2,7 +2,7 @@
 
 This document explains how hyprland-vdm works: the concepts it is built on, how it reacts to the displays connected to the machine, and why it was designed this way. The configuration options are listed in [configuration.md](configuration.md); the interface for external applications is described in [ipc.md](ipc.md).
 
-> **Status.** This is the design as implemented in v0.9, with [desktop properties](#desktop-properties). [Scratchpads](#scratchpads) are planned for v0.10.
+> **Status.** This is the design as implemented in v0.10, with [scratchpads](#scratchpads).
 
 ## Contents
 
