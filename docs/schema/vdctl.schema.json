@@ -17,7 +17,8 @@
     { "$ref": "#/$defs/session" },
     { "$ref": "#/$defs/layout" },
     { "$ref": "#/$defs/desktop_properties" },
-    { "$ref": "#/$defs/scratchpad" }
+    { "$ref": "#/$defs/scratchpad" },
+    { "$ref": "#/$defs/sticky" }
   ],
   "$defs": {
     "desktop": { "type": "integer", "minimum": 1 },
@@ -201,6 +202,17 @@
         "window": { "type": "string", "minLength": 1 }
       },
       "required": ["op", "action", "name"],
+      "additionalProperties": false
+    },
+    "sticky": {
+      "type": "object",
+      "description": "Puts a window (the focused one) on every desktop of its output, or back on one: on, off or toggle. A window on a special workspace cannot be sticky (v0.11).",
+      "properties": {
+        "op": { "const": "sticky" },
+        "action": { "enum": ["on", "off", "toggle"] },
+        "window": { "type": "string", "minLength": 1 }
+      },
+      "required": ["op", "action"],
       "additionalProperties": false
     },
     "desktop_properties": {

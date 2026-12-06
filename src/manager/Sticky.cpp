@@ -54,6 +54,9 @@ void CVirtualDesktopManager::setSticky(const std::string &address, bool on,
         if (window->pinned && !m_hypr->setWindowPinned(address, false))
             AppLog::logWarn(std::format("sticky: cannot unpin {}", address));
     }
+    // A floating change still settling (floated right before) is caught on the next turn.
+    if (on)
+        scheduleStickyUpdate();
     AppLog::logInfo(std::format("sticky: {} {} ({})", address, on ? "on" : "off", cause));
     Events::post(
         "sticky",

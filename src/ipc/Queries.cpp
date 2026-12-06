@@ -50,6 +50,7 @@ std::string_view fullscreenName(int mode) {
 }
 
 json windowJson(const CHyprlandUtils::WindowInfo &w, const CHyprlandUtils::MonitorInfo &output) {
+    const bool sticky = CVirtualDesktopManager::getInstance().stickyWindows().contains(w.address);
     return json{{"address", w.address},
                 {"class", w.appClass},
                 {"title", w.title},
@@ -60,6 +61,7 @@ json windowJson(const CHyprlandUtils::WindowInfo &w, const CHyprlandUtils::Monit
                 {"floating", w.floating},
                 {"fullscreen", fullscreenName(w.fullscreen)},
                 {"pinned", w.pinned},
+                {"sticky", sticky},
                 {"group", w.group.empty() ? json(nullptr) : json(w.group)},
                 {"focus", w.focus},
                 {"home", nullptr}};
@@ -92,6 +94,10 @@ json status() {
     for (const auto &spec : manager.getScratchpads())
         j["scratchpads"].push_back(
             {{"name", spec.name}, {"exec", spec.exec ? json(*spec.exec) : json(nullptr)}});
+    j["sticky"] = json::array();
+    for (const auto &address : manager.stickyWindows())
+        if (const auto window = hypr.getWindow(address))
+            j["sticky"].push_back({{"address", address}, {"connector", window->monitor}});
 
     if (!manager.isReady()) {
         // Before the first setup: an empty state.
@@ -391,9 +397,10 @@ json rules() {
         j["rules"].push_back({
             {"name", r.rule.name},
             {"match", match},
-            {"desktop", r.rule.desktop},
+            {"desktop", r.rule.sticky ? json(nullptr) : json(r.rule.desktop)},
             {"target", target},
             {"follow", r.rule.follow},
+            {"sticky", r.rule.sticky},
             {"workspace", r.placement ? json(r.placement->workspace) : json(nullptr)},
             {"output", r.placement ? json(r.placement->connector) : json(nullptr)},
             {"fallback", r.placement && r.placement->fallback},
@@ -439,6 +446,12 @@ std::string rulesText(const json &r) {
         for (const auto &[key, value] : rule.at("match").items())
             match += std::format("{}{}={}", match.empty() ? "" : " ", key,
                                  value.get<std::string>());
+        if (rule.value("sticky", false)) {
+            out << std::format("{}: {} -> sticky\n", rule.at("name").get<std::string>(), match);
+            if (!rule.at("error").is_null())
+                out << std::format("  refused: {}\n", rule.at("error").get<std::string>());
+            continue;
+        }
         const auto &target = rule.at("target");
         std::string where = target.at("kind").get<std::string>();
         if (!target.at("value").is_null())
@@ -504,6 +517,8 @@ std::string statusText(const json &s) {
             out << std::format("  scratchpad {} of desktop {} open\n",
                                sp.at("name").get<std::string>(), sp.at("desktop").get<int>());
     }
+    if (const auto sticky = s.value("sticky", json::array()); !sticky.empty())
+        out << std::format("sticky: {} window(s)\n", sticky.size());
     for (const auto &r : s.at("reserved"))
         out << std::format("reserved: lane {} workspaces {}-{}\n", r.at("lane").get<int>(),
                            r.at("from").get<int64_t>(), r.at("to").get<int64_t>());
@@ -529,7 +544,9 @@ std::string windowsText(const json &w) {
                     "    {} {} \"{}\" {}x{} at {},{}{}\n", win.at("address").get<std::string>(),
                     win.at("class").get<std::string>(), win.at("title").get<std::string>(),
                     win.at("w").get<double>(), win.at("h").get<double>(), win.at("x").get<double>(),
-                    win.at("y").get<double>(), win.at("floating").get<bool>() ? " floating" : "");
+                    win.at("y").get<double>(),
+                    std::string(win.at("floating").get<bool>() ? " floating" : "") +
+                        (win.value("sticky", false) ? " sticky" : ""));
         }
     }
     return out.str();

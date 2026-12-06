@@ -81,6 +81,7 @@
         "floating": { "type": "boolean" },
         "fullscreen": { "enum": ["none", "maximized", "fullscreen"] },
         "pinned": { "type": "boolean" },
+        "sticky": { "type": "boolean", "description": "On every desktop of its output: listed on the desktop where it is now (v0.11)." },
         "group": { "oneOf": [ { "type": "null" }, { "type": "array", "items": { "$ref": "#/$defs/address" } } ] },
         "focus": { "type": "integer", "minimum": 0 },
         "home": { "type": ["string", "null"], "description": "The display the window goes back to when it gets a slot again: declaration name, make/model/serial, or connector; null when the window has no home (v0.6)." }

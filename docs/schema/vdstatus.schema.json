@@ -165,6 +165,18 @@
         "required": ["name", "exec"]
       }
     },
+    "sticky": {
+      "type": "array",
+      "description": "The sticky windows, with the output they follow (v0.11).",
+      "items": {
+        "type": "object",
+        "properties": {
+          "address": { "type": "string" },
+          "connector": { "type": "string" }
+        },
+        "required": ["address", "connector"]
+      }
+    },
     "session": {
       "description": "The session file; null with persist = false (v0.7). Details in vdsession.",
       "oneOf": [

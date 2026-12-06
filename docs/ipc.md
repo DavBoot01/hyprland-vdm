@@ -86,6 +86,7 @@ A request is one line written to socket1; Hyprland answers and closes the connec
 | `vdctl desktop <n\|current> reset [<field>…]` | Drop the fields set at runtime, all of them without a field: the configured values apply again (*from v0.9*). |
 | `vdctl scratchpad toggle <name>` | Summon the current desktop's [scratchpad](configuration.md#scratchpads) on the focused output (running its command when it is empty), bring it there from another output, or dismiss it (*from v0.10*). |
 | `vdctl scratchpad move <name> [window=<address>]` | Put the focused window, or the one given, into the current desktop's scratchpad and show it on the focused output; one already in it goes back to the current desktop on the focused output, and the scratchpad closes when it is left empty (*from v0.10*). |
+| `vdctl sticky <on\|off\|toggle> [window=<address>]` | Put the focused window, or the one given, on every desktop of its output ([sticky](configuration.md#sticky-windows)), or make it ordinary again; `not_applicable` for a window on a special workspace (*from v0.11*). |
 | `vdctl <json>` | Any of the above as a JSON object. |
 | `vdstatus` | Snapshot of the plugin state. |
 | `vdwindows [n]` | Desktops with their outputs and window geometry. |
@@ -97,7 +98,7 @@ A request is one line written to socket1; Hyprland answers and closes the connec
 
 In `exec`, the command is the rest of the line from its first word that is not an option; put `--` before it when it starts with `follow` or an option-like word. hyprctl reads `--long` options as its own unless they come after `--`: `hyprctl vdctl exec desktop=2 -- kitty --class notes`.
 
-Programs should use the JSON form, which has no quoting issues. The object has an `op` field (`switch`, `move`, `rename`, `profile`, `focus`, `swap`, `exec`, `apply_rules`, `create`, `destroy`, `lid`, `session`, `layout`, `desktop`, `scratchpad`) and the same parameters as the word form (`exec` takes the command in `command`, `lid` its state in `state`, `session` and `layout` their action in `action`; `desktop` takes either `set`, an object of properties, or `reset`, an array of field names; `scratchpad` takes `action`, `name` and `window`):
+Programs should use the JSON form, which has no quoting issues. The object has an `op` field (`switch`, `move`, `rename`, `profile`, `focus`, `swap`, `exec`, `apply_rules`, `create`, `destroy`, `lid`, `session`, `layout`, `desktop`, `scratchpad`, `sticky`) and the same parameters as the word form (`exec` takes the command in `command`, `lid` its state in `state`, `session` and `layout` their action in `action`; `desktop` takes either `set`, an object of properties, or `reset`, an array of field names; `scratchpad` takes `action`, `name` and `window`; `sticky` takes `action` and `window`):
 
 ```sh
 hyprctl -j vdctl '{"op":"move","desktop":3,"window":"0x55d1c2a0b3f0","output":"DP-2","follow":false}'
@@ -166,6 +167,7 @@ State of desktops, groups, slots and profile (also `vdm.status()` in Lua):
 - *From v0.6:* `groups[].previous` is the desktop the group showed before its last change (the target of `switch last`), or `null`. `lid` is `null` without an output declared with `lid = true`; otherwise its declaration name, whether the plugin counts the lid as `closed`, and the `source` of that state: `device` (the lid switch), `acpi` (read at load) or `manual` (`vdctl lid`).
 - *From v0.9:* `desktops[].properties` are the desktop's [properties](configuration.md#desktop-properties) that are set, runtime over configured over defaults (gaps as `[top, right, bottom, left]`, layout options as strings); `desktops[].runtime` names the fields set at runtime. `slots[].wallpaper` is the wallpaper of the desktop the slot shows (the defaults' for a static slot), or `null`.
 - *From v0.10:* `scratchpads` lists the scratchpads declared with `vdm.scratchpad`, `[{name, exec}]` (`exec` `null` without a command); `desktops[].scratchpads` the desktop's scratchpads that have windows, `[{name, windows}]` (the number of windows); `slots[].scratchpad` the plugin's scratchpad open on the output, `{desktop, name}`, or `null`.
+- *From v0.11:* `sticky` lists the [sticky windows](configuration.md#sticky-windows), `[{address, connector}]` (the output each one follows).
 
 ### vdwindows
 
@@ -203,6 +205,7 @@ For one desktop, or all, the workspace of every slot with its windows (also `vdm
 - `home` (*from v0.6*) is the display the window goes back to when it gets a slot again (declaration name, make/model/serial, or connector), or `null`: see [Docking](configuration.md#docking).
 - Static slots appear under desktop 1 only. Windows on unmanaged workspaces are not listed.
 - *From v0.10:* `desktops[].scratchpads` lists the desktop's [scratchpads](configuration.md#scratchpads) that have windows: `name`, `open` (the connector it is open on, or `null`) and `windows`, positioned relative to the output they are on.
+- *From v0.11:* `sticky` is `true` for a [sticky window](configuration.md#sticky-windows), listed on the desktop where it is now (it is on every desktop of its output).
 - Addresses are the values `hyprctl clients` prints, so clients can match them with Hyprland's own objects. In Quickshell the same window is a `HyprlandToplevel`, which `ScreencopyView` can draw for live previews: images never go through the plugin.
 
 ### vdprofile
@@ -217,11 +220,11 @@ The connected displays and the selected profile, for checking a monitor configur
 
 ### vdrules
 
-The application rules declared with `vdm.app_rule`, in declaration order (*from v0.4*). For every rule: `name`, `match` (property → value, as strings), `desktop`, `target` (`kind` `focused`, `slot`, `output` or `group`, with its `value`), `follow`, and where the rule places windows now: `workspace` and `output` (`null` while suspended, when the rule has no target and the focused output is not managed), `fallback` (the target has no managed slot, the first slot of group `main` is used), `desktop_fallback` (*from v0.5*: the rule's desktop does not exist yet, the last desktop is used until it does) and `error` (why Hyprland refused the rule, else `null`).
+The application rules declared with `vdm.app_rule`, in declaration order (*from v0.4*). For every rule: `name`, `match` (property → value, as strings), `desktop`, `target` (`kind` `focused`, `slot`, `output` or `group`, with its `value`), `follow`, and where the rule places windows now: `workspace` and `output` (`null` while suspended, when the rule has no target and the focused output is not managed), `fallback` (the target has no managed slot, the first slot of group `main` is used), `desktop_fallback` (*from v0.5*: the rule's desktop does not exist yet, the last desktop is used until it does) and `error` (why Hyprland refused the rule, else `null`). *From v0.11* `sticky` is `true` for a rule that makes windows [sticky](configuration.md#sticky-windows): its `desktop`, `workspace` and `output` are `null`.
 
 ### vdsession
 
-The session (*from v0.7*, see [configuration.md](configuration.md#sessions)), or `"session": null` with `persist = false`. `file` is the path the plugin uses, `writable` is `false` when another Hyprland instance owns it, `saved_at` is when this instance last wrote it (milliseconds since the epoch, `null` before), and `restored` says how the plugin started: `restart`, `reload` or `null` (nothing to restore). `pending` lists the places waiting for a window, in the order they are taken: `class`, initial `title`, `desktop`, the `display` identity, and where a window taking it would go now: `workspace` and `output` (`null` before the first setup), with `away` when its display has no slot and the place uses group `main`; a window that was in a scratchpad has its `scratchpad` (*from v0.10*).
+The session (*from v0.7*, see [configuration.md](configuration.md#sessions)), or `"session": null` with `persist = false`. `file` is the path the plugin uses, `writable` is `false` when another Hyprland instance owns it, `saved_at` is when this instance last wrote it (milliseconds since the epoch, `null` before), and `restored` says how the plugin started: `restart`, `reload` or `null` (nothing to restore). `pending` lists the places waiting for a window, in the order they are taken: `class`, initial `title`, `desktop`, the `display` identity, and where a window taking it would go now: `workspace` and `output` (`null` before the first setup), with `away` when its display has no slot and the place uses group `main`; a window that was in a scratchpad has its `scratchpad` (*from v0.10*), and a sticky one `sticky: true` (*from v0.11*).
 
 ```json
 { "api": 1, "seq": 12, "session": { "file": "/home/u/.local/state/hyprland-vdm/session.json", "writable": true, "saved_at": 1796323753000, "restored": "restart",
@@ -246,6 +249,7 @@ Each event is one line on socket2: `vdm.<topic>>>` followed by a compact JSON ob
 | `vdm.notice` | A notification is issued and `notify_via` includes `events` | `level`, `code`, `message` |
 | `vdm.lid` | The lid state the plugin uses changed, with an output declared with `lid = true` (*from v0.6*) | `closed`, `source` (`device`, `acpi`, `manual`) |
 | `vdm.scratchpad` | A scratchpad of the plugin opened or closed on an output (*from v0.10*); a move is a close on one output and an open on the other | `desktop`, `name`, `connector`, `open`, `cause`: `toggle`, `move`, `switch`, `destroy`, or `native` (a special workspace toggled by Hyprland's own dispatchers) |
+| `vdm.sticky` | A window became sticky or ordinary again (*from v0.11*) | `address`, `sticky`, `connector` (the output it follows; `null` when it closed), `cause`: `toggle` (`vdctl sticky`, `toggle_sticky`), `rule`, `move` (moved to a desktop), `scratchpad` (moved into a special workspace), `session`, `closed`. |
 | `vdm.wallpapers` | The wallpaper of at least one output changed (a switch, a desktop's wallpaper, the slots), and once after the plugin loads (*from v0.9*) | `outputs`: every managed output, `[{connector, output, desktop, wallpaper}]`; `desktop` is `null` for a static slot, `wallpaper` `null` when none is declared. See [contrib/wallpaper](../contrib/wallpaper/README.md). |
 | `vdm.session` | The plugin restored a session, or the places waiting for a window changed (*from v0.7; for the places waiting from v0.7.1*) | `restored` (`restart`, `reload`; `null` when a place was taken or the places were forgotten), `pending` (places waiting) |
 
@@ -293,6 +297,7 @@ Configuration functions (`vdm.output`, `vdm.profile`, `vdm.defaults`, `vdm.deskt
 | `vdm.reset_properties(desktop, fields)` | runtime | As `vdctl desktop <n> reset`: `fields` is a list of field names, optional. *From v0.9.* |
 | `vdm.toggle_scratchpad(name)` | runtime | As `vdctl scratchpad toggle`. *From v0.10.* |
 | `vdm.move_to_scratchpad(name, address)` | runtime | As `vdctl scratchpad move`; `address` is optional. *From v0.10.* |
+| `vdm.toggle_sticky(address)` | runtime | As `vdctl sticky toggle`; `address` is optional. *From v0.11.* |
 | `vdm.focus_window(address)` | runtime | As `vdctl focus`. |
 | `vdm.swap_windows(a, b)` | runtime | As `vdctl swap`. |
 | `vdm.exec(command, opts)` | runtime | As `vdctl exec`: `opts.desktop`, `opts.slot`, `opts.output` or `opts.group`, `opts.follow`. |

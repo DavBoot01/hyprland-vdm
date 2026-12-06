@@ -152,6 +152,10 @@ void CVirtualDesktopManager::finishSessionRestore() {
             }
         }
     }
+    // After a plugin reload the sticky windows are the same windows: sticky again.
+    if (reload)
+        for (const auto &address : session.sticky)
+            setSticky(address, true, "session");
     auto pending = std::move(session.pending);
     if (!reload)
         pending.insert(pending.begin(), session.places.begin(), session.places.end());
@@ -327,6 +331,7 @@ SSession CVirtualDesktopManager::sessionSnapshot() const {
     s.lidClosed = m_lidOverride;
     for (const auto &[address, home] : m_homes.entries())
         s.homes.emplace(address, home);
+    s.sticky.assign(m_sticky.begin(), m_sticky.end());
 
     // Places: every window on a workspace of a managed slot, most recently focused first.
     for (const auto *slot : m_model.managedSlots()) {
@@ -437,6 +442,8 @@ nlohmann::json CVirtualDesktopManager::sessionStatus() const {
                            {"away", target && target->away}});
         if (p.scratchpad)
             pending.back()["scratchpad"] = *p.scratchpad;
+        if (p.sticky)
+            pending.back()["sticky"] = true;
     }
     return json{{"file", m_sessionPath.string()},
                 {"writable", m_sessionWritable},

@@ -1223,7 +1223,7 @@ A sticky window belongs to **its output**, the one it is on: when the workspace 
 
 ### Sessions
 
-A sticky window is saved as a place with `sticky: true` and its display: reopened after a restart, it goes to the current desktop of that display and is sticky again. The window's own rule, if any, would make it sticky anyway.
+A sticky window is saved as a place with `sticky: true` and its display: reopened after a restart, it goes to the current desktop of that display and is sticky again. The window's own rule, if any, would make it sticky anyway. After a plugin reload the windows are the same: the session file keeps the addresses of the sticky windows, which are sticky again when the plugin loads (the plugin unpins them when it unloads).
 
 ### Interface additions
 
@@ -1338,7 +1338,8 @@ Until v0.6 nothing was persisted across Hyprland restarts. From v0.7 the [sessio
 - Native workspace keybinds on managed workspaces keep working and are followed through [native workspace changes](#native-workspace-changes).
 - Monitor rules: see [applying a profile](#applying-a-profile); kanshi cannot be used together with profiles.
 
-- Window rules: the plugin's [application rules](#application-rules) come after the user's, so their `workspace` wins for the same window; every other effect of `hl.window_rule` is untouched.
+- Window rules: the plugin's [application rules](#application-rules) come after the user's, so their `workspace` wins for the same window; every other effect of `hl.window_rule` is untouched. From v0.11 a rule with `sticky` adds only the tag `vdm-sticky`.
+- Pinning (*from v0.11*): the plugin pins and unpins only the [sticky windows](#sticky-windows), and only while they are sticky; a window the user pins with Hyprland's `pin` is left alone, and it does not keep its desktop occupied, as before.
 
 ## Errors, logging and compatibility
 

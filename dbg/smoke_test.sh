@@ -1321,6 +1321,131 @@ for a in $SP_HOME_102; do hc vdctl move 2 window="$a" slot=1 >/dev/null; done
 vdm 'switch(1)' >/dev/null
 check_managed_workspaces
 
+section "sticky windows"
+vdm 'switch(1)' >/dev/null
+st_on() { win_json "$1" | jq -r .pinned; }
+st_sticky() { hcj vdwindows | jq -r --arg a "$1" '[.desktops[].slots[].windows[] | select(.address == $a) | .sticky] | first // "absent"'; }
+extra_config 'vdm.app_rule({ name = "sticky player", match = { class = "vdmstickyrule" }, sticky = true })
+vdm.scratchpad("term")'
+reload_config
+check "no configuration errors with a sticky rule" test -z "$(config_errors)"
+rules=$(hcj vdrules)
+check "vdrules validates against the schema" schema_ok vdrules <<<"$rules"
+check "vdrules marks the rule sticky, with no desktop or workspace" \
+    jqok '.rules[] | select(.name == "sticky player") | .sticky and .desktop == null and .workspace == null and .error == null' <<<"$rules"
+check "vdrules text form says sticky" grep -q "sticky player: class=vdmstickyrule -> sticky" <<<"$(hc vdrules)"
+
+# A floating window on WAYLAND-1: pinned by the plugin, it follows the switches.
+focus_mon WAYLAND-1
+open_class vdmstickyfloat
+F=$(win_by_class vdmstickyfloat)
+hc dispatch "hl.dsp.window.float({ action = \"set\", window = \"address:$F\" })" >/dev/null
+events_start
+out=$(hc vdctl sticky on window="$F")
+check "vdctl sticky on answers ok ($out)" test "$out" = ok
+# kitty opens maximized here: Hyprland pins no fullscreen or maximized window, the plugin moves it.
+if [ "$(win_json "$F" | jq -r .fullscreen)" != 0 ]; then
+    check "a maximized sticky window is not pinned" test "$(st_on "$F")" = false
+    vdm 'switch(2)' >/dev/null
+    expect_win_ws "it follows the switch all the same" "$F" 2
+    vdm 'switch(1)' >/dev/null
+    expect_win_ws "and back" "$F" 1
+    hc dispatch "hl.dsp.window.fullscreen({ action = \"unset\", mode = \"maximized\", window = \"address:$F\" })" >/dev/null
+fi
+wait_for "pinned" '[ "$(st_on $F)" = true ]'
+check "a floating sticky window is pinned ($(win_json "$F" | jq -c "{floating, pinned, fullscreen}"))" test "$(st_on "$F")" = true
+expect_vdm_event "vdm.sticky on, cause toggle" sticky ".address == \"$F\" and .sticky and .connector == \"WAYLAND-1\" and .cause == \"toggle\""
+status=$(hcj vdstatus)
+check "vdstatus validates against the schema" schema_ok vdstatus <<<"$status"
+check "vdstatus lists the sticky window" jqok --arg a "$F" '.sticky == [{"address": $a, "connector": "WAYLAND-1"}]' <<<"$status"
+check "vdstatus text form counts it" grep -q "sticky: 1 window(s)" <<<"$(hc vdstatus)"
+win=$(hcj vdwindows)
+check "vdwindows validates against the schema" schema_ok vdwindows <<<"$win"
+check "vdwindows marks it sticky" test "$(st_sticky "$F")" = true
+vdm 'switch(3)' >/dev/null
+expect_win_ws "the floating sticky window follows the switch" "$F" 3
+
+# A tiled window on WAYLAND-2: moved by the plugin, focused, before the new desktop shows.
+focus_mon WAYLAND-2
+open_class vdmstickytiled
+T=$(win_by_class vdmstickytiled)
+open_class vdmstickyother
+O=$(win_by_class vdmstickyother)
+hc dispatch "hl.dsp.focus({ window = \"address:$T\" })" >/dev/null
+vdm 'toggle_sticky()' >/dev/null
+wait_for "sticky" '[ "$(st_sticky $T)" = true ]'
+check "toggle_sticky makes the focused tiled window sticky" test "$(st_sticky "$T")" = true
+check "a tiled sticky window is not pinned" test "$(st_on "$T")" = false
+vdm 'switch(4)' >/dev/null
+expect_win_ws "the tiled sticky window follows the switch on WAYLAND-2" "$T" 104
+expect_win_ws "the floating one too, on WAYLAND-1" "$F" 4
+check "the other window stays on desktop 3 ($(win_ws "$O"))" test "$(win_ws "$O")" = 103
+check "the tiled sticky window stays tiled" test "$(win_json "$T" | jq -r .floating)" = false
+check "it keeps the focus ($(hcj activewindow | jq -r .address))" test "$(hcj activewindow | jq -r .address)" = "$T"
+
+# Floating and fullscreen changes.
+hc dispatch "hl.dsp.window.float({ action = \"set\", window = \"address:$T\" })" >/dev/null
+wait_for "pinned when floating" '[ "$(st_on $T)" = true ]'
+check "made floating, it is pinned" test "$(st_on "$T")" = true
+hc dispatch "hl.dsp.window.float({ action = \"unset\", window = \"address:$T\" })" >/dev/null
+wait_for "unpinned when tiled" '[ "$(st_on $T)" = false ]'
+check "made tiled again, it is not pinned" test "$(st_on "$T")" = false
+hc dispatch "hl.dsp.window.fullscreen({ action = \"set\", window = \"address:$T\" })" >/dev/null
+vdm 'switch(5)' >/dev/null
+expect_win_ws "a fullscreen sticky window follows" "$T" 105
+check "it stays fullscreen" test "$(win_json "$T" | jq -r .fullscreen)" = 2
+hc dispatch "hl.dsp.window.fullscreen({ action = \"unset\", window = \"address:$T\" })" >/dev/null
+
+# A native change, followed by the group.
+hc dispatch 'hl.dsp.focus({ workspace = "102" })' >/dev/null
+expect_win_ws "after a native change the tiled sticky window is on desktop 2" "$T" 102
+expect_win_ws "and the floating one" "$F" 2
+
+# Moved to a desktop: ordinary again.
+events_start
+out=$(hc vdctl move 3 window="$T")
+check "move answers ok ($out)" test "$out" = ok
+expect_vdm_event "vdm.sticky off, cause move" sticky ".address == \"$T\" and (.sticky | not) and .cause == \"move\""
+expect_win_ws "the window moved to desktop 3" "$T" 103
+vdm 'switch(1)' >/dev/null
+expect_win_ws "and stays there on the next switch" "$T" 103
+out=$(vdctl_json "{\"op\":\"sticky\",\"action\":\"off\",\"window\":\"$F\"}")
+check "JSON sticky off ($out)" jqok '.ok == true' <<<"$out"
+wait_for "unpinned" '[ "$(st_on $F)" = false ]'
+check "sticky off unpins it, where it is ($(win_ws "$F"))" test "$(st_on "$F")|$(win_ws "$F")" = "false|1"
+check "vdstatus lists no sticky window" jqok '.sticky == []' <<<"$(hcj vdstatus)"
+
+# A rule, then a scratchpad.
+events_start
+open_class vdmstickyrule
+SR=$(win_by_class vdmstickyrule)
+expect_vdm_event "vdm.sticky on, cause rule" sticky ".address == \"$SR\" and .sticky and .cause == \"rule\""
+check "the rule tags the window" jqok 'any(.tags[]; startswith("vdm-sticky"))' <<<"$(win_json "$SR")"
+SR_WS=$(win_ws "$SR")
+vdm 'switch(2)' >/dev/null
+expect_win_ws "a window made sticky by the rule follows the switch" "$SR" "$((SR_WS - SR_WS % 100 + 2))"
+vdm "move_to_scratchpad(\"term\", \"$SR\")" >/dev/null
+expect_vdm_event "vdm.sticky off, cause scratchpad" sticky ".address == \"$SR\" and (.sticky | not) and .cause == \"scratchpad\""
+out=$(hcj vdctl sticky on window="$SR")
+check "a window in a scratchpad cannot be sticky ($(code_of "$out"))" test "$(code_of "$out")" = not_applicable
+out=$(hcj vdctl sticky on window=0xdead)
+check "an unknown window is not_found ($(code_of "$out"))" test "$(code_of "$out")" = not_found
+check "a bad action is refused" grep -q "not on, off or toggle" <<<"$(hc vdctl sticky pin)"
+
+# Closed while sticky.
+vdm 'switch(1)' >/dev/null
+hc vdctl sticky on window="$O" >/dev/null
+events_start
+close_class vdmstickyother
+expect_vdm_event "vdm.sticky off, cause closed" sticky ".address == \"$O\" and (.sticky | not) and .cause == \"closed\" and .connector == null"
+check_events_valid
+
+for c in vdmstickyfloat vdmstickytiled vdmstickyrule; do close_class $c; done
+extra_config ''
+reload_config
+vdm 'switch(1)' >/dev/null
+check_managed_workspaces
+
 section "monitor hot-plug"
 extra_config 'vdm.defaults({ notify_via = "events" })'
 reload_config
@@ -1868,6 +1993,9 @@ if [ "$TEST_WINDOWS" -eq 1 ]; then
     expect_win_ws "alpha on desktop 3, slot 1" "$(win_titled vdmplace alpha)" 103
     expect_win_ws "beta on desktop 4, slot 0" "$(win_titled vdmplace beta)" 4
     vdm 'switch(2)' >/dev/null
+    # A sticky window on desktop 2.
+    open_titled vdmplace sticky
+    hc vdctl sticky on window="$(win_titled vdmplace sticky)" >/dev/null
     # A window in desktop 2's scratchpad.
     open_titled vdmplace scratch
     vdm "move_to_scratchpad(\"term\", \"$(win_titled vdmplace scratch)\")" >/dev/null
@@ -1908,9 +2036,11 @@ schema_ok vdstatus <<<"$(hcj vdstatus)" || fail "vdstatus does not validate"
 check "vdsession text form names the file" grep -q "session: $SESSION_FILE" <<<"$(hc vdsession)"
 if [ "$TEST_WINDOWS" -eq 1 ]; then
     check "the places wait in the session" wait_for "pending places" \
-        "jq -e '[.pending[] | select(.class == \"vdmplace\" or .class == \"vdmother\")] | length == 4' \"\$SESSION_FILE\" >/dev/null" 5
+        "jq -e '[.pending[] | select(.class == \"vdmplace\" or .class == \"vdmother\")] | length == 5' \"\$SESSION_FILE\" >/dev/null" 5
     check "the scratchpad's place keeps its name" \
         jqok '.pending[] | select(.initial_title == "scratch") | .scratchpad == "term" and .desktop == 2' <"$SESSION_FILE"
+    check "the sticky window's place says so" \
+        jqok '.pending[] | select(.initial_title == "sticky") | .sticky == true' <"$SESSION_FILE"
     check "vdsession: alpha would go to workspace 203" \
         jqok '.session.pending[] | select(.class == "vdmplace" and .title == "alpha") | .workspace == 203' <<<"$(hcj vdsession)"
     # Opened again in another order: each takes its own place, by initial title. A place
@@ -1925,6 +2055,13 @@ if [ "$TEST_WINDOWS" -eq 1 ]; then
     open_titled vdmplace scratch
     check "the scratchpad's window back in desktop 2's scratchpad, closed" wait_for "back in the scratchpad" \
         '[ "$(win_json "$(win_titled vdmplace scratch)" | jq -r .workspace.name)" = special:vdm-2-term ] && [ -z "$(hcj monitors | jq -r ".[].specialWorkspace.name" | tr -d "\n")" ]' 5
+    open_titled vdmplace sticky
+    expect_vdm_event "the sticky window is sticky again, cause session" sticky \
+        ".address == \"$(win_titled vdmplace sticky)\" and .sticky and .cause == \"session\""
+    vdm 'switch(1)' >/dev/null
+    check "the restored sticky window follows a switch" wait_for "sticky follows" \
+        '[ "$(( $(win_ws "$(win_titled vdmplace sticky)") % 100 ))" = 1 ]' 3
+    vdm 'switch(2)' >/dev/null
     open_titled vdmplace gamma
     gamma_ws=$(win_ws "$(win_titled vdmplace gamma)")
     check "a window with no place left opens as today, on a desktop shown ($gamma_ws)" \

@@ -30,6 +30,7 @@ SSession sample() {
     s.lidClosed = true;
     s.homes["0x55d1"] = SHome{"home_2", 0, SRect{10, 20, 800, 600}, 0};
     s.homes["0x55d2"] = SHome{"DELL U2720Q ABC123", 1, std::nullopt, 2};
+    s.sticky = {"0x55d3", "0x55d4"};
     s.places = {
         {"firefox", "Mozilla Firefox", 2, "home_1", false, std::nullopt, 0, 0},
         {"kitty", "~/code", 3, "embedded", true, SRect{100, 50, 900, 700}, 0, 1},

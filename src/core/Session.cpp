@@ -102,6 +102,7 @@ std::string toJson(const SSession &s) {
         {"forced_profile", s.forcedProfile ? json(*s.forcedProfile) : json(nullptr)},
         {"lid", lid},
         {"homes", homes},
+        {"sticky", s.sticky},
         {"places", placesJson(s.places)},
         {"pending", placesJson(s.pending)},
     };
@@ -167,6 +168,8 @@ std::expected<SSession, std::string> fromJson(std::string_view text) {
             s.lidClosed = *lid == "closed";
         }
 
+        for (const auto &a : value(j, "sticky", json::array()))
+            s.sticky.push_back(a.get<std::string>());
         for (const auto &h : value(j, "homes", json::array())) {
             s.homes[h.at("address").get<std::string>()] =
                 SHome{h.at("identity").get<std::string>(), value(h, "lane", 0),
