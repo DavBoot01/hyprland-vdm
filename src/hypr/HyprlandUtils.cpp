@@ -39,6 +39,7 @@
 #include <hyprland/src/render/Renderer.hpp>
 #include <hyprland/src/state/MonitorState.hpp>
 #include <hyprland/src/state/workspace/PlacementController.hpp>
+#include <hyprland/src/state/workspace/Resolver.hpp>
 #include <hyprland/src/state/workspace/State.hpp>
 #include <hyprland/src/workspace/RegularWorkspace.hpp>
 
@@ -321,6 +322,7 @@ CHyprlandUtils::WindowInfo makeWindowInfo(const PHLWINDOW &w) {
     if (w->m_workspace) {
         info.workspace = toPluginID(w->m_workspace);
         info.special = w->m_workspace->type() == Workspace::eWorkspaceType::SPECIAL;
+        info.workspaceName = w->m_workspace->addressableName();
     }
     if (const auto monitor = w->m_monitor.lock())
         info.monitor = monitor->m_name;
@@ -1361,6 +1363,88 @@ CHyprlandUtils::spawnPlaced(const std::string &command, const std::string &works
     (*rule)->registerMatch(Desktop::Rule::RULE_PROP_EXEC_PID, std::to_string(child));
     Desktop::Rule::ruleEngine()->registerRule(SP<Desktop::Rule::IRule>(*rule));
     return std::pair{static_cast<int64_t>(child), handleOf(*rule)};
+}
+
+namespace {
+
+/** @brief The special workspace Hyprland addresses as @p name, created on @p monitor if missing. */
+PHLWORKSPACE specialWorkspace(const std::string &name, const PHLMONITOR &monitor) {
+    auto *state = workspaceState();
+    auto &resolver = State::Workspace::resolver();
+    if (!state || !resolver)
+        return nullptr;
+    const auto target = resolver->getWorkspaceTargetFromString(name);
+    if (!target.valid() || target.type != Workspace::eWorkspaceType::SPECIAL)
+        return nullptr;
+    auto workspace = state->find(target);
+    if (!workspace && monitor) {
+        workspace = state->create(target, monitor);
+        if (workspace)
+            workspace->ready();
+    }
+    return workspace;
+}
+
+} // namespace
+
+std::map<std::string, std::string> CHyprlandUtils::getOpenSpecialWorkspaces() const {
+    std::map<std::string, std::string> open;
+    if (auto *state = monitorState()) {
+        for (const auto &monitor : state->monitors()) {
+            if (isUsableMonitor(monitor) && monitor->m_activeSpecialWorkspace)
+                open[monitor->m_name] = monitor->m_activeSpecialWorkspace->addressableName();
+        }
+    }
+    return open;
+}
+
+bool CHyprlandUtils::toggleSpecialWorkspace(const std::string &name) const {
+    const auto workspace = specialWorkspace(name, focusedMonitor());
+    return workspace && Config::Actions::toggleSpecial(workspace).has_value();
+}
+
+bool CHyprlandUtils::showSpecialWorkspace(const std::string &name,
+                                          std::string_view connector) const {
+    const auto monitor = getMonitorBySelector(connector);
+    const auto workspace = monitor ? specialWorkspace(name, monitor) : nullptr;
+    if (!workspace)
+        return false;
+    if (monitor->m_activeSpecialWorkspace != workspace)
+        monitor->setSpecialWorkspace(workspace);
+    return true;
+}
+
+bool CHyprlandUtils::hideSpecialWorkspace(std::string_view connector) const {
+    const auto monitor = getMonitorBySelector(connector);
+    if (!monitor)
+        return false;
+    if (monitor->m_activeSpecialWorkspace)
+        monitor->setSpecialWorkspace(nullptr);
+    return true;
+}
+
+bool CHyprlandUtils::moveWindowToNamedWorkspace(std::string_view address,
+                                                const std::string &name) const {
+    const auto window = findWindow(address);
+    if (!window)
+        return false;
+    if (name.starts_with("special:")) {
+        const auto monitor = window->m_monitor.lock();
+        const auto target = specialWorkspace(name, monitor ? monitor : focusedMonitor());
+        return target && Config::Actions::moveToWorkspace(target, /*silent=*/true, window).has_value();
+    }
+    return Config::Actions::moveToWorkspace(name, /*silent=*/true, window).has_value();
+}
+
+CHyprSignalListener
+CHyprlandUtils::onSpecialWorkspaceChanged(std::function<void(const std::string &)> callback) const {
+    auto &bus = Event::bus();
+    if (!bus || !callback)
+        return nullptr;
+    return bus->m_events.workspace.specialActive.listen([callback](PHLWORKSPACE, PHLMONITOR m) {
+        if (m)
+            callback(m->m_name);
+    });
 }
 
 CHyprSignalListener

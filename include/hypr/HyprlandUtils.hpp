@@ -19,6 +19,7 @@
 #include <expected>
 #include <functional>
 #include <memory>
+#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -269,6 +270,7 @@ public:
         std::string initialTitle;
         WorkspaceId workspace = -1; ///< -1 for named or special workspaces.
         bool special = false;
+        std::string workspaceName; ///< As Hyprland addresses it: "3", "special:vdm-3-term".
         std::string monitor;
         double x = 0, y = 0, w = 0, h = 0;
         bool floating = false;
@@ -518,6 +520,32 @@ public:
      */
     std::optional<std::pair<int64_t, WindowRuleHandle>>
     spawnPlaced(const std::string &command, const std::string &workspace) const;
+
+    /**
+     * @brief The special workspace open on each output, by connector, as Hyprland addresses it
+     *        ("special:vdm-3-term"); outputs without one are left out.
+     */
+    std::map<std::string, std::string> getOpenSpecialWorkspaces() const;
+
+    /**
+     * @brief Toggles special workspace @p name ("special:…") on the focused output, as
+     *        Hyprland's toggle_special: created when missing, closed when open there, moved
+     *        here when open on another output.
+     */
+    bool toggleSpecialWorkspace(const std::string &name) const;
+
+    /** @brief Shows special workspace @p name on the output @p connector, created when missing. */
+    bool showSpecialWorkspace(const std::string &name, std::string_view connector) const;
+
+    /** @brief Hides the special workspace open on the output @p connector, if any. */
+    bool hideSpecialWorkspace(std::string_view connector) const;
+
+    /** @brief Moves a window, silently, to the workspace Hyprland addresses as @p name. */
+    bool moveWindowToNamedWorkspace(std::string_view address, const std::string &name) const;
+
+    /** @brief Subscribes to a special workspace opening or closing on an output (its connector). */
+    [[nodiscard]] CHyprSignalListener
+    onSpecialWorkspaceChanged(std::function<void(const std::string &)> callback) const;
 
     /** @brief Subscribes to the keyboard focus moving to another output (its connector). */
     [[nodiscard]] CHyprSignalListener
