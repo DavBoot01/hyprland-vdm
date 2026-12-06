@@ -1211,7 +1211,7 @@ A sticky window belongs to **its output**, the one it is on: when the workspace 
 
 - **Floating windows are pinned**: the plugin pins them with Hyprland's own pin, which moves them with the workspace at every change, with no animation and above the tiled windows. A sticky window made tiled is unpinned and followed by the plugin; made floating again, it is pinned again.
 - **Tiled windows are moved by the plugin**: on a switch, before showing the new workspaces, the plugin moves each sticky tiled window of an output from the workspace it leaves to the one it shows, so the window is already in the new desktop when it appears. Native changes (`sync_external`) are followed after the fact, when Hyprland reports them.
-- **Fullscreen** is kept: a sticky window fullscreen on one desktop is fullscreen on the next (to be confirmed by the spike, since Hyprland does not pin a fullscreen window).
+- **Fullscreen** is kept: a sticky window fullscreen on one desktop is fullscreen on the next. A floating sticky window made fullscreen is unpinned (Hyprland does not pin a fullscreen window) and moved like a tiled one until it leaves fullscreen.
 - Workspaces outside the plugin's desktops (a workspace the user opened by number beyond the reserved range, a special workspace) are not followed: the window stays on the last desktop it was on until the output shows a desktop again.
 
 ### What sticky does not change
@@ -1243,13 +1243,14 @@ All additions within API version 1. **What changes for existing users**: nothing
 
 ### What Hyprland 0.57 gives (spike)
 
-To be tried (M12-02). From the sources of Hyprland 0.57.2: `pinWindow` refuses a window that is not floating or is fullscreen ("Window does not qualify to be pinned"); `CMonitor::changeWorkspace`, when not internal, moves the pinned windows of the old workspace to the new one (`assignToSpace`), and the plugin's switch calls it with `internal = false`, so pinned windows follow the plugin's switches. Questions for the spike:
+Tried on 2026-12-06 (M12-02), in the test container with hyprland-vdm 0.10 loaded, through Hyprland's own dispatchers. From the sources of Hyprland 0.57.2: `pinWindow` refuses a window that is not floating or is fullscreen ("Window does not qualify to be pinned"), and `CMonitor::changeWorkspace`, when not internal, moves the pinned windows of the old workspace to the new one; the plugin's switch calls it with `internal = false`.
 
-- moving a tiled window to a hidden workspace just before the switch: where it lands in the layout (dwindle, master, scrolling), and whether the switch animation shows it already there;
-- a fullscreen tiled window moved the same way: does it stay fullscreen on the new workspace;
-- a rule matching windows when they open: whether a tag set by a Hyprland window rule (`tag = "+vdm-sticky"`) is readable when the plugin sees the window open, so the plugin can leave the matching to Hyprland;
-- a pinned window and focus: which window has the focus after a switch (Hyprland keeps a pinned focused window focused);
-- floating changes (`togglefloating`) on a pinned window, and the events the plugin can follow for them.
+- **A pinned floating window follows `vdctl switch`**: after the switch it is on the new desktop's workspace, same position and size, and keeps the focus (Hyprland leaves a focused pinned window focused).
+- **Making a pinned window tiled unpins it**, with only `changefloatingmode>>…,0` and no `pin` event: the plugin follows floating changes (it already listens to them) and moves to its own handling of a tiled sticky window; made floating again, the plugin pins it again.
+- **A tiled window moved silently to the hidden workspace just before the switch** is already in the layout when the workspace shows (dwindle: it takes a split next to the window there; the window left behind takes its space). The focus goes to the new workspace's last focused window, as for any switch.
+- **A fullscreen tiled window moved the same way stays fullscreen** on the new workspace, which it covers after the switch, focused.
+- **Pinning a tiled or fullscreen window fails** with the warning above: the plugin never pins those.
+- **A tag set by a window rule (`tag = "+vdm-sticky"`) is already on the window at `window.open_early`**, before the `window.open` the plugin listens to, shown as `vdm-sticky*` (a tag set by a rule). So a rule with `sticky = true` is installed as a Hyprland window rule setting that tag, the matching is Hyprland's, and the plugin reads the tag when the window opens.
 
 ### Tests
 
