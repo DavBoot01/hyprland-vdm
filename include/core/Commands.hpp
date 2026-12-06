@@ -89,11 +89,17 @@ struct SScratchpadCommand {
     std::optional<std::string> window; ///< move only; nullopt: the focused window.
 };
 
+/** @brief vdctl sticky: a window on every desktop of its output, or not (v0.11). */
+struct SStickyCommand {
+    std::string action;                ///< "on", "off" or "toggle"
+    std::optional<std::string> window; ///< nullopt: the focused window.
+};
+
 using SVdctlCommand =
     std::variant<SSwitchCommand, SMoveCommand, SRenameCommand, SProfileCommand, SFocusCommand,
                  SSwapCommand, SExecCommand, SApplyRulesCommand, SCreateCommand, SDestroyCommand,
                  SLidCommand, SSessionCommand, SLayoutCommand, SPropertiesCommand,
-                 SScratchpadCommand>;
+                 SScratchpadCommand, SStickyCommand>;
 
 /**
  * @brief Parses the arguments of `vdctl` (what follows the command name).
@@ -107,8 +113,8 @@ using SVdctlCommand =
  * `lid <closed|open|auto>`, `session <save|forget>`, `layout <edit|cancel>`,
  * `desktop <n|current> set <field>=<value>…` (gaps with commas, `layout_opts.<name>=<value>`),
  * `desktop <n|current> reset [<field>…]`, `scratchpad toggle <name>`,
- * `scratchpad move <name> [window=<a>]`. JSON form: one object
- * with an "op" field and the same parameters (see docs/schema/vdctl.schema.json).
+ * `scratchpad move <name> [window=<a>]`, `sticky <on|off|toggle> [window=<a>]`. JSON form:
+ * one object with an "op" field and the same parameters (see docs/schema/vdctl.schema.json).
  *
  * Errors are bad_argument; whether desktops, windows and outputs exist is checked later.
  */

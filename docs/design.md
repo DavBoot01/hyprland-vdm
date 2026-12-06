@@ -1201,7 +1201,7 @@ vdm.app_rule({ match = { class = "^(Spotify|mpv)$" }, sticky = true })
 ```
 
 - `vdm.toggle_sticky(address?)` toggles the focused window, or the one given; `vdctl sticky <on|off|toggle> [window=<address>]` does the same from a script.
-- `sticky = true` in `vdm.app_rule` makes a matching window sticky when it opens. Such a rule has no `desktop`: the window opens on the current desktop of the output it opens on, like a window with no rule, and then follows it. `slot`, `output` and `group` still choose the output. `follow` does not apply.
+- `sticky = true` in `vdm.app_rule` makes a matching window sticky when it opens. Such a rule has only `match` and `name`: the window opens where it would with no rule, on the current desktop of its output, and then follows that output. `desktop`, `follow`, `slot`, `output` and `group` are refused with it; a `monitor` in the user's own `hl.window_rule` chooses the output. The plugin installs it as a Hyprland window rule that adds the tag `vdm-sticky`, so the user's rules can style sticky windows.
 - A window on a static output can be made sticky, but has nothing to follow: static outputs have no desktops. It follows again when it is on a managed output.
 - A window in a scratchpad cannot be sticky (`not_applicable`); moving a sticky window into a scratchpad unsticks it.
 
@@ -1229,7 +1229,7 @@ A sticky window is saved as a place with `sticky: true` and its display: reopene
 
 | Where | Addition |
 |---|---|
-| Configuration | `sticky` in `vdm.app_rule` (then without `desktop` and `follow`). |
+| Configuration | `sticky` in `vdm.app_rule` (then with only `match` and `name`). |
 | `vdctl` | `sticky <on\|off\|toggle> [window=<address>]`; JSON `op: "sticky"`, `action`, `window`. |
 | Lua | `vdm.toggle_sticky(address?)`. |
 | `vdwindows` | `sticky` on every window. |

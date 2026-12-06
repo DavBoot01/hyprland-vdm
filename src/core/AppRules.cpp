@@ -13,7 +13,7 @@ std::vector<std::string> validateAppRule(const SAppRule &rule, const std::vector
         errors.push_back(std::format("a rule named '{}' is already declared", rule.name));
     if (rule.match.empty())
         errors.push_back("field 'match': at least one property is needed");
-    if (rule.desktop < 1 || rule.desktop > desktops.maxDesktops())
+    if (!rule.sticky && (rule.desktop < 1 || rule.desktop > desktops.maxDesktops()))
         errors.push_back(std::format("field 'desktop': no desktop {} (at most {}; declare "
                                      "vdm.desktops before the rules)",
                                      rule.desktop, desktops.maxDesktops()));

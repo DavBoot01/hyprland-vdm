@@ -181,6 +181,25 @@ TEST(AppRuleReader, ReportsMissingAndConflictingFields) {
     EXPECT_TRUE(mentions(badMatch.error(), "match.class"));
 }
 
+TEST(AppRuleReader, StickyRulesHaveNoDesktopTargetOrFollow) {
+    const auto r = readLua<SAppRule>(R"({ match = { class = "mpv" }, sticky = true })",
+                                     &Lua::readAppRule);
+    ASSERT_TRUE(r) << r.error().front();
+    EXPECT_TRUE(r->sticky);
+    EXPECT_TRUE(validateAppRule(*r, {}, {}, {}).empty());
+    const auto bad = readLua<SAppRule>(
+        R"({ match = { class = "mpv" }, sticky = true, desktop = 2, follow = true, slot = 0 })",
+        &Lua::readAppRule);
+    ASSERT_FALSE(bad);
+    EXPECT_TRUE(mentions(bad.error(), "field 'desktop': not with sticky"));
+    EXPECT_TRUE(mentions(bad.error(), "field 'follow': not with sticky"));
+    EXPECT_TRUE(mentions(bad.error(), "field 'slot': not with sticky"));
+    const auto notSticky =
+        readLua<SAppRule>(R"({ match = { class = "mpv" }, sticky = false })", &Lua::readAppRule);
+    ASSERT_FALSE(notSticky);
+    EXPECT_TRUE(mentions(notSticky.error(), "field 'desktop': required"));
+}
+
 TEST(AppRuleReader, ReadsExecOptions) {
     const auto none = readLua<Lua::SPlacementSpec>("nil", &Lua::readPlacement);
     ASSERT_TRUE(none);

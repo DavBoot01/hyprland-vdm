@@ -34,6 +34,7 @@ SSession sample() {
         {"firefox", "Mozilla Firefox", 2, "home_1", false, std::nullopt, 0, 0},
         {"kitty", "~/code", 3, "embedded", true, SRect{100, 50, 900, 700}, 0, 1},
         {"kitty", "scratch", 3, "home_1", false, std::nullopt, 0, 2, "term"},
+        {"mpv", "video", 2, "home_1", false, SRect{0, 0, 640, 360}, 0, 4, std::nullopt, true},
     };
     s.pending = {{"thunderbird", "Mail", 4, "home_2", false, std::nullopt, 0, 3}};
     return s;

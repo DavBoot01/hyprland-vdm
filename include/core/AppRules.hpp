@@ -39,6 +39,7 @@ struct SAppRule {
     int desktop = 1;
     SAppTarget target;
     bool follow = false;
+    bool sticky = false; ///< v0.11: makes matching windows sticky; no desktop, target or follow.
 
     bool operator==(const SAppRule &) const = default;
 };
@@ -47,7 +48,8 @@ struct SAppRule {
  * @brief Checks a new rule against the earlier ones and the settings declared so far.
  *
  * Match keys are checked by the caller (they are Hyprland's). Problems: a name already used,
- * no match, a desktop outside 1..max, a slot outside 0..max_slots-1, an output that is not
+ * no match, a desktop outside 1..max (not checked for a sticky rule, which has none), a slot
+ * outside 0..max_slots-1, an output that is not
  * declared, an empty group name.
  *
  * @param outputs Output declarations so far: an output target must name one of them, or look

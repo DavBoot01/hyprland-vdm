@@ -84,6 +84,8 @@ std::string toJson(const SSession &s) {
                           {"focus", p.focus}};
             if (p.scratchpad)
                 place["scratchpad"] = *p.scratchpad;
+            if (p.sticky)
+                place["sticky"] = true;
             out.push_back(std::move(place));
         }
         return out;
@@ -180,6 +182,7 @@ std::expected<SSession, std::string> fromJson(std::string_view text) {
                                 value(p, "fullscreen", 0), value(p, "focus", 0)});
                 if (const auto it = p.find("scratchpad"); it != p.end() && it->is_string())
                     into.back().scratchpad = it->get<std::string>();
+                into.back().sticky = value(p, "sticky", false);
             }
         };
         readPlaces("places", s.places);

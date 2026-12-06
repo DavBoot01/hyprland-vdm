@@ -640,7 +640,7 @@ std::expected<SAppRule, std::vector<std::string>> readAppRule(lua_State *L, int 
         reader.error("spec", std::format("expected a table, got {}", typeName(L, index)));
         return std::unexpected(reader.takeErrors());
     }
-    bool hasDesktop = false, hasMatch = false;
+    bool hasDesktop = false, hasMatch = false, hasFollow = false;
     int targets = 0;
     reader.forEachField("spec", index, [&](std::string_view key, int value) {
         if (key == "name") {
@@ -651,8 +651,12 @@ std::expected<SAppRule, std::vector<std::string>> readAppRule(lua_State *L, int 
             if (auto v = reader.integer(key, value))
                 rule.desktop = *v;
         } else if (key == "follow") {
+            hasFollow = true;
             if (auto v = reader.boolean(key, value))
                 rule.follow = *v;
+        } else if (key == "sticky") {
+            if (auto v = reader.boolean(key, value))
+                rule.sticky = *v;
         } else if (key == "match") {
             hasMatch = true;
             if (!lua_istable(L, value)) {
@@ -669,8 +673,20 @@ std::expected<SAppRule, std::vector<std::string>> readAppRule(lua_State *L, int 
     });
     if (!hasMatch)
         reader.error("match", "required");
-    if (!hasDesktop)
+    if (rule.sticky) {
+        // A sticky window follows the output it opens on: nothing else to place.
+        if (hasDesktop)
+            reader.error("desktop", "not with sticky (the window follows its output)");
+        if (hasFollow)
+            reader.error("follow", "not with sticky");
+        if (targets > 0)
+            reader.error(rule.target.kind == SAppTarget::eKind::Slot ? "slot"
+                         : rule.target.kind == SAppTarget::eKind::Output ? "output"
+                                                                         : "group",
+                         "not with sticky (use hl.window_rule with monitor for the output)");
+    } else if (!hasDesktop) {
         reader.error("desktop", "required");
+    }
     if (targets > 1)
         reader.error("slot", "give at most one of slot, output and group");
     // Lua tables have no order: sort for a stable rule.

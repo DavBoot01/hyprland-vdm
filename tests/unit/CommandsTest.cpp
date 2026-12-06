@@ -252,6 +252,24 @@ TEST(Vdctl, OkCarriesTheCreatedDesktop) {
     EXPECT_EQ(formatOk(true, 4), R"({"ok":true,"seq":4})");
 }
 
+TEST(Vdctl, Sticky) {
+    const auto toggle = parsed<SStickyCommand>("sticky toggle");
+    EXPECT_EQ(toggle.action, "toggle");
+    EXPECT_FALSE(toggle.window);
+    const auto on = parsed<SStickyCommand>("sticky on window=0x55d1");
+    EXPECT_EQ(on.action, "on");
+    EXPECT_EQ(on.window, "0x55d1");
+    const auto json = parsed<SStickyCommand>(R"({"op":"sticky","action":"off","window":"0x1"})");
+    EXPECT_EQ(json.action, "off");
+    EXPECT_EQ(json.window, "0x1");
+    EXPECT_NE(error("sticky").find("usage"), std::string::npos);
+    EXPECT_NE(error("sticky pin").find("not on, off or toggle"), std::string::npos);
+    EXPECT_FALSE(error("sticky on window=").empty());
+    EXPECT_NE(error(R"({"op":"sticky"})").find("action"), std::string::npos);
+    EXPECT_NE(error(R"({"op":"sticky","action":"on","name":"x"})").find("unknown field"),
+              std::string::npos);
+}
+
 TEST(Vdctl, Scratchpad) {
     const auto toggle = parsed<SScratchpadCommand>("scratchpad toggle term");
     EXPECT_EQ(toggle.action, "toggle");
