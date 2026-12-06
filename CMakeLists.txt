@@ -77,6 +77,7 @@ if (VDM_BUILD_PLUGIN)
         src/log/LoggerFacade.cpp
         src/manager/VirtualDesktopManager.cpp
         src/manager/Session.cpp
+        src/manager/Scratchpads.cpp
         src/ipc/Commands.cpp
         src/ipc/Events.cpp
         src/ipc/Queries.cpp

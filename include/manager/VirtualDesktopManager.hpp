@@ -5,6 +5,7 @@
  * @brief Orchestrator singleton for the VDM plugin.
  */
 
+#include "core/Scratchpads.hpp"
 #include "core/AppRules.hpp"
 #include "core/Capture.hpp"
 #include "core/Commands.hpp"
@@ -156,6 +157,18 @@ public:
     /** @brief Sets or resets a desktop's properties until the next reload (v0.9): the rules
      *         of its workspaces on every lane change, and Hyprland lays them out again. */
     Result<void> desktopProperties(const SPropertiesCommand &command);
+
+    /** @brief The scratchpads declared with vdm.scratchpad (v0.10). */
+    const std::vector<SScratchpadSpec> &getScratchpads() const { return m_scratchpads; }
+
+    /** @brief The plugin's scratchpads open now, by connector. */
+    std::map<std::string, SScratchpadRef> openScratchpads() const;
+
+    /** @brief The windows in the plugin's scratchpads, by scratchpad. */
+    std::map<SScratchpadRef, std::vector<std::string>> scratchpadWindows() const;
+
+    /** @brief vdctl scratchpad toggle|move on the current desktop (docs/design.md, Scratchpads). */
+    Result<void> scratchpadAction(const SScratchpadCommand &command);
 
     /**
      * @brief Adds a desktop at the end: its workspaces on every managed lane, adopted with
@@ -369,6 +382,26 @@ private:
     std::string m_swipeGroup; ///< group of the output the swipe started on
 
     // Application rules (vdm.app_rule) and windows launched by vdm.exec.
+    // Scratchpads (v0.10)
+    std::vector<SScratchpadSpec> m_scratchpads;
+    std::map<std::string, SScratchpadRef> m_lastOpenScratchpads; ///< as last posted
+    std::string m_scratchpadCause; ///< cause of the plugin's own change; empty: native
+    uint64_t m_pendingScratchpadPost = 0;
+    CHyprSignalListener m_specialListener;
+
+    /** @brief The active desktop of the focused output's group, else of group main. */
+    int currentDesktop() const;
+    const SScratchpadSpec *scratchpadSpec(std::string_view name) const;
+    /** @brief A group left @p left: its scratchpads open on the group's outputs close. */
+    void closeScratchpadsOnSwitch(const std::string &group, int left);
+    /** @brief Destroying @p destroyed of @p count: scratchpad windows and open ones follow. */
+    void renumberScratchpadsOnDestroy(int destroyed, int count);
+    /** @brief Posts vdm.scratchpad for every scratchpad opened or closed since the last call. */
+    void postScratchpadChanges();
+    void onSpecialWorkspaceChanged();
+    /** @brief The scratchpad workspace a place goes to, when it is in a declared one. */
+    std::optional<std::string> scratchpadOfPlace(const SPlace &place) const;
+
     std::vector<SAppRule> m_appRuleDecls;
     std::vector<SInstalledRule> m_appRules;
     bool m_appRulesStale = true; ///< Hyprland dropped its window rules (reload): install all

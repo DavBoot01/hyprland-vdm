@@ -122,6 +122,9 @@ void CVirtualDesktopManager::initialize() {
                 m_forcedProfile.reset();
             restartDebounce();
         });
+    m_lastOpenScratchpads = openScratchpads();
+    m_specialListener = m_hypr->onSpecialWorkspaceChanged(
+        [this](const std::string &) { onSpecialWorkspaceChanged(); });
     m_focusListener = m_hypr->onFocusedOutputChanged([this](const std::string &connector) {
         // Rules without a target follow the focused output, where new windows open. Hyprland
         // announces the new output before it records it: use the one given here.
@@ -179,6 +182,7 @@ void CVirtualDesktopManager::applyConfig() {
         m_outputDecls = declarations.outputs;
         m_profileDecls = declarations.profiles;
         m_appRuleDecls = declarations.appRules;
+        m_scratchpads = declarations.scratchpads;
         const auto next = declarations.desktops.value_or(SDesktopsConfig{});
         if (!m_configApplied || next != m_model.config()) {
             AppLog::logInfo(std::format("desktops: {}..{}, stride {}, max_slots {}",
@@ -648,6 +652,13 @@ void CVirtualDesktopManager::shutdown() {
     m_swipeListeners.clear();
     m_overrideTimer.reset();
     m_focusListener.reset();
+    m_specialListener.reset();
+    if (m_hypr)
+        m_hypr->cancelDoLater(m_pendingScratchpadPost);
+    m_pendingScratchpadPost = 0;
+    m_lastOpenScratchpads.clear();
+    m_scratchpadCause.clear();
+    m_scratchpads.clear();
     m_windowOpenListener.reset();
     m_windowMovedListener.reset();
     m_windowClosedListener.reset();
@@ -1047,6 +1058,7 @@ Result<bool> CVirtualDesktopManager::switchDesktop(const SDesktopTarget &target,
     const int previous = m_model.activeDesktop(*targetGroup);
     m_model.setActiveDesktop(*targetGroup, *desktop);
     if (previous != *desktop) {
+        closeScratchpadsOnSwitch(*targetGroup, previous);
         Events::post("desktop", {{"group", *targetGroup},
                                  {"desktop", *desktop},
                                  {"previous", previous},
@@ -1418,6 +1430,7 @@ Result<void> CVirtualDesktopManager::removeDesktop(int desktop, std::string_view
                 AppLog::logError(
                     std::format("destroy: cannot show workspace {} on {}", id, connector));
 
+        renumberScratchpadsOnDestroy(k, m_model.count());
         m_model.destroy(*plan);
         for (const auto id : plan->released)
             m_hypr->releaseManagedWorkspaceRule(id);
@@ -1453,8 +1466,12 @@ Result<void> CVirtualDesktopManager::removeDesktop(int desktop, std::string_view
 
 std::vector<bool> CVirtualDesktopManager::desktopEmptiness() const {
     std::vector<bool> empty;
+    // A window in a scratchpad makes its desktop occupied.
+    std::set<int> withScratchpad;
+    for (const auto &[ref, _] : scratchpadWindows())
+        withScratchpad.insert(ref.desktop);
     for (int d = 1; d <= m_model.count(); ++d) {
-        bool none = true;
+        bool none = !withScratchpad.contains(d);
         for (const auto *slot : m_model.managedSlots()) {
             if (slot->isStatic || !none)
                 continue;
@@ -1548,6 +1565,8 @@ Result<void> CVirtualDesktopManager::execute(const SVdctlCommand &command) {
                 return layoutAction(c.action);
             } else if constexpr (std::is_same_v<T, SPropertiesCommand>) {
                 return desktopProperties(c);
+            } else if constexpr (std::is_same_v<T, SScratchpadCommand>) {
+                return scratchpadAction(c);
             } else {
                 return applyRules(c.window);
             }

@@ -195,9 +195,12 @@ void CVirtualDesktopManager::refreshPlaceRules(bool wiped, bool rebuild, bool re
     std::vector<SInstalledPlaceRule> wanted;
     if (!remove && isReady()) {
         const auto slots = slotIdentities();
-        for (auto &rule : m_places.rules())
-            if (const auto target = resolvePlace(rule.place, m_model, slots))
+        for (auto &rule : m_places.rules()) {
+            if (const auto scratchpad = scratchpadOfPlace(rule.place))
+                wanted.push_back({std::move(rule), std::format("{} silent", *scratchpad), {}});
+            else if (const auto target = resolvePlace(rule.place, m_model, slots))
                 wanted.push_back({std::move(rule), std::format("{} silent", target->workspace), {}});
+        }
     }
     const bool same = !wiped && !rebuild && wanted.size() == m_placeRules.size() &&
                       std::ranges::equal(wanted, m_placeRules, [](const auto &a, const auto &b) {
@@ -227,7 +230,9 @@ void CVirtualDesktopManager::refreshPlaceRules(bool wiped, bool rebuild, bool re
 
 void CVirtualDesktopManager::takePlace(const std::string &address) {
     const auto info = m_hypr->getWindow(address);
-    if (!info || info->special)
+    // Special workspaces are not the plugin's, but for its scratchpads (where a place sends a
+    // window that was in one).
+    if (!info || (info->special && !parseScratchpadWorkspace(info->workspaceName)))
         return;
     // A window launched by vdm.exec goes where the launch said: its place waits for another.
     if (std::ranges::any_of(m_execPlacements, [&](const auto &p) {
@@ -252,6 +257,16 @@ void CVirtualDesktopManager::applyPlaces() {
     CApplyingGuard applying(m_applying);
     for (const auto &[address, place] : std::exchange(m_placesTaken, {})) {
         const auto window = m_hypr->getWindow(address);
+        // In a scratchpad: there, closed; how it looks is the user's window rules' business.
+        if (const auto scratchpad = scratchpadOfPlace(place)) {
+            if (window && window->workspaceName != *scratchpad &&
+                !m_hypr->moveWindowToNamedWorkspace(address, *scratchpad))
+                AppLog::logWarn(std::format("place: cannot move {} to {}", address, *scratchpad));
+            else if (window)
+                AppLog::logInfo(std::format("place: {} ({}) in {}", address, place.appClass,
+                                            *scratchpad));
+            continue;
+        }
         const auto target = resolvePlace(place, m_model, slots);
         if (!window || !target)
             continue;
@@ -336,6 +351,23 @@ SSession CVirtualDesktopManager::sessionSnapshot() const {
             }
         }
     }
+    // Windows in scratchpads: their desktop and scratchpad, and the display they were shown on.
+    for (const auto &[ref, addresses] : scratchpadWindows()) {
+        for (const auto &address : addresses) {
+            const auto info = m_hypr->getWindow(address);
+            if (!info)
+                continue;
+            SPlace place;
+            place.appClass = info->initialClass.empty() ? info->appClass : info->initialClass;
+            place.initialTitle = info->initialTitle;
+            place.desktop = ref.desktop;
+            const auto known = m_identities.find(info->monitor);
+            place.identity = known != m_identities.end() ? known->second : info->monitor;
+            place.focus = info->focus;
+            place.scratchpad = ref.name;
+            s.places.push_back(std::move(place));
+        }
+    }
     std::ranges::stable_sort(s.places, {}, [](const SPlace &p) {
         return p.focus < 0 ? std::numeric_limits<int>::max() : p.focus;
     });
@@ -399,6 +431,8 @@ nlohmann::json CVirtualDesktopManager::sessionStatus() const {
                            {"workspace", target ? json(target->workspace) : json(nullptr)},
                            {"output", target ? json(target->connector) : json(nullptr)},
                            {"away", target && target->away}});
+        if (p.scratchpad)
+            pending.back()["scratchpad"] = *p.scratchpad;
     }
     return json{{"file", m_sessionPath.string()},
                 {"writable", m_sessionWritable},
