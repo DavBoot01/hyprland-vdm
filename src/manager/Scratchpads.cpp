@@ -66,16 +66,26 @@ Result<void> CVirtualDesktopManager::scratchpadAction(const SScratchpadCommand &
         const auto window = resolveWindow(command.window);
         if (!window)
             return std::unexpected(window.error());
+        const auto focused = m_hypr->getFocusedMonitorName();
         if (window->workspaceName != workspace) {
             if (!m_hypr->moveWindowToNamedWorkspace(window->address, workspace))
                 return fail(eErrorCode::Internal,
                             std::format("cannot move {} to {}", window->address, workspace));
             AppLog::logInfo(std::format("scratchpad: {} into {}", window->address, workspace));
+            // Shown at once where the user is, with the window focused: a window that just
+            // vanished into a closed scratchpad looks lost.
+            if (focused) {
+                const auto cause = std::exchange(m_scratchpadCause, "move");
+                (void)m_hypr->showSpecialWorkspace(workspace, *focused);
+                postScratchpadChanges();
+                m_scratchpadCause = cause;
+                keepOnOutput(window->address, *focused);
+            }
+            (void)m_hypr->focusWindow(window->address);
             scheduleSessionWrite();
             return {};
         }
         // Already there: back to the current desktop, on the focused output.
-        const auto focused = m_hypr->getFocusedMonitorName();
         const auto *slot = focused ? m_model.slotForConnector(*focused) : nullptr;
         if (!slot || !slot->managed) {
             const auto main = m_model.slotsOfGroup(MAIN_GROUP);
@@ -91,6 +101,17 @@ Result<void> CVirtualDesktopManager::scratchpadAction(const SScratchpadCommand &
                         std::format("cannot move {} to workspace {}", window->address, id));
         AppLog::logInfo(std::format("scratchpad: {} out of {} to workspace {}", window->address,
                                     workspace, id));
+        // Left empty, the scratchpad would stay open over the desktop with nothing to focus.
+        if (!scratchpadWindows().contains(ref)) {
+            const auto cause = std::exchange(m_scratchpadCause, "move");
+            for (const auto &[connector, r] : openScratchpads())
+                if (r == ref)
+                    (void)m_hypr->hideSpecialWorkspace(connector);
+            postScratchpadChanges();
+            m_scratchpadCause = cause;
+        }
+        keepOnOutput(window->address, slot->connector);
+        (void)m_hypr->focusWindow(window->address);
         scheduleSessionWrite();
         return {};
     }
@@ -118,7 +139,32 @@ Result<void> CVirtualDesktopManager::scratchpadAction(const SScratchpadCommand &
         if (!done)
             return fail(eErrorCode::Internal, std::format("cannot toggle {}", workspace));
     }
+    if (plan == eScratchpadToggle::Open || plan == eScratchpadToggle::MoveHere)
+        if (const auto it = windows.find(ref); it != windows.end() && !focused.empty())
+            for (const auto &address : it->second)
+                keepOnOutput(address, focused);
     return {};
+}
+
+void CVirtualDesktopManager::keepOnOutput(const std::string &address,
+                                         const std::string &connector) {
+    // A floating window bigger than the output, or outside it, would cover it or be out of
+    // reach: fit it in the output's usable area, centred.
+    const auto window = m_hypr->getWindow(address);
+    const auto output = m_hypr->getMonitorInfo(connector);
+    if (!window || !output || !window->floating || window->fullscreen != 0)
+        return;
+    const double left = output->x + output->reservedLeft, top = output->y + output->reservedTop;
+    const double width = output->width - output->reservedLeft - output->reservedRight;
+    const double height = output->height - output->reservedTop - output->reservedBottom;
+    if (width <= 0 || height <= 0)
+        return;
+    if (window->x >= left && window->y >= top && window->x + window->w <= left + width &&
+        window->y + window->h <= top + height)
+        return;
+    const double w = std::min(window->w, width), h = std::min(window->h, height);
+    (void)m_hypr->setWindowGeometry(address, left + (width - w) / 2, top + (height - h) / 2, w, h);
+    AppLog::logInfo(std::format("scratchpad: {} fitted in {}", address, connector));
 }
 
 void CVirtualDesktopManager::closeScratchpadsOnSwitch(const std::string &group, int left) {

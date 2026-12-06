@@ -1169,7 +1169,8 @@ focus_mon() { hc dispatch "hl.dsp.focus({ monitor = \"$1\" })" >/dev/null; wait_
 vdm 'switch(1)' >/dev/null
 extra_config "vdm.desktops({ min = 1, max = 7 })
 vdm.scratchpad(\"term\", { exec = \"kitty $KITTY_NOCONFIRM --class vdmscratch\" })
-vdm.scratchpad(\"notes\")"
+vdm.scratchpad(\"notes\")
+hl.window_rule({ match = { class = \"vdmscratchbig\" }, float = true })"
 reload_config
 check "no configuration errors with two scratchpads" test -z "$(config_errors)"
 status=$(hcj vdstatus)
@@ -1237,11 +1238,33 @@ events_start
 out=$(vdm "move_to_scratchpad(\"notes\", \"$M\")")
 wait_for "moved into notes" '[ "$(sp_wins vdm-2-notes)" = "$M" ]'
 check "move_to_scratchpad puts the window into desktop 2's notes" test "$(sp_wins vdm-2-notes)" = "$M"
-check "it stays closed" test -z "$(sp_open WAYLAND-2)"
+check "the scratchpad is shown where the user is ($(sp_open WAYLAND-2))" test "$(sp_open WAYLAND-2)" = special:vdm-2-notes
+check "the window has the focus" test "$(hcj activewindow | jq -r .address)" = "$M"
+expect_vdm_event "vdm.scratchpad open by move" scratchpad '.desktop == 2 and .name == "notes" and .open and .cause == "move"'
 hc vdctl scratchpad move notes "window=$M" >/dev/null
 wait_for "back out" '[ -z "$(sp_wins vdm-2-notes)" ]'
 ws=$(win_json "$M" | jq -r .workspace.id)
 check "move again takes it back to desktop 2 on the focused output ($ws)" test "$ws" = 102
+check "left empty, the scratchpad closes" test -z "$(sp_open WAYLAND-2)"
+check "the window keeps the focus" test "$(hcj activewindow | jq -r .address)" = "$M"
+# A floating window bigger than the output is fitted in it: a kitty asking for 3000×2000 covers the
+# output from outside it, as one remembering its size from a bigger display does.
+hc eval "hl.exec_cmd(\"kitty $KITTY_NOCONFIRM -o remember_window_size=no -o initial_window_width=3000 -o initial_window_height=2000 --class vdmscratchbig\")" >/dev/null
+wait_for "window of class vdmscratchbig" '[ -n "$(win_by_class vdmscratchbig)" ]' 10
+BIG=$(win_by_class vdmscratchbig)
+inside() { # inside <address> <monitor>: the window's box is within the monitor's
+    jq -e -n --argjson w "$(win_json "$1")" --argjson m "$(mon_json "$2")" \
+        '$w.at[0] >= $m.x and $w.at[1] >= $m.y and $w.at[0] + $w.size[0] <= $m.x + $m.width and $w.at[1] + $w.size[1] <= $m.y + $m.height' >/dev/null
+}
+check "the window is bigger than the output ($(win_json "$BIG" | jq -c '{at, size, floating}'))" not inside "$BIG" WAYLAND-2
+hc vdctl scratchpad move notes "window=$BIG" >/dev/null
+wait_for "big in notes" '[ "$(sp_wins vdm-2-notes)" = "$BIG" ]'
+wait_for "big fitted" "inside $BIG WAYLAND-2"
+check "a floating window bigger than the output is fitted in it ($(win_json "$BIG" | jq -c '{at, size}'))" inside "$BIG" WAYLAND-2
+hc vdctl scratchpad move notes "window=$BIG" >/dev/null
+wait_for "big out" '[ -z "$(sp_wins vdm-2-notes)" ]'
+check "and stays fitted out of it" inside "$BIG" WAYLAND-2
+close_class vdmscratchbig
 
 out=$(vdctl_json '{"op":"scratchpad","action":"toggle","name":"nope"}')
 check "an undeclared scratchpad is not_found ($(code_of "$out"))" test "$(code_of "$out")" = not_found

@@ -368,14 +368,15 @@ hl.bind("SUPER + SHIFT + grave", function() vdm.move_to_scratchpad("term") end)
 `vdm.scratchpad(name, spec)` declares a scratchpad every desktop has. The name is 1 to 32 characters among `a–z`, `0–9`, `_` and `-`; `exec` (optional) is the command run through `/bin/sh -c` when the scratchpad is summoned with no window in it.
 
 - **Toggle** (`vdm.toggle_scratchpad(name)`, `hyprctl vdctl scratchpad toggle <name>`) acts on the current desktop (the focused output's group; on a static output, group `main`'s), on the focused output: it opens the scratchpad, runs its command first when it is empty, closes it when it is open there, or brings it over when it is open on another output.
-- **Move** (`vdm.move_to_scratchpad(name, address?)`, `vdctl scratchpad move <name> [window=<address>]`) puts the focused window (or the one given) into the current desktop's scratchpad; a window already in it goes back to the current desktop on the focused output.
+- **Move** (`vdm.move_to_scratchpad(name, address?)`, `vdctl scratchpad move <name> [window=<address>]`) puts the focused window (or the one given) into the current desktop's scratchpad and shows the scratchpad on the focused output, with the window focused; a window already in it goes back to the current desktop on the focused output, and the scratchpad closes when it is left empty.
+- A floating window bigger than the output, or out of it, is fitted in the output, centred, when its scratchpad is shown or when it is moved in or out.
 - **Switching** away from a desktop closes its scratchpads open on the group's outputs; the new desktop's stay closed until summoned. Your own special workspaces are left alone.
 - When a desktop is destroyed, its scratchpads' windows go to the previous desktop's of the same name and the following desktops' are renumbered with them. A window in a scratchpad keeps its desktop from being removed by spare desktops, and a [session](#sessions) puts it back into its scratchpad after a restart.
 
 Each scratchpad is the special workspace `special:vdm-<desktop>-<name>`. How its windows look (floating, size, position) is up to your window rules, for example on the class the command sets:
 
 ```lua
-hl.window_rule({ match = { class = "vdm-term" }, float = true, size = "60% 50%", center = true })
+hl.window_rule({ match = { class = "vdm-term" }, float = true, size = "monitor_w*0.6 monitor_h*0.5", center = true })
 ```
 
 ## Swipe
