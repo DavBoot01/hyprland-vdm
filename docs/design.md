@@ -1122,7 +1122,7 @@ A name is 1 to 32 characters among `a–z`, `0–9`, `_` and `-`, unique. `vdm.s
 `toggle` and `move` act on **the current desktop**: the active desktop of the focused output's group. On a static output, which has no desktop, they use the desktop of group `main`. The scratchpad opens on the focused output, as Hyprland's `togglespecialworkspace` does.
 
 - **Toggle**: when the current desktop's scratchpad is open on the focused output, it closes. When it is open on another output, it moves to the focused one. Otherwise it opens; when it has no window and declares `exec`, the command is run with an exec rule that puts its window into the scratchpad, and the scratchpad opens at once (the window appears in it when it maps). Opening a scratchpad of the plugin on an output closes any other special workspace open there, as Hyprland does.
-- **Move**: the focused window (or the one given) goes into the current desktop's scratchpad, silently; moved again with `move`, a window already in that scratchpad goes back to the current desktop on the focused output. A window in a scratchpad belongs to the desktop: `vdctl move` takes it out like any other window.
+- **Move**: the focused window (or the one given) goes into the current desktop's scratchpad, which is then shown on the focused output with the window focused (v0.10 tried silently first: the window vanished into a closed scratchpad and looked lost); moved again with `move`, a window already in that scratchpad goes back to the current desktop on the focused output, focused, and the scratchpad closes when it is left empty (open and empty, it dims the desktop with nothing to focus). A floating window bigger than the output, or out of it, is fitted in it, centred, when it is moved in or out and when its scratchpad is shown: a terminal opening at its own size, bigger than a laptop panel, covered the whole output. A window in a scratchpad belongs to the desktop: `vdctl move` takes it out like any other window.
 - **Switch**: when a group switches from desktop `d`, any scratchpad of `d` open on one of the group's outputs closes. Switching never opens one. Scratchpads of other desktops and the user's own special workspaces are left alone.
 
 Native changes are followed: a user binding with `togglespecialworkspace vdm-3-term`, or Hyprland closing a special workspace, updates the state the plugin reports, as `sync_external` follows workspaces.
@@ -1144,7 +1144,7 @@ A window in a scratchpad is saved as a place like the others, with the scratchpa
 | Lua | `vdm.toggle_scratchpad(name)`, `vdm.move_to_scratchpad(name, address?)`. |
 | `vdstatus` | `scratchpads` (the declared names, with `exec`); `desktops[].scratchpads` (`[{name, windows}]` for the scratchpads with windows); `slots[].scratchpad` (`{desktop, name}` open on the output, or `null`). |
 | `vdwindows` | `desktops[].scratchpads[]` with their windows, `name` and `open` (the connector it is open on, or `null`). |
-| Events | `vdm.scratchpad` (`desktop`, `name`, `connector`, `open`, `cause`: `toggle`, `switch`, `native`, `destroy`), whenever a scratchpad of the plugin opens, moves or closes. |
+| Events | `vdm.scratchpad` (`desktop`, `name`, `connector`, `open`, `cause`: `toggle`, `move`, `switch`, `native`, `destroy`), whenever a scratchpad of the plugin opens, moves or closes. |
 | Session | The scratchpad's name in a place. |
 | Schemas | `vdctl`, `vdstatus`, `vdwindows`, `events`, the session file. |
 

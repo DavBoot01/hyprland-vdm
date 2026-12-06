@@ -85,7 +85,7 @@ A request is one line written to socket1; Hyprland answers and closes the connec
 | `vdctl desktop <n\|current> set <field>=<value>…` | Set [properties](configuration.md#desktop-properties) of a desktop until the next reload: `layout`, `layout_opts.<name>`, `gaps_in`, `gaps_out` (one to four values separated by commas, `0,8`), `border_size`, `no_rounding`, `no_shadow`, `decorate` (`true` or `false`), `wallpaper`. Its workspaces on every lane change at once (*from v0.9*). |
 | `vdctl desktop <n\|current> reset [<field>…]` | Drop the fields set at runtime, all of them without a field: the configured values apply again (*from v0.9*). |
 | `vdctl scratchpad toggle <name>` | Summon the current desktop's [scratchpad](configuration.md#scratchpads) on the focused output (running its command when it is empty), bring it there from another output, or dismiss it (*from v0.10*). |
-| `vdctl scratchpad move <name> [window=<address>]` | Put the focused window, or the one given, into the current desktop's scratchpad; one already in it goes back to the current desktop on the focused output (*from v0.10*). |
+| `vdctl scratchpad move <name> [window=<address>]` | Put the focused window, or the one given, into the current desktop's scratchpad and show it on the focused output; one already in it goes back to the current desktop on the focused output, and the scratchpad closes when it is left empty (*from v0.10*). |
 | `vdctl <json>` | Any of the above as a JSON object. |
 | `vdstatus` | Snapshot of the plugin state. |
 | `vdwindows [n]` | Desktops with their outputs and window geometry. |
@@ -245,7 +245,7 @@ Each event is one line on socket2: `vdm.<topic>>>` followed by a compact JSON ob
 | `vdm.windows` | Windows on managed workspaces changed | `workspaces` (ids touched) |
 | `vdm.notice` | A notification is issued and `notify_via` includes `events` | `level`, `code`, `message` |
 | `vdm.lid` | The lid state the plugin uses changed, with an output declared with `lid = true` (*from v0.6*) | `closed`, `source` (`device`, `acpi`, `manual`) |
-| `vdm.scratchpad` | A scratchpad of the plugin opened or closed on an output (*from v0.10*); a move is a close on one output and an open on the other | `desktop`, `name`, `connector`, `open`, `cause`: `toggle`, `switch`, `destroy`, or `native` (a special workspace toggled by Hyprland's own dispatchers) |
+| `vdm.scratchpad` | A scratchpad of the plugin opened or closed on an output (*from v0.10*); a move is a close on one output and an open on the other | `desktop`, `name`, `connector`, `open`, `cause`: `toggle`, `move`, `switch`, `destroy`, or `native` (a special workspace toggled by Hyprland's own dispatchers) |
 | `vdm.wallpapers` | The wallpaper of at least one output changed (a switch, a desktop's wallpaper, the slots), and once after the plugin loads (*from v0.9*) | `outputs`: every managed output, `[{connector, output, desktop, wallpaper}]`; `desktop` is `null` for a static slot, `wallpaper` `null` when none is declared. See [contrib/wallpaper](../contrib/wallpaper/README.md). |
 | `vdm.session` | The plugin restored a session, or the places waiting for a window changed (*from v0.7; for the places waiting from v0.7.1*) | `restored` (`restart`, `reload`; `null` when a place was taken or the places were forgotten), `pending` (places waiting) |
 

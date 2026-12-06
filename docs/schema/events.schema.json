@@ -151,7 +151,7 @@
         "name": { "type": "string", "pattern": "^[a-z0-9_-]{1,32}$" },
         "connector": { "type": "string" },
         "open": { "type": "boolean" },
-        "cause": { "enum": ["toggle", "switch", "destroy", "native"] }
+        "cause": { "enum": ["toggle", "move", "switch", "destroy", "native"] }
       },
       "required": ["v", "seq", "desktop", "name", "connector", "open", "cause"]
     }

@@ -5,9 +5,9 @@
 Scratchpads: every desktop has its own drop-down terminal, notes or any window summoned with a key.
 
 - `vdm.scratchpad(name, { exec })` declares a scratchpad every desktop has; each is the special workspace `special:vdm-<desktop>-<name>`. Names: 1 to 32 characters among `a–z`, `0–9`, `_`, `-`.
-- `vdctl scratchpad toggle <name>` (`vdm.toggle_scratchpad`) acts on the current desktop's, on the focused output: opens it (running `exec` into it when it is empty), closes it, or brings it over from another output. `vdctl scratchpad move <name> [window=…]` (`vdm.move_to_scratchpad`) puts a window into it, or takes one already in it back to the current desktop. JSON `op: "scratchpad"`.
+- `vdctl scratchpad toggle <name>` (`vdm.toggle_scratchpad`) acts on the current desktop's, on the focused output: opens it (running `exec` into it when it is empty), closes it, or brings it over from another output. `vdctl scratchpad move <name> [window=…]` (`vdm.move_to_scratchpad`) puts a window into it and shows it, or takes one already in it back to the current desktop, closing the scratchpad when it is left empty. A floating window bigger than the output, or out of it, is fitted in it. JSON `op: "scratchpad"`.
 - A switch closes the left desktop's scratchpads on the group's outputs; the user's own special workspaces are left alone. Destroying a desktop merges its scratchpads into the previous desktop's and renumbers the following ones, an open one staying open. A window in a scratchpad keeps its desktop occupied, and a session puts it back into its scratchpad after a restart.
-- `vdstatus.scratchpads`, `desktops[].scratchpads`, `slots[].scratchpad`; `vdwindows.desktops[].scratchpads`; `scratchpad` in vdsession places; the `vdm.scratchpad` event (`cause` `toggle`, `switch`, `destroy` or `native`).
+- `vdstatus.scratchpads`, `desktops[].scratchpads`, `slots[].scratchpad`; `vdwindows.desktops[].scratchpads`; `scratchpad` in vdsession places; the `vdm.scratchpad` event (`cause` `toggle`, `move`, `switch`, `destroy` or `native`).
 - All additions within API version 1; schemas updated (`vdctl`, `vdstatus`, `vdwindows`, `vdsession`, `events`).
 
 ## v0.9.0 — 2026-12-05

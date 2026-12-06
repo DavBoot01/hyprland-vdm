@@ -392,6 +392,8 @@ private:
     /** @brief The active desktop of the focused output's group, else of group main. */
     int currentDesktop() const;
     const SScratchpadSpec *scratchpadSpec(std::string_view name) const;
+    /** @brief Fits a floating window that is bigger than @p connector, or out of it, inside it. */
+    void keepOnOutput(const std::string &address, const std::string &connector);
     /** @brief A group left @p left: its scratchpads open on the group's outputs close. */
     void closeScratchpadsOnSwitch(const std::string &group, int left);
     /** @brief Destroying @p destroyed of @p count: scratchpad windows and open ones follow. */
