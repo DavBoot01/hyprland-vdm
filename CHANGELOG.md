@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.11.0 — 2026-12-07
+
+Sticky windows: a window on every desktop of its output, floating or tiled, following its output's switches.
+
+- `vdctl sticky <on|off|toggle> [window=…]` (`vdm.toggle_sticky(address?)`, JSON `op: "sticky"`) makes the focused window, or the one given, sticky or ordinary again. A floating window is pinned with Hyprland's pin; a tiled, maximized or fullscreen one is moved by the plugin to the new desktop before it shows, and keeps the focus when it had it. Made floating or tiled later, it changes from one way to the other.
+- `sticky = true` in `vdm.app_rule` makes matching windows sticky when they open (and open ones with `apply_rules`); such a rule has only `match` and `name`, and tags the windows `vdm-sticky`.
+- Moving a sticky window to a desktop (`vdctl move`) or into a scratchpad makes it ordinary again. A sticky window does not keep a desktop occupied for spare desktops. Sessions keep sticky windows across a plugin reload and a restart.
+- `vdstatus.sticky`, `sticky` on every `vdwindows` window, `sticky` on `vdrules` rules (with `desktop` `null`), `sticky` in vdsession places; the `vdm.sticky` event (`cause` `toggle`, `rule`, `move`, `scratchpad`, `session` or `closed`).
+- All additions within API version 1; schemas updated (`vdctl`, `vdstatus`, `vdwindows`, `vdrules`, `vdsession`, `events`).
+- The command dispatcher now needs a branch for every `vdctl` command (a compile-time check), so a new command cannot fall through to `apply_rules`.
+
 ## v0.10.0 — 2026-12-06
 
 Scratchpads: every desktop has its own drop-down terminal, notes or any window summoned with a key.
