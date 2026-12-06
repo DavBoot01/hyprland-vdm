@@ -376,8 +376,11 @@ hl.bind("SUPER + SHIFT + grave", function() vdm.move_to_scratchpad("term") end)
 Each scratchpad is the special workspace `special:vdm-<desktop>-<name>`. How its windows look (floating, size, position) is up to your window rules, for example on the class the command sets:
 
 ```lua
-hl.window_rule({ match = { class = "vdm-term" }, float = true, size = "monitor_w*0.6 monitor_h*0.5", center = true })
+hl.window_rule({ match = { class = "vdm-term" }, float = true, size = "monitor_w*0.6 monitor_h*0.5",
+                 center = true, suppress_event = "maximize" })
 ```
+
+Sizes are expressions of `monitor_w` and `monitor_h` (Hyprland 0.57 ignores `"60% 50%"`). `suppress_event = "maximize"` matters for applications that remember their last window state: kitty, closed maximized or tiled, asks to open maximized, also in a scratchpad.
 
 ## Swipe
 
