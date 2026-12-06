@@ -5,7 +5,6 @@
  * @brief Orchestrator singleton for the VDM plugin.
  */
 
-#include "core/Scratchpads.hpp"
 #include "core/AppRules.hpp"
 #include "core/Capture.hpp"
 #include "core/Commands.hpp"
@@ -15,8 +14,10 @@
 #include "core/Homes.hpp"
 #include "core/MonitorConfig.hpp"
 #include "core/Places.hpp"
+#include "core/Scratchpads.hpp"
 #include "core/Selection.hpp"
 #include "core/Session.hpp"
+#include "core/Sticky.hpp"
 #include "core/Swipe.hpp"
 #include "core/WorkspaceScheme.hpp"
 #include "hypr/HyprlandUtils.hpp"
@@ -169,6 +170,12 @@ public:
 
     /** @brief vdctl scratchpad toggle|move on the current desktop (docs/design.md, Scratchpads). */
     Result<void> scratchpadAction(const SScratchpadCommand &command);
+
+    /** @brief vdctl sticky on|off|toggle (docs/design.md, Sticky windows). */
+    Result<void> stickyAction(const SStickyCommand &command);
+
+    /** @brief The addresses of the sticky windows (v0.11). */
+    const std::set<std::string> &stickyWindows() const { return m_sticky; }
 
     /**
      * @brief Adds a desktop at the end: its workspaces on every managed lane, adopted with
@@ -401,6 +408,30 @@ private:
     /** @brief Posts vdm.scratchpad for every scratchpad opened or closed since the last call. */
     void postScratchpadChanges();
     void onSpecialWorkspaceChanged();
+    // Sticky windows (v0.11)
+    std::set<std::string> m_sticky;
+    uint64_t m_pendingStickyUpdate = 0;
+    std::vector<std::string> m_stickyOpened; ///< matched by a sticky rule, made sticky later
+
+    /**
+     * @brief Makes a window sticky or not, posting vdm.sticky with @p cause. Made sticky, it
+     *        goes to the desktop its output shows and a floating one is pinned; unsticked, it
+     *        stays where it is, unpinned.
+     */
+    void setSticky(const std::string &address, bool on, std::string_view cause);
+    /**
+     * @brief A group switches from @p from to @p to: its sticky windows that the plugin moves
+     *        go to the new workspaces first. @return The one to focus again after the switch.
+     */
+    std::optional<std::string> followStickyOnSwitch(const std::string &group, int from, int to);
+    /** @brief Pins and unpins sticky windows as their floating and fullscreen state changed. */
+    void scheduleStickyUpdate();
+    void updateSticky();
+    /** @brief A window closed: it is not sticky any more. */
+    void forgetSticky(const std::string &address);
+    /** @brief Unpins the sticky windows and forgets them (unload). */
+    void clearSticky();
+
     /** @brief The scratchpad workspace a place goes to, when it is in a declared one. */
     std::optional<std::string> scratchpadOfPlace(const SPlace &place) const;
 

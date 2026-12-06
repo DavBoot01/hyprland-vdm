@@ -744,6 +744,15 @@ bool CHyprlandUtils::setWindowFullscreen(std::string_view address, int mode) con
     return true;
 }
 
+bool CHyprlandUtils::setWindowPinned(std::string_view address, bool pinned) const {
+    const auto window = findWindow(address);
+    if (!window)
+        return false;
+    const auto action =
+        pinned ? Config::Actions::TOGGLE_ACTION_ENABLE : Config::Actions::TOGGLE_ACTION_DISABLE;
+    return Config::Actions::pinWindow(action, window).has_value();
+}
+
 bool CHyprlandUtils::setWindowGeometry(std::string_view address, double x, double y, double w,
                                        double h) const {
     const auto window = findWindow(address);
@@ -1268,14 +1277,20 @@ WindowRuleSP ruleOf(const CHyprlandUtils::WindowRuleHandle &handle) {
     return handle ? *static_cast<WindowRuleSP *>(handle.get()) : WindowRuleSP{};
 }
 
-/** @brief A rule with `workspace <workspace>`, allocated by Hyprland (see addWindowRule). */
-std::expected<WindowRuleSP, std::string> buildWorkspaceRule(const std::string &workspace) {
-    auto rule = Desktop::Rule::CWindowRule::buildFromExecString("workspace " + workspace);
+/** @brief A rule with one effect ("workspace 3 silent"), allocated by Hyprland (see
+ *         addWindowRule). */
+std::expected<WindowRuleSP, std::string> buildRule(const std::string &effect) {
+    auto rule = Desktop::Rule::CWindowRule::buildFromExecString(std::string(effect));
     if (!rule)
         return std::unexpected(rule.error());
     if (!*rule || (*rule)->effects().empty())
-        return std::unexpected(std::format("Hyprland refused 'workspace {}'", workspace));
+        return std::unexpected(std::format("Hyprland refused '{}'", effect));
     return *rule;
+}
+
+/** @brief A rule with `workspace <workspace>`, allocated by Hyprland (see addWindowRule). */
+std::expected<WindowRuleSP, std::string> buildWorkspaceRule(const std::string &workspace) {
+    return buildRule("workspace " + workspace);
 }
 
 CHyprlandUtils::WindowRuleHandle handleOf(WindowRuleSP rule) {
@@ -1291,20 +1306,40 @@ bool CHyprlandUtils::isWindowMatchProperty(std::string_view key) const {
            *prop != Desktop::Rule::RULE_PROP_EXEC_PID;
 }
 
+namespace {
+
+/** @brief Adds @p match to @p rule and registers it with Hyprland's rule engine. */
+std::expected<CHyprlandUtils::WindowRuleHandle, std::string>
+registerWithMatch(WindowRuleSP rule,
+                  const std::vector<std::pair<std::string, std::string>> &match) {
+    for (const auto &[key, value] : match) {
+        const auto prop = Desktop::Rule::matchPropFromString(key);
+        if (!prop)
+            return std::unexpected(std::format("unknown match property '{}'", key));
+        rule->registerMatch(*prop, value);
+    }
+    Desktop::Rule::ruleEngine()->registerRule(SP<Desktop::Rule::IRule>(rule));
+    return handleOf(rule);
+}
+
+} // namespace
+
 std::expected<CHyprlandUtils::WindowRuleHandle, std::string>
 CHyprlandUtils::addWindowRule(const std::vector<std::pair<std::string, std::string>> &match,
                               const std::string &workspace) const {
     auto rule = buildWorkspaceRule(workspace);
     if (!rule)
         return std::unexpected(rule.error());
-    for (const auto &[key, value] : match) {
-        const auto prop = Desktop::Rule::matchPropFromString(key);
-        if (!prop)
-            return std::unexpected(std::format("unknown match property '{}'", key));
-        (*rule)->registerMatch(*prop, value);
-    }
-    Desktop::Rule::ruleEngine()->registerRule(SP<Desktop::Rule::IRule>(*rule));
-    return handleOf(*rule);
+    return registerWithMatch(*rule, match);
+}
+
+std::expected<CHyprlandUtils::WindowRuleHandle, std::string>
+CHyprlandUtils::addTagRule(const std::vector<std::pair<std::string, std::string>> &match,
+                           const std::string &tag) const {
+    auto rule = buildRule("tag +" + tag);
+    if (!rule)
+        return std::unexpected(rule.error());
+    return registerWithMatch(*rule, match);
 }
 
 void CHyprlandUtils::removeWindowRule(const WindowRuleHandle &handle) const {

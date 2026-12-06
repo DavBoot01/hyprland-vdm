@@ -292,6 +292,12 @@ public:
     /** @brief Sets a window's fullscreen mode: 0 none, 1 maximized, 2 fullscreen. */
     bool setWindowFullscreen(std::string_view address, int mode) const;
 
+    /**
+     * @brief Pins or unpins a window, as Hyprland's pin: a pinned window is on every workspace
+     *        of its output. Hyprland pins only floating windows that are not fullscreen.
+     */
+    bool setWindowPinned(std::string_view address, bool pinned) const;
+
     /** @brief Sets a floating window's position and size (layout coordinates). */
     bool setWindowGeometry(std::string_view address, double x, double y, double w, double h) const;
 
@@ -503,6 +509,14 @@ public:
     std::expected<WindowRuleHandle, std::string>
     addWindowRule(const std::vector<std::pair<std::string, std::string>> &match,
                   const std::string &workspace) const;
+
+    /**
+     * @brief Registers a window rule with @p match and the effect `tag +<tag>`, at the end of
+     *        Hyprland's list; as addWindowRule().
+     */
+    std::expected<WindowRuleHandle, std::string>
+    addTagRule(const std::vector<std::pair<std::string, std::string>> &match,
+               const std::string &tag) const;
 
     /** @brief Removes a rule registered by addWindowRule() or spawnPlaced(). */
     void removeWindowRule(const WindowRuleHandle &rule) const;

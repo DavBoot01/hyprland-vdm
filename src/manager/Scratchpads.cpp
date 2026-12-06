@@ -68,6 +68,8 @@ Result<void> CVirtualDesktopManager::scratchpadAction(const SScratchpadCommand &
             return std::unexpected(window.error());
         const auto focused = m_hypr->getFocusedMonitorName();
         if (window->workspaceName != workspace) {
+            // Into a scratchpad: it has no desktop to follow any more.
+            setSticky(window->address, false, "scratchpad");
             if (!m_hypr->moveWindowToNamedWorkspace(window->address, workspace))
                 return fail(eErrorCode::Internal,
                             std::format("cannot move {} to {}", window->address, workspace));
