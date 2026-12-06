@@ -137,6 +137,12 @@ Result<SVdctlCommand> finish(SVdctlCommand command) {
         if (c->window && c->window->empty())
             return bad("scratchpad: the window must not be empty");
     }
+    if (auto *c = std::get_if<SStickyCommand>(&command)) {
+        if (c->action != "on" && c->action != "off" && c->action != "toggle")
+            return bad(std::format("sticky: '{}' is not on, off or toggle", c->action));
+        if (c->window && c->window->empty())
+            return bad("sticky: the window must not be empty");
+    }
     if (auto *p = std::get_if<SPropertiesCommand>(&command)) {
         if (p->reset) {
             for (const auto &f : *p->reset)
@@ -384,6 +390,14 @@ Result<SVdctlCommand> parseWords(std::string_view text) {
         return finish(SScratchpadCommand{std::string(args[1]), std::string(args[2]),
                                          value(*o, "window")});
     }
+    if (op == "sticky") {
+        if (args.size() < 2)
+            return bad("sticky: usage sticky <on|off|toggle> [window=<address>]");
+        auto o = options(args, 2, {"window"}, {});
+        if (!o)
+            return std::unexpected(o.error());
+        return finish(SStickyCommand{std::string(args[1]), value(*o, "window")});
+    }
     if (op == "desktop") {
         if (args.size() < 3 || (args[2] != "set" && args[2] != "reset"))
             return bad("desktop: usage desktop <n|current> set <field>=<value>… | reset [<field>…]");
@@ -622,6 +636,16 @@ Result<SVdctlCommand> parseJson(std::string_view text) {
         if (!n)
             return std::unexpected(n.error());
         return finish(SScratchpadCommand{*a, *n, window});
+    }
+    if (*op == "sticky") {
+        if (auto ok = onlyFields(j, {"op", "action", "window"}); !ok)
+            return std::unexpected(ok.error());
+        VDM_FIELD(action, std::string, j, "action");
+        VDM_FIELD(window, std::string, j, "window");
+        auto a = required(action, "action");
+        if (!a)
+            return std::unexpected(a.error());
+        return finish(SStickyCommand{*a, window});
     }
     if (*op == "desktop") {
         if (auto ok = onlyFields(j, {"op", "desktop", "set", "reset"}); !ok)

@@ -1567,7 +1567,11 @@ Result<void> CVirtualDesktopManager::execute(const SVdctlCommand &command) {
                 return desktopProperties(c);
             } else if constexpr (std::is_same_v<T, SScratchpadCommand>) {
                 return scratchpadAction(c);
+            } else if constexpr (std::is_same_v<T, SStickyCommand>) {
+                return fail(eErrorCode::NotApplicable, "sticky windows are not implemented yet");
             } else {
+                // Every command has its branch: a new one must not fall through to apply_rules.
+                static_assert(std::is_same_v<T, SApplyRulesCommand>, "unhandled vdctl command");
                 return applyRules(c.window);
             }
         },

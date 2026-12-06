@@ -59,6 +59,7 @@ add_library(vdm_core STATIC
     src/core/Capture.cpp
     src/core/DesktopProperties.cpp
     src/core/Scratchpads.cpp
+    src/core/Sticky.cpp
     src/config/LuaReader.cpp
 )
 target_include_directories(vdm_core PUBLIC ${CMAKE_SOURCE_DIR}/include)
@@ -163,6 +164,7 @@ if (VDM_BUILD_TESTS)
             tests/unit/CaptureTest.cpp
             tests/unit/DesktopPropertiesTest.cpp
             tests/unit/ScratchpadsTest.cpp
+            tests/unit/StickyTest.cpp
         )
         target_link_libraries(vdm_unit_tests PRIVATE vdm_core GTest::gtest_main)
         target_compile_definitions(vdm_unit_tests PRIVATE
