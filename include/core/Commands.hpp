@@ -7,6 +7,7 @@
 
 #include "core/AppRules.hpp"
 #include "core/DesktopModel.hpp"
+#include "core/Scratchpads.hpp"
 #include "core/Result.hpp"
 
 #include <optional>
@@ -81,10 +82,18 @@ struct SPropertiesCommand {
     std::optional<std::vector<std::string>> reset;
 };
 
+/** @brief vdctl scratchpad: summon or dismiss, or move a window in or out (v0.10). */
+struct SScratchpadCommand {
+    std::string action;                ///< "toggle" or "move"
+    std::string name;                  ///< A declared scratchpad of the current desktop.
+    std::optional<std::string> window; ///< move only; nullopt: the focused window.
+};
+
 using SVdctlCommand =
     std::variant<SSwitchCommand, SMoveCommand, SRenameCommand, SProfileCommand, SFocusCommand,
                  SSwapCommand, SExecCommand, SApplyRulesCommand, SCreateCommand, SDestroyCommand,
-                 SLidCommand, SSessionCommand, SLayoutCommand, SPropertiesCommand>;
+                 SLidCommand, SSessionCommand, SLayoutCommand, SPropertiesCommand,
+                 SScratchpadCommand>;
 
 /**
  * @brief Parses the arguments of `vdctl` (what follows the command name).
@@ -97,7 +106,8 @@ using SVdctlCommand =
  * `apply_rules [window=<a>]`, `create [<name…>]`, `destroy [<n>|current]`,
  * `lid <closed|open|auto>`, `session <save|forget>`, `layout <edit|cancel>`,
  * `desktop <n|current> set <field>=<value>…` (gaps with commas, `layout_opts.<name>=<value>`),
- * `desktop <n|current> reset [<field>…]`. JSON form: one object
+ * `desktop <n|current> reset [<field>…]`, `scratchpad toggle <name>`,
+ * `scratchpad move <name> [window=<a>]`. JSON form: one object
  * with an "op" field and the same parameters (see docs/schema/vdctl.schema.json).
  *
  * Errors are bad_argument; whether desktops, windows and outputs exist is checked later.

@@ -293,3 +293,34 @@ TEST(LuaReader, DesktopsTakeThePropertiesAsDefaults) {
     EXPECT_EQ(c->properties.wallpaper, "/w.jpg");
     EXPECT_TRUE(mentions(read("{ border_size = -1 }").error(), "field 'border_size'"));
 }
+
+namespace {
+
+std::expected<SScratchpadSpec, std::vector<std::string>> readScratchpad(const std::string &table) {
+    std::unique_ptr<lua_State, decltype(&lua_close)> L(luaL_newstate(), &lua_close);
+    luaL_openlibs(L.get());
+    const std::string code = "return " + table;
+    if (luaL_dostring(L.get(), code.c_str()) != LUA_OK)
+        ADD_FAILURE() << lua_tostring(L.get(), -1);
+    const int top = lua_gettop(L.get());
+    auto result = Lua::readScratchpad(L.get(), -1);
+    EXPECT_EQ(lua_gettop(L.get()), top) << "stack not balanced";
+    return result;
+}
+
+} // namespace
+
+TEST(LuaReaderScratchpad, ReadsItsCommand) {
+    const auto spec = readScratchpad(R"({ exec = "kitty --class vdm-term" })");
+    ASSERT_TRUE(spec);
+    EXPECT_EQ(spec->exec, "kitty --class vdm-term");
+    EXPECT_EQ(readScratchpad("nil"), SScratchpadSpec{}) << "no spec: no command";
+    EXPECT_EQ(readScratchpad("{}"), SScratchpadSpec{});
+}
+
+TEST(LuaReaderScratchpad, RefusesWhatItDoesNotKnow) {
+    EXPECT_TRUE(mentions(readScratchpad(R"({ exec = " " })").error(), "field 'exec': must not be empty"));
+    EXPECT_TRUE(mentions(readScratchpad(R"({ exec = 3 })").error(), "field 'exec': expected a string"));
+    EXPECT_TRUE(mentions(readScratchpad(R"({ size = "50%" })").error(), "field 'size': unknown field"));
+    EXPECT_TRUE(mentions(readScratchpad(R"("kitty")").error(), "expected a table"));
+}

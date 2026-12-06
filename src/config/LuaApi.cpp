@@ -294,6 +294,40 @@ int appRuleImpl(lua_State *L) {
     return 0;
 }
 
+constexpr char SCRATCHPAD[] = "scratchpad";
+
+/** @brief hl.plugin.vdm.scratchpad(name, spec): a scratchpad every desktop has (v0.10). */
+int scratchpadImpl(lua_State *L) {
+    auto &hypr = CHyprlandUtils::get();
+    if (!hypr.isParsingConfig())
+        return raise(L, SCRATCHPAD, "configuration function, call it from the configuration file");
+    const auto where = callerLocation(L);
+    const std::string name = lua_type(L, 1) == LUA_TSTRING ? lua_tostring(L, 1) : "";
+    const auto report = [&](std::string_view message) {
+        g_declarations.hasErrors = true;
+        hypr.reportConfigError(
+            std::format("{} hl.plugin.vdm.{}(\"{}\"): {}", where, SCRATCHPAD, name, message));
+    };
+    if (const auto error = checkScratchpadName(name)) {
+        report(lua_type(L, 1) == LUA_TSTRING ? *error : "the first argument must be a name");
+        return 0;
+    }
+    if (std::ranges::any_of(g_declarations.scratchpads,
+                            [&](const SScratchpadSpec &s) { return s.name == name; })) {
+        report("declared more than once");
+        return 0;
+    }
+    auto spec = readScratchpad(L, 2);
+    if (!spec) {
+        for (const auto &error : spec.error())
+            report(error);
+        return 0;
+    }
+    spec->name = name;
+    g_declarations.scratchpads.push_back(std::move(*spec));
+    return 0;
+}
+
 // ── runtime functions ───────────────────────────────────────────────────────
 
 constexpr char SWITCH[] = "switch";
@@ -844,6 +878,8 @@ void registerFunctions() {
         AppLog::logError("failed to register hl.plugin.vdm.workspace");
     if (!hypr.addLuaFunction(STATUS, &entry<statusImpl, STATUS>))
         AppLog::logError("failed to register hl.plugin.vdm.status");
+    if (!hypr.addLuaFunction(SCRATCHPAD, &entry<scratchpadImpl, SCRATCHPAD>))
+        AppLog::logError("failed to register hl.plugin.vdm.scratchpad");
     if (!hypr.addLuaFunction(APP_RULE, &entry<appRuleImpl, APP_RULE>))
         AppLog::logError("failed to register hl.plugin.vdm.app_rule");
     if (!hypr.addLuaFunction(EXEC, &entry<execImpl, EXEC>))

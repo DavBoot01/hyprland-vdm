@@ -8,6 +8,7 @@
  * against a real Lua state.
  */
 
+#include "core/Scratchpads.hpp"
 #include "core/AppRules.hpp"
 #include "core/DesktopsConfig.hpp"
 #include "core/MonitorConfig.hpp"
@@ -52,6 +53,12 @@ std::expected<SDefaultsConfig, std::vector<std::string>> readDefaults(lua_State 
  *        the caller's (validateAppRule).
  */
 std::expected<SAppRule, std::vector<std::string>> readAppRule(lua_State *L, int index);
+
+/**
+ * @brief Reads vdm.scratchpad's spec table (nil: no field): exec, a non-empty command. The
+ *        name and its uniqueness are the caller's.
+ */
+std::expected<SScratchpadSpec, std::vector<std::string>> readScratchpad(lua_State *L, int index);
 
 /** @brief Options of vdm.exec: desktop, at most one of slot, output and group, follow. */
 struct SPlacementSpec {

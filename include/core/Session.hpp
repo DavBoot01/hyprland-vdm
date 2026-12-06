@@ -36,6 +36,7 @@ struct SPlace {
     std::optional<SRect> floating;  ///< Floating windows: position relative to the output, size.
     int fullscreen = 0;             ///< 0 none, 1 maximized, 2 fullscreen.
     int focus = 0;                  ///< Position in the focus history (0 = most recent).
+    std::optional<std::string> scratchpad; ///< Its scratchpad on the desktop (v0.10), if in one.
 
     bool operator==(const SPlace &) const = default;
 };
