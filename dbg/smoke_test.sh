@@ -1160,6 +1160,144 @@ check "desktop 2 back to the default layout ($(tiled_layout 2))" test "$(tiled_l
 vdm 'switch(1)' >/dev/null
 check_managed_workspaces
 
+section "scratchpads"
+# Destroying desktop 2 moves the windows other sections expect on 2 and 102: put them back after.
+SP_HOME_2=$(home_windows 2) SP_HOME_102=$(home_windows 102)
+sp_wins() { hcj clients | jq -r --arg w "special:$1" '[.[] | select(.workspace.name == $w) | .address] | join(" ")'; }
+sp_open() { hcj monitors | jq -r --arg m "$1" '.[] | select(.name == $m) | .specialWorkspace.name'; }
+focus_mon() { hc dispatch "hl.dsp.focus({ monitor = \"$1\" })" >/dev/null; wait_for "focus on $1" "[ \"\$(focused_monitor)\" = $1 ]"; }
+vdm 'switch(1)' >/dev/null
+extra_config "vdm.desktops({ min = 1, max = 7 })
+vdm.scratchpad(\"term\", { exec = \"kitty $KITTY_NOCONFIRM --class vdmscratch\" })
+vdm.scratchpad(\"notes\")"
+reload_config
+check "no configuration errors with two scratchpads" test -z "$(config_errors)"
+status=$(hcj vdstatus)
+check "vdstatus validates against the schema" schema_ok vdstatus <<<"$status"
+check "vdstatus lists the scratchpads" \
+    jqok '[.scratchpads[].name] == ["term", "notes"] and (.scratchpads[0].exec | test("vdmscratch")) and .scratchpads[1].exec == null' <<<"$status"
+check "no scratchpad open ($(hcj vdstatus | jq -c '[.slots[].scratchpad]'))" jqok '[.slots[].scratchpad] | all(. == null)' <<<"$status"
+
+focus_mon WAYLAND-1
+events_start
+out=$(hc vdctl scratchpad toggle term)
+check "toggle answers ok ($out)" test "$out" = ok
+wait_for "the command's window in the scratchpad" '[ -n "$(sp_wins vdm-1-term)" ]' 10
+check "the command ran into special:vdm-1-term ($(sp_wins vdm-1-term))" test -n "$(sp_wins vdm-1-term)"
+check "special:vdm-1-term open on WAYLAND-1 ($(sp_open WAYLAND-1))" test "$(sp_open WAYLAND-1)" = special:vdm-1-term
+expect_vdm_event "vdm.scratchpad open by toggle" scratchpad '.desktop == 1 and .name == "term" and .connector == "WAYLAND-1" and .open and .cause == "toggle"'
+status=$(hcj vdstatus)
+check "vdstatus slot 0 shows it open" jqok '.slots[0].scratchpad == {"desktop": 1, "name": "term"}' <<<"$status"
+check "vdstatus desktop 1 has a window in it" jqok '.desktops[0].scratchpads == [{"name": "term", "windows": 1}]' <<<"$status"
+win=$(hcj vdwindows)
+check "vdwindows validates against the schema" schema_ok vdwindows <<<"$win"
+check "vdwindows lists it, open on WAYLAND-1" jqok '.desktops[0].scratchpads[0] | .name == "term" and .open == "WAYLAND-1" and (.windows | length) == 1' <<<"$win"
+T1=$(sp_wins vdm-1-term)
+
+hc vdctl scratchpad toggle term >/dev/null
+wait_for "closed" '[ -z "$(sp_open WAYLAND-1)" ]'
+check "toggle again closes it" test -z "$(sp_open WAYLAND-1)"
+check "its window stays in it" test "$(sp_wins vdm-1-term)" = "$T1"
+expect_vdm_event "vdm.scratchpad closed by toggle" scratchpad '.desktop == 1 and .open == false and .cause == "toggle"'
+hc vdctl scratchpad toggle term >/dev/null
+wait_for "open again" '[ "$(sp_open WAYLAND-1)" = special:vdm-1-term ]'
+check "toggle with a window does not run the command again" test "$(sp_wins vdm-1-term)" = "$T1"
+
+focus_mon WAYLAND-2
+events_start
+hc vdctl scratchpad toggle term >/dev/null
+wait_for "moved to WAYLAND-2" '[ "$(sp_open WAYLAND-2)" = special:vdm-1-term ]'
+check "toggled from another output it moves there" test "$(sp_open WAYLAND-2)|$(sp_open WAYLAND-1)" = "special:vdm-1-term|"
+expect_vdm_event "vdm.scratchpad closed on WAYLAND-1" scratchpad '.connector == "WAYLAND-1" and .open == false'
+expect_vdm_event "vdm.scratchpad open on WAYLAND-2" scratchpad '.connector == "WAYLAND-2" and .open'
+
+events_start
+vdm 'switch(2)' >/dev/null
+wait_for "closed by the switch" '[ -z "$(sp_open WAYLAND-2)" ]'
+check "a switch closes the left desktop's scratchpad" test -z "$(sp_open WAYLAND-2)"
+expect_vdm_event "vdm.scratchpad closed by the switch" scratchpad '.desktop == 1 and .open == false and .cause == "switch"'
+hc dispatch 'hl.dsp.workspace.toggle_special("scratch")' >/dev/null
+wait_for "user's special" '[ "$(sp_open WAYLAND-2)" = special:scratch ]'
+vdm 'switch(3)' >/dev/null
+check "the user's own special workspace stays open on a switch" test "$(sp_open WAYLAND-2)" = special:scratch
+hc dispatch 'hl.dsp.workspace.toggle_special("scratch")' >/dev/null
+vdm 'switch(2)' >/dev/null
+
+out=$(vdctl_json '{"op":"scratchpad","action":"toggle","name":"notes"}')
+check "JSON toggle of an empty scratchpad without a command ($out)" jqok '.ok == true' <<<"$out"
+wait_for "notes open" '[ "$(sp_open WAYLAND-2)" = special:vdm-2-notes ]'
+check "desktop 2's notes open, empty, on WAYLAND-2" test "$(sp_open WAYLAND-2)" = special:vdm-2-notes
+hc vdctl scratchpad toggle notes >/dev/null
+wait_for "notes closed" '[ -z "$(sp_open WAYLAND-2)" ]'
+check "desktop 2's term is not desktop 1's" test -z "$(sp_wins vdm-2-term)"
+
+open_class vdmscratchmove
+M=$(win_by_class vdmscratchmove)
+events_start
+out=$(vdm "move_to_scratchpad(\"notes\", \"$M\")")
+wait_for "moved into notes" '[ "$(sp_wins vdm-2-notes)" = "$M" ]'
+check "move_to_scratchpad puts the window into desktop 2's notes" test "$(sp_wins vdm-2-notes)" = "$M"
+check "it stays closed" test -z "$(sp_open WAYLAND-2)"
+hc vdctl scratchpad move notes "window=$M" >/dev/null
+wait_for "back out" '[ -z "$(sp_wins vdm-2-notes)" ]'
+ws=$(win_json "$M" | jq -r .workspace.id)
+check "move again takes it back to desktop 2 on the focused output ($ws)" test "$ws" = 102
+
+out=$(vdctl_json '{"op":"scratchpad","action":"toggle","name":"nope"}')
+check "an undeclared scratchpad is not_found ($(code_of "$out"))" test "$(code_of "$out")" = not_found
+out=$(hc vdctl scratchpad toggle No)
+check "a bad name is refused (${out:0:40})" grep -q "only a-z" <<<"$out"
+
+events_start
+hc dispatch 'hl.dsp.workspace.toggle_special("vdm-1-term")' >/dev/null
+expect_vdm_event "a native toggle of a scratchpad is reported" scratchpad '.desktop == 1 and .name == "term" and .open and .cause == "native"'
+hc dispatch 'hl.dsp.workspace.toggle_special("vdm-1-term")' >/dev/null
+wait_for "native close" '[ -z "$(sp_open WAYLAND-2)" ]'
+
+# Destroy: desktop 2's scratchpad merges into desktop 1's, desktop 3's becomes desktop 2's.
+hc vdctl scratchpad move notes "window=$M" >/dev/null
+wait_for "M in 2-notes" '[ "$(sp_wins vdm-2-notes)" = "$M" ]'
+vdm 'switch(3)' >/dev/null
+hc vdctl scratchpad toggle term >/dev/null
+wait_for "3-term window" '[ -n "$(sp_wins vdm-3-term)" ]' 10
+T3=$(sp_wins vdm-3-term)
+check "desktop 3's term is open on WAYLAND-2" test "$(sp_open WAYLAND-2)" = special:vdm-3-term
+check "a scratchpad window keeps its desktop occupied" jqok '.desktops[2].scratchpads[0].windows == 1' <<<"$(hcj vdstatus)"
+events_start
+out=$(hc vdctl destroy 2)
+check "destroy 2 ($out)" test "$out" = ok
+wait_for "renumbered" '[ "$(sp_wins vdm-2-term)" = "$T3" ]'
+check "desktop 2's notes merged into desktop 1's ($(sp_wins vdm-1-notes))" test "$(sp_wins vdm-1-notes)" = "$M"
+check "desktop 3's term is now desktop 2's ($(sp_wins vdm-2-term))" test "$(sp_wins vdm-2-term)" = "$T3"
+check "desktop 1's term kept its window" test "$(sp_wins vdm-1-term)" = "$T1"
+check "the open scratchpad stays open under its new number ($(sp_open WAYLAND-2))" test "$(sp_open WAYLAND-2)" = special:vdm-2-term
+expect_vdm_event "vdm.scratchpad with cause destroy" scratchpad '.desktop == 2 and .name == "term" and .open and .cause == "destroy"'
+
+reload_config
+check "a reload keeps the windows in their scratchpads" test "$(sp_wins vdm-1-term)|$(sp_wins vdm-2-term)" = "$T1|$T3"
+check_events_valid
+
+# Clean up: every scratchpad window closed, the configuration as before.
+for w in $T1 $T3 $M; do
+    hc dispatch "hl.dsp.window.close({ window = \"address:$w\" })" >/dev/null
+done
+wait_for "scratchpad windows closed" '[ -z "$(hcj clients | jq -r ".[] | select(.workspace.name | startswith(\"special:vdm-\")) | .address")" ]' 5
+check "no scratchpad window left" test -z "$(hcj clients | jq -r '.[] | select(.workspace.name | startswith("special:vdm-")) | .address')"
+close_class vdmscratchmove
+extra_config 'vdm.scratchpad("Bad"); vdm.scratchpad("x"); vdm.scratchpad("x"); vdm.scratchpad("y", { size = 1 })'
+reload_config
+errors=$(config_errors)
+check "a bad scratchpad name is reported" grep -q 'vdm.scratchpad("Bad"): .*only a-z' <<<"$errors"
+check "a second declaration is reported" grep -q 'vdm.scratchpad("x"): declared more than once' <<<"$errors"
+check "an unknown field is reported" grep -q "vdm.scratchpad(\"y\"): field 'size': unknown field" <<<"$errors"
+extra_config ''
+reload_config
+check "no configuration errors after the fix" test -z "$(config_errors)"
+for a in $SP_HOME_2; do hc vdctl move 2 window="$a" slot=0 >/dev/null; done
+for a in $SP_HOME_102; do hc vdctl move 2 window="$a" slot=1 >/dev/null; done
+vdm 'switch(1)' >/dev/null
+check_managed_workspaces
+
 section "monitor hot-plug"
 extra_config 'vdm.defaults({ notify_via = "events" })'
 reload_config
@@ -1683,7 +1821,7 @@ hc plugin unload "$PLUGIN_SO" >/dev/null
 section "sessions"
 # What the session gives back: after a plugin reload, then after a restart of Hyprland.
 session_state() { hcj vdstatus | jq -c '{count, names: [.desktops[] | .name], groups: [.groups[] | {name, active, previous}]}'; }
-extra_config 'vdm.desktops({ min = 2, max = 7, names = { "Main", "Web" } })'
+extra_config 'vdm.desktops({ min = 2, max = 7, names = { "Main", "Web" } }); vdm.scratchpad("term")'
 hc plugin load "$PLUGIN_SO" >/dev/null
 wait_for "plugin loaded" plugin_loaded
 reload_config
@@ -1707,6 +1845,10 @@ if [ "$TEST_WINDOWS" -eq 1 ]; then
     expect_win_ws "alpha on desktop 3, slot 1" "$(win_titled vdmplace alpha)" 103
     expect_win_ws "beta on desktop 4, slot 0" "$(win_titled vdmplace beta)" 4
     vdm 'switch(2)' >/dev/null
+    # A window in desktop 2's scratchpad.
+    open_titled vdmplace scratch
+    vdm "move_to_scratchpad(\"term\", \"$(win_titled vdmplace scratch)\")" >/dev/null
+    wait_for "in the scratchpad" '[ "$(win_json "$(win_titled vdmplace scratch)" | jq -r .workspace.name)" = special:vdm-2-term ]'
 fi
 before=$(session_state)
 info "before: $before"
@@ -1743,7 +1885,9 @@ schema_ok vdstatus <<<"$(hcj vdstatus)" || fail "vdstatus does not validate"
 check "vdsession text form names the file" grep -q "session: $SESSION_FILE" <<<"$(hc vdsession)"
 if [ "$TEST_WINDOWS" -eq 1 ]; then
     check "the places wait in the session" wait_for "pending places" \
-        "jq -e '[.pending[] | select(.class == \"vdmplace\" or .class == \"vdmother\")] | length == 3' \"\$SESSION_FILE\" >/dev/null" 5
+        "jq -e '[.pending[] | select(.class == \"vdmplace\" or .class == \"vdmother\")] | length == 4' \"\$SESSION_FILE\" >/dev/null" 5
+    check "the scratchpad's place keeps its name" \
+        jqok '.pending[] | select(.initial_title == "scratch") | .scratchpad == "term" and .desktop == 2' <"$SESSION_FILE"
     check "vdsession: alpha would go to workspace 203" \
         jqok '.session.pending[] | select(.class == "vdmplace" and .title == "alpha") | .workspace == 203' <<<"$(hcj vdsession)"
     # Opened again in another order: each takes its own place, by initial title. A place
@@ -1755,6 +1899,9 @@ if [ "$TEST_WINDOWS" -eq 1 ]; then
     expect_win_ws "beta back on desktop 4, slot 0" "$(win_titled vdmplace beta)" 4
     expect_win_ws "alpha back on desktop 3 on its display (WAYLAND-3)" "$(win_titled vdmplace alpha)" 203
     expect_win_ws "the other class back on desktop 5 on WAYLAND-3" "$(win_titled vdmother one)" 205
+    open_titled vdmplace scratch
+    check "the scratchpad's window back in desktop 2's scratchpad, closed" wait_for "back in the scratchpad" \
+        '[ "$(win_json "$(win_titled vdmplace scratch)" | jq -r .workspace.name)" = special:vdm-2-term ] && [ -z "$(hcj monitors | jq -r ".[].specialWorkspace.name" | tr -d "\n")" ]' 5
     open_titled vdmplace gamma
     gamma_ws=$(win_ws "$(win_titled vdmplace gamma)")
     check "a window with no place left opens as today, on a desktop shown ($gamma_ws)" \

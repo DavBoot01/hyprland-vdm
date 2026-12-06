@@ -88,6 +88,10 @@ json status() {
     j["dynamic"] = config.dynamic ? json{{"spare", config.dynamic->spare},
                                          {"shrink_delay_ms", config.dynamic->shrinkDelayMs}}
                                   : json(nullptr);
+    j["scratchpads"] = json::array();
+    for (const auto &spec : manager.getScratchpads())
+        j["scratchpads"].push_back(
+            {{"name", spec.name}, {"exec", spec.exec ? json(*spec.exec) : json(nullptr)}});
 
     if (!manager.isReady()) {
         // Before the first setup: an empty state.
@@ -114,8 +118,14 @@ json status() {
     else
         j["profile"] = json{{"name", ""}, {"kind", "fallback"}, {"forced", false}};
 
+    const auto inScratchpads = manager.scratchpadWindows();
+    const auto openScratchpads = manager.openScratchpads();
     j["desktops"] = json::array();
     for (int d = 1; d <= model.count(); ++d) {
+        json scratchpads = json::array();
+        for (const auto &[ref, windows] : inScratchpads)
+            if (ref.desktop == d)
+                scratchpads.push_back({{"name", ref.name}, {"windows", windows.size()}});
         const auto runtime = model.runtimeProperties().find(d);
         json runtimeFields = json::array();
         if (runtime != model.runtimeProperties().end())
@@ -123,7 +133,8 @@ json status() {
         j["desktops"].push_back({{"index", d},
                                  {"name", model.desktopName(d)},
                                  {"properties", json::parse(propertiesJson(model.properties(d)))},
-                                 {"runtime", runtimeFields}});
+                                 {"runtime", runtimeFields},
+                                 {"scratchpads", scratchpads}});
     }
 
     j["groups"] = json::array();
@@ -151,8 +162,14 @@ json status() {
             geometry = json{{"x", monitor->x},         {"y", monitor->y},
                             {"w", monitor->width},     {"h", monitor->height},
                             {"scale", monitor->scale}, {"transform", monitor->transform}};
+        const auto open = openScratchpads.find(slot->connector);
+        const json scratchpad =
+            open == openScratchpads.end()
+                ? json(nullptr)
+                : json{{"desktop", open->second.desktop}, {"name", open->second.name}};
         j["slots"].push_back({{"slot", slot->index},
                               {"connector", slot->connector},
+                              {"scratchpad", scratchpad},
                               {"output", declarationOf(manager, slot->connector)},
                               {"group", groupOf(*slot)},
                               {"static", slot->isStatic},
@@ -187,6 +204,8 @@ Result<json> windows(std::optional<int> desktop) {
                     std::format("no desktop {} (there are {})", *desktop, model.count()));
 
     const auto monitors = hypr.getAllMonitors();
+    const auto inScratchpads = manager.scratchpadWindows();
+    const auto openScratchpads = manager.openScratchpads();
     for (int d = desktop.value_or(1); d <= desktop.value_or(model.count()); ++d) {
         json slots = json::array();
         for (const auto *slot : model.managedSlots()) {
@@ -222,7 +241,27 @@ Result<json> windows(std::optional<int> desktop) {
                                  {"left", monitor->reservedLeft}}}}},
                              {"windows", windowList}});
         }
-        j["desktops"].push_back({{"index", d}, {"name", model.desktopName(d)}, {"slots", slots}});
+        json scratchpads = json::array();
+        for (const auto &[ref, addresses] : inScratchpads) {
+            if (ref.desktop != d)
+                continue;
+            json windowList = json::array();
+            for (const auto &address : addresses) {
+                const auto window = hypr.getWindow(address);
+                const auto *monitor = window ? findMonitor(monitors, window->monitor) : nullptr;
+                if (window && monitor)
+                    windowList.push_back(windowJson(*window, *monitor));
+            }
+            json open = nullptr;
+            for (const auto &[connector, r] : openScratchpads)
+                if (r == ref)
+                    open = connector;
+            scratchpads.push_back({{"name", ref.name}, {"open", open}, {"windows", windowList}});
+        }
+        j["desktops"].push_back({{"index", d},
+                                 {"name", model.desktopName(d)},
+                                 {"slots", slots},
+                                 {"scratchpads", scratchpads}});
     }
     return j;
 }
@@ -441,6 +480,9 @@ std::string statusText(const json &s) {
             const bool set = std::ranges::find(runtime, json(field)) != runtime.end();
             out << std::format(" {}{}={}", field, set ? "*" : "", text);
         }
+        for (const auto &sp : d.value("scratchpads", json::array()))
+            out << std::format(" [{}: {} window(s)]", sp.at("name").get<std::string>(),
+                               sp.at("windows").get<int>());
         out << "\n";
     }
     for (const auto &g : s.at("groups"))
@@ -458,6 +500,9 @@ std::string statusText(const json &s) {
                            geo.at("y").get<int>(), geo.at("scale").get<double>());
         if (const auto &w = sl.value("wallpaper", json()); w.is_string())
             out << std::format("  wallpaper {}\n", w.get<std::string>());
+        if (const auto &sp = sl.value("scratchpad", json()); sp.is_object())
+            out << std::format("  scratchpad {} of desktop {} open\n",
+                               sp.at("name").get<std::string>(), sp.at("desktop").get<int>());
     }
     for (const auto &r : s.at("reserved"))
         out << std::format("reserved: lane {} workspaces {}-{}\n", r.at("lane").get<int>(),

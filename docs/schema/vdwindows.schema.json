@@ -13,7 +13,20 @@
         "properties": {
           "index": { "type": "integer", "minimum": 1 },
           "name": { "type": "string" },
-          "slots": { "type": "array", "items": { "$ref": "#/$defs/slot" } }
+          "slots": { "type": "array", "items": { "$ref": "#/$defs/slot" } },
+          "scratchpads": {
+            "type": "array",
+            "description": "The desktop's scratchpads that have windows: the connector each is open on, or null (v0.10).",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": { "type": "string" },
+                "open": { "type": ["string", "null"] },
+                "windows": { "type": "array", "items": { "$ref": "#/$defs/window" } }
+              },
+              "required": ["name", "open", "windows"]
+            }
+          }
         },
         "required": ["index", "name", "slots"]
       }

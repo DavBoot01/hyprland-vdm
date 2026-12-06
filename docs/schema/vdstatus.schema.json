@@ -66,6 +66,18 @@
             "type": "array",
             "items": { "type": "string" },
             "description": "The fields set at runtime (vdctl desktop, vdm.set_properties), until the next reload (v0.9)."
+          },
+          "scratchpads": {
+            "type": "array",
+            "description": "The desktop's scratchpads that have windows (v0.10).",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": { "type": "string" },
+                "windows": { "type": "integer", "minimum": 1 }
+              },
+              "required": ["name", "windows"]
+            }
           }
         },
         "required": ["index", "name"]
@@ -98,7 +110,18 @@
           "lane": { "type": "integer", "minimum": 0 },
           "workspace": { "type": "integer", "minimum": 1 },
           "geometry": { "$ref": "#/$defs/geometry" },
-          "wallpaper": { "type": ["string", "null"], "description": "The wallpaper of the desktop the slot shows (the defaults' for a static slot); null when none is declared (v0.9)." }
+          "wallpaper": { "type": ["string", "null"], "description": "The wallpaper of the desktop the slot shows (the defaults' for a static slot); null when none is declared (v0.9)." },
+          "scratchpad": {
+            "description": "The plugin's scratchpad open on the output, or null (v0.10).",
+            "oneOf": [
+              { "type": "null" },
+              {
+                "type": "object",
+                "properties": { "desktop": { "type": "integer", "minimum": 1 }, "name": { "type": "string" } },
+                "required": ["desktop", "name"]
+              }
+            ]
+          }
         },
         "required": ["slot", "connector", "output", "group", "static", "binding", "lane", "workspace", "geometry"]
       }
@@ -129,6 +152,18 @@
           "required": ["output", "closed", "source"]
         }
       ]
+    },
+    "scratchpads": {
+      "type": "array",
+      "description": "The scratchpads declared with vdm.scratchpad, with their command (v0.10).",
+      "items": {
+        "type": "object",
+        "properties": {
+          "name": { "type": "string", "pattern": "^[a-z0-9_-]{1,32}$" },
+          "exec": { "type": ["string", "null"] }
+        },
+        "required": ["name", "exec"]
+      }
     },
     "session": {
       "description": "The session file; null with persist = false (v0.7). Details in vdsession.",
