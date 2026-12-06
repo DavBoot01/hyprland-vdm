@@ -667,6 +667,24 @@ int moveToScratchpadImpl(lua_State *L) {
     return scratchpadRuntime(L, MOVE_TO_SCRATCHPAD, "move");
 }
 
+constexpr char TOGGLE_STICKY[] = "toggle_sticky";
+
+/** @brief hl.plugin.vdm.toggle_sticky(address?): the window on every desktop of its output, or
+ *         not (v0.11). */
+int toggleStickyImpl(lua_State *L) {
+    int results = 0;
+    if (!inRuntimePhase(L, TOGGLE_STICKY, results))
+        return results;
+    if (!lua_isnoneornil(L, 1) && lua_type(L, 1) != LUA_TSTRING)
+        return raise(L, TOGGLE_STICKY, "usage: toggle_sticky(address?)");
+    SStickyCommand command{"toggle", std::nullopt};
+    if (lua_type(L, 1) == LUA_TSTRING)
+        command.window = lua_tostring(L, 1);
+    if (const auto result = CVirtualDesktopManager::getInstance().submit(command); !result)
+        return raise(L, TOGGLE_STICKY, result.error().message);
+    return 0;
+}
+
 constexpr char CAPTURE[] = "capture";
 
 /** @brief hl.plugin.vdm.capture(name): the profile for the displays as they are, as text. */
@@ -906,6 +924,8 @@ void registerFunctions() {
         AppLog::logError("failed to register hl.plugin.vdm.toggle_scratchpad");
     if (!hypr.addLuaFunction(MOVE_TO_SCRATCHPAD, &entry<moveToScratchpadImpl, MOVE_TO_SCRATCHPAD>))
         AppLog::logError("failed to register hl.plugin.vdm.move_to_scratchpad");
+    if (!hypr.addLuaFunction(TOGGLE_STICKY, &entry<toggleStickyImpl, TOGGLE_STICKY>))
+        AppLog::logError("failed to register hl.plugin.vdm.toggle_sticky");
     if (!hypr.addLuaFunction(CAPTURE, &entry<captureImpl, CAPTURE>))
         AppLog::logError("failed to register hl.plugin.vdm.capture");
     if (!hypr.addLuaFunction(SWAP_WINDOWS, &entry<swapWindowsImpl, SWAP_WINDOWS>))

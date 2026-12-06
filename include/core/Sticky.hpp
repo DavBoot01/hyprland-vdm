@@ -22,6 +22,9 @@
 
 namespace VDM {
 
+/** @brief Tag a sticky rule gives the windows it matches, for the user's own rules. */
+inline constexpr std::string_view STICKY_TAG = "vdm-sticky";
+
 /** @brief How a sticky window follows its output. */
 enum class eStickyHow {
     Pin,  ///< Floating, not fullscreen: Hyprland's pin.

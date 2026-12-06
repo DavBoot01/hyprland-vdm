@@ -143,8 +143,10 @@ void CVirtualDesktopManager::initialize() {
             const auto location = to ? m_model.locate(*to) : std::nullopt;
             m_homes.moved(address, location ? std::optional<int>(location->lane) : std::nullopt);
         });
-    m_windowClosedListener = m_hypr->onWindowClosed(
-        [this](const std::string &address) { m_homes.forget(address); });
+    m_windowClosedListener = m_hypr->onWindowClosed([this](const std::string &address) {
+        m_homes.forget(address);
+        forgetSticky(address);
+    });
     m_windowListeners = m_hypr->onWindowsChanged(
         [this](std::vector<Scheme::WorkspaceId> ids) { onWindowsChanged(ids); });
 
@@ -577,6 +579,8 @@ void CVirtualDesktopManager::postWallpapersIfChanged() {
 void CVirtualDesktopManager::onWindowsChanged(const std::vector<Scheme::WorkspaceId> &workspaces) {
     if (!m_configApplied)
         return;
+    // Floating and fullscreen changes decide whether a sticky window is pinned.
+    scheduleStickyUpdate();
     bool managed = false;
     for (const auto id : workspaces)
         if (m_model.locate(id)) {
@@ -659,6 +663,7 @@ void CVirtualDesktopManager::shutdown() {
     m_lastOpenScratchpads.clear();
     m_scratchpadCause.clear();
     m_scratchpads.clear();
+    clearSticky();
     m_windowOpenListener.reset();
     m_windowMovedListener.reset();
     m_windowClosedListener.reset();
@@ -1043,14 +1048,22 @@ Result<bool> CVirtualDesktopManager::switchDesktop(const SDesktopTarget &target,
 
     {
         CApplyingGuard applying(m_applying);
+        for (const auto *slot : m_model.slotsOfGroup(*targetGroup))
+            ensureWorkspace(m_model.workspaceId(*desktop, *slot), slot->connector,
+                            m_model.workspaceName(*desktop, *slot));
+        // Sticky windows the plugin moves are in the new desktop before it shows.
+        const auto refocus =
+            followStickyOnSwitch(*targetGroup, m_model.activeDesktop(*targetGroup), *desktop);
         for (const auto *slot : m_model.slotsOfGroup(*targetGroup)) {
             const auto id = m_model.workspaceId(*desktop, *slot);
-            ensureWorkspace(id, slot->connector, m_model.workspaceName(*desktop, *slot));
             // Focus stays on the focused output, the cursor does not move.
             if (!m_hypr->switchToWorkspaceOnMonitor(id, slot->connector))
                 AppLog::logError(
                     std::format("switch: cannot show workspace {} on {}", id, slot->connector));
         }
+        // A focused sticky window keeps the focus, as Hyprland does for a pinned one.
+        if (refocus)
+            (void)m_hypr->focusWindow(*refocus);
     }
 
     AppLog::logInfo(std::format("switch: group {} from desktop {} to {}", *targetGroup,
@@ -1153,6 +1166,8 @@ Result<void> CVirtualDesktopManager::moveWindow(const SMoveRequest &request) {
     const auto window = resolveWindow(request.window);
     if (!window)
         return std::unexpected(window.error());
+    // Moved to a desktop: it stays there, as an ordinary window.
+    setSticky(window->address, false, "move");
 
     // Destination slot: the given one, else the window's own, else the focused output's.
     const SSlot *destination = nullptr;
@@ -1475,9 +1490,11 @@ std::vector<bool> CVirtualDesktopManager::desktopEmptiness() const {
         for (const auto *slot : m_model.managedSlots()) {
             if (slot->isStatic || !none)
                 continue;
-            // Pinned windows belong to whatever their output shows: they do not count.
+            // Pinned and sticky windows belong to whatever their output shows: they do not
+            // count.
             for (const auto &address : m_hypr->getWindowsOnWorkspace(m_model.workspaceId(d, *slot)))
-                if (const auto window = m_hypr->getWindow(address); window && !window->pinned) {
+                if (const auto window = m_hypr->getWindow(address);
+                    window && !window->pinned && !m_sticky.contains(address)) {
                     none = false;
                     break;
                 }
@@ -1568,7 +1585,7 @@ Result<void> CVirtualDesktopManager::execute(const SVdctlCommand &command) {
             } else if constexpr (std::is_same_v<T, SScratchpadCommand>) {
                 return scratchpadAction(c);
             } else if constexpr (std::is_same_v<T, SStickyCommand>) {
-                return fail(eErrorCode::NotApplicable, "sticky windows are not implemented yet");
+                return stickyAction(c);
             } else {
                 // Every command has its branch: a new one must not fall through to apply_rules.
                 static_assert(std::is_same_v<T, SApplyRulesCommand>, "unhandled vdctl command");
@@ -1655,6 +1672,28 @@ void CVirtualDesktopManager::refreshAppRules(bool remove,
     const auto declared = declaredConnectors();
     const auto focused = focusedOutput ? focusedOutput : m_hypr->getFocusedMonitorName();
     for (auto &r : m_appRules) {
+        // A sticky rule places nothing: it tags the windows it matches, wherever they open.
+        if (r.rule.sticky) {
+            if (r.handle && !all)
+                continue;
+            if (r.handle)
+                m_hypr->removeWindowRule(r.handle);
+            r.handle.reset();
+            r.error.clear();
+            r.placement.reset();
+            auto handle = m_hypr->addTagRule(r.rule.match, std::string(STICKY_TAG));
+            if (!handle) {
+                r.error = handle.error();
+                Notices::notify(
+                    Notices::eLevel::Error, "app_rule",
+                    std::format("Rule '{}' refused by Hyprland: {}", r.rule.name, r.error));
+                continue;
+            }
+            r.handle = std::move(*handle);
+            readded = true;
+            AppLog::logInfo(std::format("app rule '{}': sticky", r.rule.name));
+            continue;
+        }
         auto placement =
             isReady() ? resolvePlacement(r.rule.desktop, r.rule.target, m_model, declared, focused)
                       : std::nullopt;
@@ -1699,6 +1738,14 @@ void CVirtualDesktopManager::onWindowOpened(const std::string &address) {
     std::erase_if(m_execPlacements, [&](const auto &p) { return p.expires < now; });
     if (!m_places.empty())
         takePlace(address);
+
+    // Inside Hyprland's map handler: made sticky on the next turn.
+    if (std::ranges::any_of(m_appRules, [&](const auto &r) {
+            return r.rule.sticky && r.handle && m_hypr->windowMatchesRule(r.handle, address);
+        })) {
+        m_stickyOpened.push_back(address);
+        scheduleStickyUpdate();
+    }
 
     bool follow = false;
     for (const auto &r : m_appRules)
@@ -1788,9 +1835,16 @@ Result<void> CVirtualDesktopManager::applyRules(const std::optional<std::string>
         if (!info || info->special)
             continue;
         const SInstalledRule *last = nullptr; // as in Hyprland, the last match wins
-        for (const auto &r : m_appRules)
-            if (r.handle && r.placement && m_hypr->windowMatchesRule(r.handle, address))
+        for (const auto &r : m_appRules) {
+            if (!r.handle || !m_hypr->windowMatchesRule(r.handle, address))
+                continue;
+            if (r.rule.sticky) {
+                matched = true;
+                setSticky(address, true, "rule");
+            } else if (r.placement) {
                 last = &r;
+            }
+        }
         if (!last)
             continue;
         matched = true;

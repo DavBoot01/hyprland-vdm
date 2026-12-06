@@ -288,6 +288,9 @@ void CVirtualDesktopManager::applyPlaces() {
             if (workspace && !workspace->hasFullscreen)
                 (void)m_hypr->setWindowFullscreen(address, place.fullscreen);
         }
+        // Sticky again, on the desktop its display shows now.
+        if (place.sticky)
+            setSticky(address, true, "session");
         // Its display is not there: it waits on group main, and goes back when it returns.
         if (target->away && m_defaults.restore)
             m_homes.record(address, SHome{place.identity, target->lane, place.floating,
@@ -345,6 +348,7 @@ SSession CVirtualDesktopManager::sessionSnapshot() const {
                 place.isStatic = slot->isStatic;
                 place.fullscreen = info->fullscreen;
                 place.focus = info->focus;
+                place.sticky = m_sticky.contains(address);
                 if (info->floating && rect)
                     place.floating = SRect{info->x - rect->x, info->y - rect->y, info->w, info->h};
                 s.places.push_back(std::move(place));
