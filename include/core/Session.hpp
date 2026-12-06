@@ -63,6 +63,7 @@ struct SSession {
     std::optional<std::string> forcedProfile;
     std::optional<bool> lidClosed;              ///< Lid override: closed or open; none = auto.
     std::map<std::string, SHome> homes;         ///< By window address.
+    std::vector<std::string> sticky;            ///< Sticky window addresses (v0.11).
     std::vector<SPlace> places;                 ///< Windows open at the write.
     std::vector<SPlace> pending;                ///< Places of earlier sessions not taken yet.
 

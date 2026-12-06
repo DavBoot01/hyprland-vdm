@@ -127,6 +127,10 @@
         "scratchpad": {
           "type": "string",
           "description": "The scratchpad of its desktop the window was in (v0.10)."
+        },
+        "sticky": {
+          "type": "boolean",
+          "description": "The window was sticky: it is sticky again on the desktop its display shows (v0.11)."
         }
       },
       "required": [

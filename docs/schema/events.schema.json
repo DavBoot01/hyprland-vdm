@@ -14,7 +14,8 @@
     { "$ref": "#/$defs/lid" },
     { "$ref": "#/$defs/session" },
     { "$ref": "#/$defs/wallpapers" },
-    { "$ref": "#/$defs/scratchpad" }
+    { "$ref": "#/$defs/scratchpad" },
+    { "$ref": "#/$defs/sticky" }
   ],
   "$defs": {
     "v": { "const": 1 },
@@ -154,6 +155,19 @@
         "cause": { "enum": ["toggle", "move", "switch", "destroy", "native"] }
       },
       "required": ["v", "seq", "desktop", "name", "connector", "open", "cause"]
+    },
+    "sticky": {
+      "type": "object",
+      "description": "A window became sticky or stopped being sticky. connector is the output it follows, null when it closed (v0.11).",
+      "properties": {
+        "v": { "$ref": "#/$defs/v" },
+        "seq": { "$ref": "#/$defs/seq" },
+        "address": { "type": "string" },
+        "sticky": { "type": "boolean" },
+        "connector": { "type": ["string", "null"] },
+        "cause": { "enum": ["toggle", "rule", "move", "scratchpad", "session", "closed"] }
+      },
+      "required": ["v", "seq", "address", "sticky", "connector", "cause"]
     }
   }
 }

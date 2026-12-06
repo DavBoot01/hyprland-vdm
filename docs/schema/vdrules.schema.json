@@ -39,8 +39,12 @@
           "description": "Hyprland match properties, values as strings."
         },
         "desktop": {
-          "type": "integer",
-          "minimum": 1
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1,
+          "description": "null for a sticky rule (v0.11)."
         },
         "target": {
           "type": "object",
@@ -68,6 +72,10 @@
         },
         "follow": {
           "type": "boolean"
+        },
+        "sticky": {
+          "type": "boolean",
+          "description": "The rule makes matching windows sticky; it has no desktop, target or follow, and no workspace (v0.11)."
         },
         "workspace": {
           "type": [

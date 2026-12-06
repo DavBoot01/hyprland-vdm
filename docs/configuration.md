@@ -382,6 +382,23 @@ hl.window_rule({ match = { class = "vdm-term" }, float = true, size = "monitor_w
 
 Sizes are expressions of `monitor_w` and `monitor_h` (Hyprland 0.57 ignores `"60% 50%"`). `suppress_event = "maximize"` matters for applications that remember their last window state: kitty, closed maximized or tiled, asks to open maximized, also in a scratchpad.
 
+## Sticky windows
+
+*Available from v0.11.*
+
+A sticky window is on every desktop of its output: a music player, a video call or a chat that should stay at hand. When the output's group switches desktop, the window is on the new desktop too. Floating and tiled windows can both be sticky.
+
+```lua
+hl.bind("SUPER + P", function() vdm.toggle_sticky() end)
+vdm.app_rule({ match = { class = "^(Spotify|mpv)$" }, sticky = true })
+```
+
+- **Toggle** (`vdm.toggle_sticky(address?)`, `hyprctl vdctl sticky <on|off|toggle> [window=<address>]`) makes the focused window (or the one given) sticky, or ordinary again. An ordinary window again stays on the desktop shown at that moment.
+- **Rules**: an [application rule](#application-rules) with `sticky = true` makes matching windows sticky when they open; `hyprctl vdctl apply_rules` makes the open ones sticky. Such a rule has only `match` and `name`: the window opens where it would without the rule. To choose the output, add a `monitor` to your own `hl.window_rule`. The rule also gives the windows the tag `vdm-sticky`, which your rules can match (`match = { tag = "vdm-sticky" }`).
+- A sticky window follows **its output**: moved to another output, it follows that one. Floating windows are pinned with Hyprland's pin (`pinned` in `hyprctl clients`), so they stay above the tiled windows; tiled and fullscreen windows are moved by the plugin to the new desktop before it shows, keeping fullscreen. A focused sticky window keeps the focus after a switch.
+- **Moving** a sticky window to a desktop (`vdctl move`, `vdm.move_window`) or into a [scratchpad](#scratchpads) makes it ordinary again. A window on a special workspace cannot be sticky.
+- A sticky window does not keep a desktop occupied for spare desktops, and a [session](#sessions) makes it sticky again after a restart, on the desktop its display shows. On a static output it has nothing to follow until it is on a managed output.
+
 ## Swipe
 
 *Available from v0.3.*
@@ -407,12 +424,13 @@ Remove Hyprland's own workspace swipe gestures with the same number of fingers: 
 | Field | Type | Default | Notes |
 |---|---|---|---|
 | `match` | table | required | Hyprland match properties, as in `hl.window_rule`: `class`, `title`, `initial_class`, `initial_title`, `tag`, `xwayland`, … Values are strings (regular expressions where Hyprland uses them), booleans or integers. |
-| `desktop` | integer | required | `1 … max`. A desktop that does not exist yet uses the last one until it does. |
+| `desktop` | integer | required | `1 … max`. A desktop that does not exist yet uses the last one until it does. Not with `sticky`. |
 | `slot` | integer | — | The slot using lane `slot` (`0 … max_slots − 1`). |
 | `output` | string | — | A `vdm.output` name (resolved through the active profile) or a connector. |
 | `group` | string | — | The first slot of the group. |
 | `follow` | boolean | `false` | Switch the group to the desktop when the window opens; otherwise the window opens without changing anything. |
 | `name` | string | `"rule <n>"` | Shown by `vdrules`; unique. |
+| `sticky` | boolean | `false` | *From v0.11.* Make matching windows [sticky](#sticky-windows) instead of placing them: then the rule has only `match` and `name`. |
 
 Give at most one of `slot`, `output` and `group`. Without any, the window opens on the desktop of the output that has keyboard focus. A static output has only desktop 1, so a rule that targets it uses that one. When the target has no managed slot at the moment (output not connected, empty group), the window goes to the first slot of group `main`.
 
