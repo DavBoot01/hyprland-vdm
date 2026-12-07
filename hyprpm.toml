@@ -1,0 +1,18 @@
+# hyprpm manifest: `hyprpm add https://github.com/DavBoot01/hyprland-vdm`.
+# commit_pins: [Hyprland commit, hyprland-vdm commit]. hyprpm builds the pinned commit for a
+# Hyprland it lists, and the default branch for any other. The default branch follows the latest
+# Hyprland release; pin every release it leaves behind to the last commit that builds for it.
+[repository]
+name = "hyprland-vdm"
+authors = ["DavBoot01"]
+commit_pins = []
+
+[hyprland-vdm]
+description = "Virtual desktops: workspaces on every monitor switched together, monitor profiles, application rules, sessions"
+authors = ["DavBoot01"]
+since_hyprland = 7978 # v0.57.0: the first Hyprland it builds for
+output = "build/libhyprland-vdm.so"
+build = [
+    "cmake -B build -DCMAKE_BUILD_TYPE=Release -DVDM_BUILD_TESTS=OFF",
+    "cmake --build build --target hyprland-vdm -j",
+]
