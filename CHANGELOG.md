@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.11.1 — 2026-12-07
+
+Install with hyprpm.
+
+- `hyprpm.toml`: `hyprpm add https://github.com/DavBoot01/hyprland-vdm`, `hyprpm enable hyprland-vdm`, and `hyprpm reload` at startup (`hl.on("hyprland.start", …)`). Builds for Hyprland 0.57.0 and later (`since_hyprland`).
+- README: features, installation (hyprpm, Arch package, from source) and a quick start.
+- `just hyprpm-container` installs the committed plugin with hyprpm in a container and checks it, including the load at startup.
+- No change to the plugin's behaviour.
+
 ## v0.11.0 — 2026-12-07
 
 Sticky windows: a window on every desktop of its output, floating or tiled, following its output's switches.
