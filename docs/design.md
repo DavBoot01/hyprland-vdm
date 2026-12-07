@@ -162,7 +162,7 @@ Examples with the configuration in [configuration.md](configuration.md#example-a
 | embedded, home_1, home_2 | `home` | exact | — |
 | embedded, home_1, home_2, portable | `home_extended` | exact | — |
 | embedded, home_1, home_2, `?` | `home` | partial | `?` mirrors home_1 (`home.extra`) |
-| embedded, meeting_437, `?` | `meetingroom_437` | partial | `?` mirrors embedded |
+| embedded, meeting, `?` | `meetingroom` | partial | `?` mirrors embedded |
 | embedded, `?` | `alone` | partial | `?` extended to the right (`defaults.extra`) |
 | embedded, home_1, work_2 | `work2` | partial | home_1 (known) extended to the right, with its own mode |
 | embedded, home_1 | `alone` | partial | home_1 extended to the right (`home` needs home_2) |

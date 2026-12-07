@@ -94,9 +94,9 @@ TEST(Homes, AlreadyHomeOrUnmanagedIsDropped) {
 }
 
 TEST(DisplayIdentity, DeclarationThenSerialThenConnector) {
-    const SConnectedOutput msi{"DP-3", "Microstep", "MSI MD271QP", "PA4H351700135"};
+    const SConnectedOutput msi{"DP-3", "Microstep", "MSI MD271QP", "SN0000002"};
     const SConnectedOutput panel{"eDP-1", "BOE", "0x0BCA", ""};
     EXPECT_EQ(displayIdentity(msi, "home_2"), "home_2");
-    EXPECT_EQ(displayIdentity(msi, std::nullopt), "Microstep MSI MD271QP PA4H351700135");
+    EXPECT_EQ(displayIdentity(msi, std::nullopt), "Microstep MSI MD271QP SN0000002");
     EXPECT_EQ(displayIdentity(panel, std::nullopt), "eDP-1");
 }

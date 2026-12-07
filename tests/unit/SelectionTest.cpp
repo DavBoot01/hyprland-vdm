@@ -45,11 +45,11 @@ std::vector<SOutputDecl> outputs() {
     embedded.mode = "1920x1080@60.05";
     embedded.scale = 1;
     return {embedded,
-            decl("home_1", "MSI MD271QP", "PA4H351900031", "2560x1440@59.95"),
-            decl("home_2", "MSI MD271QP", "PA4H351700135", "2560x1440@59.95"),
-            decl("work_1", "U27B3M", "17ZQ9HA009275", "3840x2160@30"),
-            decl("work_2", "U27V4G6B", "QABM3HA002578", "3840x2160@59.997"),
-            decl("meeting_437", "65BDL3000Q", std::nullopt, "1920x1080@60"),
+            decl("home_1", "MSI MD271QP", "SN0000003", "2560x1440@59.95"),
+            decl("home_2", "MSI MD271QP", "SN0000002", "2560x1440@59.95"),
+            decl("work_1", "U27B3M", "SN0000001", "3840x2160@30"),
+            decl("work_2", "U27V4G6B", "SN0000004", "3840x2160@59.997"),
+            decl("meeting", "65BDL3000Q", std::nullopt, "1920x1080@60"),
             decl("portable", "A05-P156AT1", std::nullopt, "1920x1080@60")};
 }
 
@@ -73,8 +73,8 @@ std::vector<SProfileDecl> profiles() {
         {"work2",
          {at("embedded", SPosition{0, 0}), at("work_2", SPosition{1920, 0})},
          std::nullopt},
-        {"meetingroom_437",
-         {at("embedded", SPosition{0, 0}), at("meeting_437", SPosition{1920, 0})},
+        {"meetingroom",
+         {at("embedded", SPosition{0, 0}), at("meeting", SPosition{1920, 0})},
          mirror("embedded")},
         {"alone", {at("embedded", SPosition{0, 0})}, std::nullopt},
     };
@@ -85,12 +85,12 @@ SConnectedOutput display(const std::string &what, const std::string &connector) 
     if (what == "embedded")
         return {connector, "AU Optronics", "0x559C", "", 1920, 1080};
     if (what == "home_1")
-        return {connector, "Microstep", "MSI MD271QP", "PA4H351900031", 2560, 1440};
+        return {connector, "Microstep", "MSI MD271QP", "SN0000003", 2560, 1440};
     if (what == "home_2")
-        return {connector, "Microstep", "MSI MD271QP", "PA4H351700135", 2560, 1440};
+        return {connector, "Microstep", "MSI MD271QP", "SN0000002", 2560, 1440};
     if (what == "work_2")
-        return {connector, "AOC", "U27V4G6B", "QABM3HA002578", 3840, 2160};
-    if (what == "meeting_437")
+        return {connector, "AOC", "U27V4G6B", "SN0000004", 3840, 2160};
+    if (what == "meeting")
         return {connector, "Philips", "65BDL3000Q", "", 1920, 1080};
     if (what == "portable")
         return {connector, "?", "A05-P156AT1", "", 1920, 1080};
@@ -144,8 +144,8 @@ TEST(Selection, HomeWithAGuestMirrorsHome1) {
 
 TEST(Selection, MeetingRoomProjectorMirrorsThePanel) {
     const auto s = select(
-        {display("embedded", "eDP-1"), display("meeting_437", "HDMI-A-1"), display("?", "DP-2")});
-    EXPECT_EQ(s.profile, "meetingroom_437");
+        {display("embedded", "eDP-1"), display("meeting", "HDMI-A-1"), display("?", "DP-2")});
+    EXPECT_EQ(s.profile, "meetingroom");
     EXPECT_EQ(s.kind, eMatchKind::Partial);
     EXPECT_EQ(plan(s, "DP-2").mirrorOf, "eDP-1");
 }
@@ -202,7 +202,7 @@ TEST(Selection, Deterministic) {
 TEST(Selection, StaticEntryHasNoGroup) {
     const auto s = selectProfile({display("embedded", "eDP-1"),
                                   display("work_2", "DP-6"),
-                                  {"DP-5", "AOC", "U27B3M", "17ZQ9HA009275", 3840, 2160}},
+                                  {"DP-5", "AOC", "U27B3M", "SN0000001", 3840, 2160}},
                                  outputs(), profiles(), {});
     EXPECT_EQ(s.profile, "work");
     EXPECT_TRUE(plan(s, "eDP-1").isStatic);
@@ -310,7 +310,7 @@ SSelection closed(std::vector<SConnectedOutput> connected) {
 
 TEST(SelectionLid, WorkWithoutThePanelIsExact) {
     const auto s = closed({display("embedded", "eDP-1"), display("work_2", "DP-3"),
-                           {"DP-4", "AOC", "U27B3M", "17ZQ9HA009275", 3840, 2160}});
+                           {"DP-4", "AOC", "U27B3M", "SN0000001", 3840, 2160}});
     EXPECT_EQ(s.profile, "work");
     EXPECT_EQ(s.kind, eMatchKind::Exact);
     EXPECT_EQ(s.slotConnectors(), (std::vector<std::string>{"DP-4", "DP-3"}));
@@ -347,10 +347,10 @@ TEST(SelectionLid, WithoutALidDeclarationNothingChanges) {
 
 TEST(SelectionLid, ReductionDropsEmptyProfilesAndMirrorsOfThePanel) {
     auto profs = profiles();
-    auto mirrored = at("meeting_437");
+    auto mirrored = at("meeting");
     mirrored.mirrorOf = "embedded";
     profs.push_back({"mirror", {at("embedded"), mirrored}, std::nullopt});
-    const auto r = reduceForClosedLid({display("embedded", "eDP-1"), display("meeting_437", "HDMI-A-1")},
+    const auto r = reduceForClosedLid({display("embedded", "eDP-1"), display("meeting", "HDMI-A-1")},
                                       withLid(), profs);
     EXPECT_EQ(r.connector, "eDP-1");
     EXPECT_EQ(r.declaration, "embedded");
@@ -360,7 +360,7 @@ TEST(SelectionLid, ReductionDropsEmptyProfilesAndMirrorsOfThePanel) {
     ASSERT_NE(m, r.profiles.end());
     ASSERT_EQ(m->outputs.size(), 1U);
     EXPECT_FALSE(m->outputs.front().mirrorOf);
-    EXPECT_EQ(applicableProfiles({display("embedded", "eDP-1"), display("meeting_437", "HDMI-A-1")},
+    EXPECT_EQ(applicableProfiles({display("embedded", "eDP-1"), display("meeting", "HDMI-A-1")},
                                  withLid(), profiles(), true),
-              (std::vector<std::string>{"meetingroom_437"}));
+              (std::vector<std::string>{"meetingroom"}));
 }

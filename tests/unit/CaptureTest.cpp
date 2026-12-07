@@ -36,8 +36,8 @@ std::vector<SOutputDecl> declarations() {
     embedded.connector = "eDP-1";
     embedded.mode = "1920x1080@60.05";
     embedded.scale = 1;
-    auto home1 = decl("home_1", "MSI MD271QP", "PA4H351900031", "2560x1440@59.95");
-    auto home2 = decl("home_2", "MSI MD271QP", "PA4H351700135", "2560x1440@59.95");
+    auto home1 = decl("home_1", "MSI MD271QP", "SN0000003", "2560x1440@59.95");
+    auto home2 = decl("home_2", "MSI MD271QP", "SN0000002", "2560x1440@59.95");
     home1.scale = home2.scale = 1;
     return {embedded, home1, home2};
 }
@@ -69,7 +69,7 @@ SCapturedOutput embedded(SPosition position = {0, 0}) {
 SCapturedOutput home(int which, std::string connector, SPosition position) {
     SCapturedOutput o;
     o.identity = {std::move(connector), "Microstep", "MSI MD271QP",
-                  which == 1 ? "PA4H351900031" : "PA4H351700135", 2560, 1440};
+                  which == 1 ? "SN0000003" : "SN0000002", 2560, 1440};
     o.pixelWidth = 2560;
     o.pixelHeight = 1440;
     o.refresh = 59.951;

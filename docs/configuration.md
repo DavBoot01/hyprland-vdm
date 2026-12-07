@@ -194,7 +194,7 @@ At most once.
 
 ### Example: a laptop with several docks
 
-A translation of a real kanshi configuration with seven profiles:
+A translation of a kanshi configuration with seven profiles:
 
 ```lua
 hl.plugin.load("/usr/lib/hyprland-vdm/libhyprland-vdm.so")
@@ -215,7 +215,7 @@ if hl.plugin.vdm then
     vdm.output("home_2",  { make = "Microstep", model = "MSI MD271QP", serial = "SN0000002", mode = "2560x1440@59.95" })
     vdm.output("work_1",  { make = "AOC", model = "U27B3M",   serial = "SN0000003", mode = "3840x2160@30",     scale = 1 })
     vdm.output("work_2",  { make = "AOC", model = "U27V4G6B", serial = "SN0000004", mode = "3840x2160@59.997", scale = 1 })
-    vdm.output("meeting_437", { model = "65BDL3000Q", mode = "1920x1080@60", scale = 1 })
+    vdm.output("meeting", { model = "65BDL3000Q", mode = "1920x1080@60", scale = 1 })
     vdm.output("portable",    { model = "A05-P156AT1", mode = "1920x1080@60", scale = 1 })
 
     vdm.profile("home_extended", { outputs = {
@@ -252,10 +252,10 @@ if hl.plugin.vdm then
         { output = "work_2",   position = "1920x0" },
     } })
 
-    vdm.profile("meetingroom_437", {
+    vdm.profile("meetingroom", {
         outputs = {
             { output = "embedded",    position = "0x0" },
-            { output = "meeting_437", position = "1920x0" },
+            { output = "meeting", position = "1920x0" },
         },
         -- Any other display in the meeting room is a projector: mirror the panel.
         extra = { action = "mirror", mirror_of = "embedded" },
@@ -331,7 +331,7 @@ kanshi and the plugin cannot run together: kanshi sets outputs through wlr-outpu
 4. Decide what happens with displays no profile mentions (`extra` in a profile, or `vdm.defaults{ extra = … }`): extend, mirror or disable. kanshi has no equivalent: it applies no profile at all.
 5. Reload and check with `hyprctl vdprofile`.
 
-The example above is the translation of a real kanshi configuration. The scripts that arranged workspaces after a profile change are not needed any more: the plugin keeps every desktop's workspaces on the right output.
+The example above is the translation of a kanshi configuration. The scripts that arranged workspaces after a profile change are not needed any more: the plugin keeps every desktop's workspaces on the right output.
 
 ### Groups and static outputs
 
