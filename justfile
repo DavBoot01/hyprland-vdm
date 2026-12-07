@@ -68,3 +68,7 @@ clean:
     rm -rf build
 
 rebuild: clean build
+
+# Install the plugin with hyprpm in a container, as a user would (needs the network)
+hyprpm-container:
+    dbg/runner/hyprpm/run.sh

@@ -1,0 +1,7 @@
+# The vdm-smoke image plus hyprpm, and sudo without a password (hyprpm installs Hyprland's headers
+# with it). Build: podman build -t vdm-hyprpm dbg/runner/hyprpm (after the vdm-smoke image).
+FROM localhost/vdm-smoke:latest
+USER root
+RUN pacman -Sy --noconfirm --needed hyprpm sudo meson cpio && pacman -Scc --noconfirm \
+    && echo 'runner ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/runner
+USER runner
