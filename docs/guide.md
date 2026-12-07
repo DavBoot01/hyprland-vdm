@@ -23,6 +23,7 @@ This guide explains what hyprland-vdm does and how to set it up in `hyprland.lua
 - [Scripts and the command line](#scripts-and-the-command-line)
 - [A complete configuration](#a-complete-configuration)
 - [Lua functions at a glance](#lua-functions-at-a-glance)
+- [Trying a configuration safely](#trying-a-configuration-safely)
 - [Troubleshooting](#troubleshooting)
 
 ## The idea
@@ -597,6 +598,26 @@ end
 **Both phases:** `vdm.workspace(desktop, slot_or_output)` returns a workspace id.
 
 Arguments named `address` are optional where it makes sense: without them, the focused window. A failing runtime function raises a Lua error with the reason, which Hyprland logs.
+
+## Trying a configuration safely
+
+A mistake in the plugin section is reported in the error overlay and the previous configuration stays, so trying things in your own session is usually fine. To try something bigger (a new set of profiles, the plugin built from source, a change of the code) without any risk for the session you work in, run it in a **nested Hyprland**: a second Hyprland inside a window, with three outputs of its own. It needs a checkout of the repository:
+
+```sh
+git clone https://github.com/DavBoot01/hyprland-vdm && cd hyprland-vdm
+just build
+
+# The declarations to try, in a file that starts with `local vdm = ...`
+export VDM_TEST_EXTRA=~/vdm-try.lua
+export XDG_STATE_HOME=$(mktemp -d)   # a session file of its own
+source dbg/run_nested.sh -p          # every hyprctl in this terminal now talks to the nested instance
+
+hyprctl configerrors
+hyprctl vdstatus
+source dbg/run_nested.sh -d          # close it
+```
+
+In the nested instance the keybinds use ALT instead of SUPER, the outputs are `WAYLAND-1` to `WAYLAND-3` and can only be declared by `connector`, and the lid is simulated with `hyprctl vdctl lid closed`. Everything about it, with an example file, is in [testing.md](testing.md#a-nested-hyprland-session).
 
 ## Troubleshooting
 
