@@ -1,8 +1,8 @@
 # Configuration
 
-hyprland-vdm is configured in Hyprland's Lua configuration (`hyprland.lua`), through the functions it registers under `hl.plugin.vdm`. The configuration is the only source of truth: everything is rebuilt on every reload. How the options work together is explained in [design.md](design.md).
+hyprland-vdm is configured in Hyprland's Lua configuration (`hyprland.lua`), through the functions it registers under `hl.plugin.vdm`. The configuration is the only source of truth: everything is rebuilt on every reload. This page is the reference of every function and field; for a walk through the features with examples, start with the [user guide](guide.md). How the options work together is explained in [design.md](design.md).
 
-> **Status (v0.4).** Every option on this page works. The sections below say since when each part is available.
+> **Status (v0.11).** Every option on this page works. The sections below say since when each part is available.
 
 ## Loading the plugin
 
@@ -211,10 +211,10 @@ if hl.plugin.vdm then
     -- Internal panel: never changes port, serial is empty → connector.
     vdm.output("embedded", { connector = "eDP-1", mode = "1920x1080@60.05", scale = 1 })
 
-    vdm.output("home_1",  { make = "Microstep", model = "MSI MD271QP", serial = "PA4H351900031", mode = "2560x1440@59.95" })
-    vdm.output("home_2",  { make = "Microstep", model = "MSI MD271QP", serial = "PA4H351700135", mode = "2560x1440@59.95" })
-    vdm.output("work_1",  { make = "AOC", model = "U27B3M",   serial = "17ZQ9HA009275", mode = "3840x2160@30",     scale = 1 })
-    vdm.output("work_2",  { make = "AOC", model = "U27V4G6B", serial = "QABM3HA002578", mode = "3840x2160@59.997", scale = 1 })
+    vdm.output("home_1",  { make = "Microstep", model = "MSI MD271QP", serial = "SN0000001", mode = "2560x1440@59.95" })
+    vdm.output("home_2",  { make = "Microstep", model = "MSI MD271QP", serial = "SN0000002", mode = "2560x1440@59.95" })
+    vdm.output("work_1",  { make = "AOC", model = "U27B3M",   serial = "SN0000003", mode = "3840x2160@30",     scale = 1 })
+    vdm.output("work_2",  { make = "AOC", model = "U27V4G6B", serial = "SN0000004", mode = "3840x2160@59.997", scale = 1 })
     vdm.output("meeting_437", { model = "65BDL3000Q", mode = "1920x1080@60", scale = 1 })
     vdm.output("portable",    { model = "A05-P156AT1", mode = "1920x1080@60", scale = 1 })
 
