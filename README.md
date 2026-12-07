@@ -18,6 +18,7 @@ Virtual desktops for Hyprland. A desktop is a set of workspaces, one per monitor
 
 ## Documentation
 
+- [docs/guide.md](docs/guide.md): user guide, every feature with Lua examples and a complete configuration.
 - [docs/configuration.md](docs/configuration.md): Lua configuration reference.
 - [docs/ipc.md](docs/ipc.md): commands, queries and events for external applications.
 - [docs/design.md](docs/design.md): concepts, behaviour and design decisions.
