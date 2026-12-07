@@ -20,6 +20,7 @@ Virtual desktops for Hyprland. A desktop is a set of workspaces, one per monitor
 
 - [docs/guide.md](docs/guide.md): user guide, every feature with Lua examples and a complete configuration.
 - [docs/configuration.md](docs/configuration.md): Lua configuration reference.
+- [docs/testing.md](docs/testing.md): unit tests, a nested Hyprland to try things safely, the smoke test, containers and CI; [docs/unit-tests.md](docs/unit-tests.md) lists every unit test.
 - [docs/ipc.md](docs/ipc.md): commands, queries and events for external applications.
 - [docs/design.md](docs/design.md): concepts, behaviour and design decisions.
 - [docs/schema/](docs/schema/): JSON schemas of the client interface.
@@ -89,7 +90,7 @@ end
 
 ## Development
 
-Continuous integration: build and unit tests on every push and pull request (`.github/workflows/ci.yml`); the smoke tests on a self-hosted runner (`smoke.yml`, see [dbg/runner](dbg/runner/README.md)).
+How to test, and how to try the plugin in a nested Hyprland: [docs/testing.md](docs/testing.md). Continuous integration: build and unit tests on every push and pull request (`.github/workflows/ci.yml`); the smoke tests on a self-hosted runner (`smoke.yml`, see [dbg/runner](dbg/runner/README.md)).
 
 | Command | Does |
 |---|---|
