@@ -2,41 +2,89 @@
 
 Virtual desktops for Hyprland. A desktop is a set of workspaces, one per monitor, that are shown together: switching to desktop 2 changes every monitor at once. The plugin also recognises the connected displays and applies a matching layout, so the monitor order, and with it the workspaces each monitor shows, stays stable when cables move. External applications such as shells and bars control it and follow its state through Hyprland's sockets.
 
-> **Status: v0.11.** Desktops, switching, window operations (move, focus, swap), monitor profiles (replacing kanshi) with manual selection, groups and static monitors, the touchpad swipe, application rules (open an application on a desktop and output, launch with a target), dynamic desktops (create, destroy, spare), docking (windows back on their display, the laptop lid, back to the previous desktop), sessions (state kept across restarts, reopened applications back in their place), capturing a layout arranged by hand as a profile, desktop properties (layout, gaps, border, decorations and wallpaper per desktop), scratchpads per desktop, sticky windows (on every desktop of their output) and the client interface (`vdctl`, `vdstatus`, `vdwindows`, `vdprofile`, `vdrules`, `vdsession`, `vdm.*` events) work. See [CHANGELOG.md](CHANGELOG.md).
+> **Status: v0.11.1.** Every feature below works with Hyprland 0.57. See [CHANGELOG.md](CHANGELOG.md).
+
+## Features
+
+- **Desktops across monitors.** A desktop is one workspace per monitor; switching changes every monitor at once. Fixed or dynamic number of desktops (GNOME-like spare desktops), names, back-and-forth, touchpad swipe.
+- **Monitor profiles** (replaces kanshi). Displays recognised by make, model and serial; a profile per desk applied on hot-plug, with a stable monitor order; laptop lid support; profiles forced by hand or captured from a layout arranged with the mouse.
+- **Groups and static monitors.** Monitors that switch on their own, or never switch.
+- **Windows.** Move, focus and swap across desktops and monitors; windows go back to their display when it reconnects.
+- **Application rules.** Open an application on a desktop and monitor, or launch it there from a keybind.
+- **Sessions.** Desktops and window places kept across restarts; reopened applications go back where they were.
+- **Per-desktop properties.** Layout, gaps, border, decorations and wallpaper for each desktop.
+- **Scratchpads** per desktop (drop-down terminal, notes) and **sticky windows** that stay on every desktop of their monitor.
+- **For shells and bars.** `hyprctl` commands and JSON queries (`vdctl`, `vdstatus`, `vdwindows`, `vdprofile`, `vdrules`, `vdsession`) and `vdm.*` events on Hyprland's sockets, with JSON schemas.
 
 ## Documentation
 
-- [docs/design.md](docs/design.md): concepts, behaviour and design decisions.
 - [docs/configuration.md](docs/configuration.md): Lua configuration reference.
 - [docs/ipc.md](docs/ipc.md): commands, queries and events for external applications.
+- [docs/design.md](docs/design.md): concepts, behaviour and design decisions.
 - [docs/schema/](docs/schema/): JSON schemas of the client interface.
 
 ## Requirements
 
-- Hyprland **0.57.x**, with its development headers. The plugin uses Hyprland's internal C++ API: rebuild it after every Hyprland update, otherwise it refuses to load.
-- A C++23 compiler (GCC 13+ or Clang 16+), CMake 3.19+, pkg-config, nlohmann/json.
+- Hyprland **0.57.x** (Lua configuration). The plugin uses Hyprland's internal C++ API: it must be rebuilt after every Hyprland update, otherwise it refuses to load (hyprpm does this with `hyprpm update`).
+- To build: a C++23 compiler (GCC 13+ or Clang 16+), CMake 3.19+, pkg-config, nlohmann/json, Lua 5.5.
 - Optional: [just](https://github.com/casey/just) for the shortcuts below, GoogleTest for unit tests, `jq`, `socat` and `python3` for the smoke tests.
 
-## Build and install
+## Install
+
+### With hyprpm
+
+```sh
+hyprpm update
+hyprpm add https://github.com/DavBoot01/hyprland-vdm
+hyprpm enable hyprland-vdm
+```
+
+Then load the enabled plugins at startup and allow hyprpm to load them, in `hyprland.lua`:
+
+```lua
+hl.permission("/usr/(bin|local/bin)/hyprpm", "plugin", "allow") -- if plugin permissions are enforced
+hl.on("hyprland.start", function() hl.exec_cmd("hyprpm reload") end)
+```
+
+After a Hyprland update, run `hyprpm update` again.
+
+### Arch Linux package
+
+`pkg/arch/PKGBUILD` builds a package of a released version (`cd pkg/arch && makepkg -si`), which installs the plugin as `/usr/lib/hyprland-vdm/libhyprland-vdm.so`. Rebuild the package after every Hyprland update.
+
+### From source
 
 ```sh
 just build      # cmake -B build && cmake --build build
 just install    # installs to ~/.config/hypr/plugins/libhyprland-vdm.so
 ```
 
-Then load it from `hyprland.lua`, guarding the plugin section (see [configuration](docs/configuration.md#loading-the-plugin)):
+or by hand with `just load` / `just reload` / `just unload`.
+
+## Quick start
+
+Load the plugin (unless hyprpm loads it) and put its configuration in a guarded section of `hyprland.lua`: Hyprland reads the configuration once before the plugin exists and again right after loading it (see [Loading the plugin](docs/configuration.md#loading-the-plugin)).
 
 ```lua
-hl.plugin.load(os.getenv("HOME") .. "/.config/hypr/plugins/libhyprland-vdm.so")
+hl.plugin.load(os.getenv("HOME") .. "/.config/hypr/plugins/libhyprland-vdm.so") -- not with hyprpm
 
 if hl.plugin.vdm then
-    -- plugin configuration
+    local vdm = hl.plugin.vdm
+    vdm.desktops({ count = 5, names = { "Main", "Web", "Code", "Chat", "Media" } })
+
+    for i = 1, 5 do
+        hl.bind("SUPER + " .. i,         function() vdm.switch(i) end)
+        hl.bind("SUPER + SHIFT + " .. i, function() vdm.move_window(i, { follow = true }) end)
+    end
+    hl.bind("SUPER + CTRL + right", function() vdm.switch("next") end)
+    hl.bind("SUPER + CTRL + left",  function() vdm.switch("prev") end)
+
+    -- Thunderbird always opens on desktop 4.
+    vdm.app_rule({ match = { class = "thunderbird" }, desktop = 4 })
 end
 ```
 
-or by hand with `just load` / `just reload` / `just unload`.
-
-On Arch Linux, `pkg/arch/PKGBUILD` builds a package of a released version (`cd pkg/arch && makepkg -si`), which installs the plugin as `/usr/lib/hyprland-vdm/libhyprland-vdm.so`: load that path instead. Rebuild the package after every Hyprland update.
+`hyprctl vdstatus` shows the desktops and monitors; `hyprctl vdprofile identify` prints a `vdm.output(...)` line for each connected display, to start a [monitor profile](docs/configuration.md#monitor-profiles).
 
 ## Development
 
@@ -48,6 +96,7 @@ Continuous integration: build and unit tests on every push and pull request (`.g
 | `just smoke [-r] [-w] [-p] [-k]` | End-to-end checks in a nested Hyprland with three outputs; never touches the running session. |
 | `just smoke-all` | Unit tests and every smoke scenario. |
 | `just smoke-container [-r] [-w] [-p]` | The same, in a podman container under a headless compositor: nothing on the screen. See [dbg/runner](dbg/runner/README.md). |
+| `just hyprpm-container` | Installs the committed plugin with hyprpm in a container, as a user would (needs the network). |
 | `just tidy` | clang-tidy on all sources. |
 
 Source layout:

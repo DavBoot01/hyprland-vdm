@@ -17,6 +17,17 @@ end
 
 The `if hl.plugin.vdm then` guard is required. Hyprland parses the configuration once before the plugin exists and reloads it right after loading it, so the plugin section must be skipped on the first pass. A plugin loaded by hand (`hyprctl plugin load`) also triggers a reload, so the section runs in both cases.
 
+Installed with hyprpm (*from v0.11.1*, see the [README](../README.md#with-hyprpm)), the plugin is loaded by `hyprpm reload` instead of `hl.plugin.load`; it triggers the same reload, so the guarded section is the same:
+
+```lua
+hl.permission("/usr/(bin|local/bin)/hyprpm", "plugin", "allow") -- if plugin permissions are enforced
+hl.on("hyprland.start", function() hl.exec_cmd("hyprpm reload") end)
+
+if hl.plugin.vdm then
+    -- plugin configuration
+end
+```
+
 Invalid declarations raise a Lua error, shown in Hyprland's configuration error overlay with the function, the declaration and the field at fault. A configuration with errors leaves the previous valid state in place.
 
 ## Desktops

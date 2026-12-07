@@ -14,6 +14,7 @@ mutter, because Hyprland 0.57's Wayland backend needs `wl_compositor` 6 and `xdg
 | `headless.sh <command…>` | Starts a headless mutter and runs the command with `WAYLAND_DISPLAY` pointing to it. |
 | `in-container.sh [flags]` | Inside the image: builds a copy of `/src`, runs the unit tests, then `smoke_test.sh` with the flags. |
 | `run.sh [flags]` | Builds the image and runs `in-container.sh` with podman. Output in `build/smoke` (or `$VDM_SMOKE_OUT`). |
+| `hyprpm/run.sh` | `just hyprpm-container`: builds the `vdm-hyprpm` image (`hyprpm/Containerfile`, the smoke image plus hyprpm and sudo) and runs `hyprpm/in-container.sh`: installs the committed plugin with hyprpm (`update`, `add`, `enable`, `reload`) under a configuration with the README's quick start, checks it, then starts a new Hyprland and checks that `hyprpm reload` at startup loads it. Needs the network. |
 | `install-runner.sh` | Registers this machine as the repository's self-hosted runner. |
 
 ## Local use
