@@ -3,7 +3,7 @@
 # Script Name: run_nested.sh
 # Description: Launches a nested Hyprland instance for plugin testing.
 #
-# Author:      Davide Cardillo <cardillo.davide85@gmail.com>
+# Author:      DavBoot01
 # Owner:       No Company
 # Created:     2025-12-28
 # Version:     2.0.0
@@ -14,9 +14,9 @@
 # ==============================================================================
 # REVISION HISTORY:
 # Date        Author            Description
-# 2025-12-28  Davide Cardillo   Initial creation and sourcing check
-# 2025-12-29  Davide Cardillo   Multi-monitor nested Hyprland instances
-# 2026-11-30  Davide Cardillo   Lua config (Hyprland 0.57), test scenarios,
+# 2025-12-28  DavBoot01         Initial creation and sourcing check
+# 2025-12-29  DavBoot01         Multi-monitor nested Hyprland instances
+# 2026-11-30  DavBoot01         Lua config (Hyprland 0.57), test scenarios,
 #                               reliable instance detection
 # ==============================================================================
 

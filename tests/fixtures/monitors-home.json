@@ -10,14 +10,14 @@
     "name": "DP-3",
     "make": "Microstep",
     "model": "MSI MD271QP",
-    "serial": "PA4H351700135",
+    "serial": "SN0000002",
     "disabled": false
   },
   {
     "name": "DP-4",
     "make": "Microstep",
     "model": "MSI MD271QP",
-    "serial": "PA4H351900031",
+    "serial": "SN0000003",
     "disabled": false
   }
 ]

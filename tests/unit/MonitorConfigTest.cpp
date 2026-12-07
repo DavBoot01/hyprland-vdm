@@ -218,12 +218,12 @@ TEST(ProfileValidation, ExtraMirror) {
 
 TEST(OutputReader, ReadsEveryField) {
     const auto o = readLua<SOutputDecl>(R"({ make = " Microstep ", model = "MSI MD271QP",
-        serial = "PA4H351900031", mode = "2560x1440@59.95", scale = 1.25, transform = 1, vrr = 2,
+        serial = "SN0000003", mode = "2560x1440@59.95", scale = 1.25, transform = 1, vrr = 2,
         binding = "output", lane = 10 })",
                                         Lua::readOutput);
     ASSERT_TRUE(o) << o.error().front();
     EXPECT_EQ(o->make, "Microstep"); // trimmed
-    EXPECT_EQ(o->serial, "PA4H351900031");
+    EXPECT_EQ(o->serial, "SN0000003");
     EXPECT_EQ(o->scale, 1.25);
     EXPECT_EQ(o->transform, 1);
     EXPECT_EQ(o->vrr, 2);

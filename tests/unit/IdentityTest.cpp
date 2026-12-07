@@ -35,14 +35,14 @@ SOutputDecl byConnector(std::string name, std::string connector) {
     return d;
 }
 
-/** @brief The outputs of the real kanshi configuration (configuration.md example). */
+/** @brief The outputs of the kanshi configuration (configuration.md example). */
 std::vector<SOutputDecl> kanshiOutputs() {
     return {byConnector("embedded", "eDP-1"),
-            decl("home_1", "Microstep", "MSI MD271QP", "PA4H351900031"),
-            decl("home_2", "Microstep", "MSI MD271QP", "PA4H351700135"),
-            decl("work_1", "AOC", "U27B3M", "17ZQ9HA009275"),
-            decl("work_2", "AOC", "U27V4G6B", "QABM3HA002578"),
-            decl("meeting_437", std::nullopt, "65BDL3000Q", std::nullopt),
+            decl("home_1", "Microstep", "MSI MD271QP", "SN0000003"),
+            decl("home_2", "Microstep", "MSI MD271QP", "SN0000002"),
+            decl("work_1", "AOC", "U27B3M", "SN0000001"),
+            decl("work_2", "AOC", "U27V4G6B", "SN0000004"),
+            decl("meeting", std::nullopt, "65BDL3000Q", std::nullopt),
             decl("portable", std::nullopt, "A05-P156AT1", std::nullopt)};
 }
 
@@ -67,7 +67,7 @@ TEST(Identity, Work) {
 
 TEST(Identity, MeetingRoomWithAnUnknownProjector) {
     const auto ids = resolveIdentities(fixture("meeting"), kanshiOutputs());
-    EXPECT_EQ(ids.declarationOf("HDMI-A-1"), "meeting_437"); // model only
+    EXPECT_EQ(ids.declarationOf("HDMI-A-1"), "meeting"); // model only
     EXPECT_FALSE(ids.declarationOf("DP-2"));                 // unknown
     EXPECT_EQ(ids.matches.size(), 2U);
 }
@@ -96,7 +96,7 @@ TEST(Identity, MostSpecificDeclarationWins) {
     const std::vector<SOutputDecl> decls{
         decl("any_msi", "Microstep", std::nullopt, std::nullopt),
         decl("msi_model", "Microstep", "MSI MD271QP", std::nullopt),
-        decl("exact", "Microstep", "MSI MD271QP", "PA4H351900031")};
+        decl("exact", "Microstep", "MSI MD271QP", "SN0000003")};
     const auto ids = resolveIdentities(out, decls);
     EXPECT_EQ(ids.declarationOf("DP-4"), "exact");
     EXPECT_EQ(ids.declarationOf("DP-3"), "msi_model");
@@ -104,7 +104,7 @@ TEST(Identity, MostSpecificDeclarationWins) {
 
 TEST(Identity, ConnectorBeatsEdid) {
     const auto ids = resolveIdentities(
-        fixture("home"), {decl("by_edid", "Microstep", "MSI MD271QP", "PA4H351900031"),
+        fixture("home"), {decl("by_edid", "Microstep", "MSI MD271QP", "SN0000003"),
                           byConnector("by_port", "DP-4")});
     EXPECT_EQ(ids.declarationOf("DP-4"), "by_port");
 }
@@ -138,13 +138,13 @@ TEST(Identify, EdidLinesRoundTrip) {
         const auto line = identifyLine(output, std::nullopt);
         EXPECT_NE(line.find("vdm.output(\""), std::string::npos) << line;
     }
-    const SConnectedOutput msi{"DP-4", "Microstep", "MSI MD271QP", "PA4H351900031", 0, 0};
+    const SConnectedOutput msi{"DP-4", "Microstep", "MSI MD271QP", "SN0000003", 0, 0};
     EXPECT_EQ(
         identifyLine(msi, std::nullopt),
-        R"(vdm.output("dp_4", { make = "Microstep", model = "MSI MD271QP", serial = "PA4H351900031" }))");
+        R"(vdm.output("dp_4", { make = "Microstep", model = "MSI MD271QP", serial = "SN0000003" }))");
     EXPECT_EQ(
         identifyLine(msi, std::string("home_1")),
-        R"(vdm.output("home_1", { make = "Microstep", model = "MSI MD271QP", serial = "PA4H351900031" }))");
+        R"(vdm.output("home_1", { make = "Microstep", model = "MSI MD271QP", serial = "SN0000003" }))");
 }
 
 TEST(Identify, EmptyEdidUsesTheConnectorAndQuotesAreEscaped) {
