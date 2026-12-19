@@ -1,11 +1,16 @@
 # hyprpm manifest: `hyprpm add https://github.com/DavBoot01/hyprland-vdm`.
 # commit_pins: [Hyprland commit, hyprland-vdm commit]. hyprpm builds the pinned commit for a
-# Hyprland it lists, and the default branch for any other. The default branch follows the latest
-# Hyprland release; pin every release it leaves behind to the last commit that builds for it.
+# Hyprland it lists, and the default branch for any other. Each Hyprland release is pinned to the
+# last hyprland-vdm release that builds for it: after a hyprland-vdm release, move the pins of the
+# Hyprland releases it supports to its commit, or hyprpm keeps installing the previous one.
 [repository]
 name = "hyprland-vdm"
 authors = ["DavBoot01"]
-commit_pins = []
+commit_pins = [
+    ["0aa6745f705f2c4b0a5004eb019ef76e5bbdb426", "0fc0bd57321e4c758427e2e69dee516fb9d64acc"], # v0.57.0 -> v0.11.1
+    ["acc1aa0bfd4bd575dcb0f76c35ccf12b660a1ab9", "0fc0bd57321e4c758427e2e69dee516fb9d64acc"], # v0.57.1 -> v0.11.1
+    ["11cbc6c577b84ffb1edf4df3fc5b6128c3ae6947", "0fc0bd57321e4c758427e2e69dee516fb9d64acc"], # v0.57.2 -> v0.11.1
+]
 
 [hyprland-vdm]
 description = "Virtual desktops: workspaces on every monitor switched together, monitor profiles, application rules, sessions"
