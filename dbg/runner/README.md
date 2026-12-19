@@ -14,6 +14,7 @@ mutter, because Hyprland 0.57's Wayland backend needs `wl_compositor` 6 and `xdg
 | `headless.sh <command…>` | Starts a headless mutter and runs the command with `WAYLAND_DISPLAY` pointing to it. |
 | `in-container.sh [flags]` | Inside the image: builds a copy of `/src`, runs the unit tests, then `smoke_test.sh` with the flags. |
 | `run.sh [flags]` | Builds the image and runs `in-container.sh` with podman. Output in `build/smoke` (or `$VDM_SMOKE_OUT`). |
+| `next/run.sh [ref] [flags]` | `just smoke-next`: builds the `vdm-next` image (`next/Containerfile`, the smoke image with Hyprland built from source) and runs `in-container.sh` in it. See below. |
 | `hyprpm/run.sh` | `just hyprpm-container`: builds the `vdm-hyprpm` image (`hyprpm/Containerfile`, the smoke image plus hyprpm and sudo) and runs `hyprpm/in-container.sh`: installs the committed plugin with hyprpm (`update`, `add`, `enable`, `reload`) under a configuration with the README's quick start, checks it, then starts a new Hyprland and checks that `hyprpm reload` at startup loads it. Needs the network. |
 | `install-runner.sh` | Registers this machine as the repository's self-hosted runner. |
 
@@ -25,6 +26,23 @@ just smoke-container -w
 ```
 
 Needs podman and a GPU (`/dev/dri`). The first run builds the image (about 1 GB). Logs: `build/smoke/smoke-<flags>.txt`, the plugin log `vdm-<flags>.log`, Hyprland's `hyprland-<flags>.log`.
+
+## Against another Hyprland
+
+```sh
+just smoke-next             # Hyprland's development branch
+just smoke-next v0.57.0 -r  # a tag, a branch or a full commit, then the flags of `just smoke`
+```
+
+Tests the checkout with a Hyprland built from source, to find what the next release breaks before it is out, or to check an older release before pinning it in `hyprpm.toml`. The image replaces Arch's Hyprland, headers included, so the plugin cannot be built from a mix of two versions. The last line says what happened:
+
+| Result | Exit status |
+|---|---|
+| passed | 0 |
+| the plugin does not build, or tests fail | 1 |
+| Hyprland does not build in the image: the plugin was not tested | 3 |
+
+Hyprland's development branch changes every day and can be broken by itself, so this is run by hand and is not part of CI. When it needs a library that Arch does not package yet, add it to the list in `next/build.sh`. There is one image for each Hyprland commit, built the first time that commit is tested; remove old ones with `podman rmi` (`podman images vdm-next`). Logs: `build/smoke-next`, with the image's build in `image.log`.
 
 ## Continuous integration
 

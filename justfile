@@ -58,6 +58,11 @@ smoke-all: build
 smoke-container *flags:
     dbg/runner/run.sh {{flags}}
 
+# The same with another Hyprland built from source: `just smoke-next [branch, tag or commit] [flags]`,
+# default main. Output in build/smoke-next. Needs the network; slow the first time for each commit.
+smoke-next *args:
+    dbg/runner/next/run.sh {{args}}
+
 # Run clang-tidy on all sources (uses a separate build dir to avoid
 # polluting the normal build cache with the extra clang-tidy overhead).
 tidy:
