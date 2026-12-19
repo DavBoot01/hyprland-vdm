@@ -9,6 +9,7 @@ How hyprland-vdm is tested, and how to try the plugin or a configuration without
 | Smoke test | `just smoke [-r] [-w] [-p] [-k]` | Close to 500 end-to-end checks in a nested Hyprland with three outputs. | A Wayland session, kitty, `jq`, `socat`, `python3`. |
 | All of it | `just smoke-all` | Unit tests and the five smoke scenarios. | As above. |
 | Container | `just smoke-container [flags]` | Unit and smoke tests in a podman container under a headless compositor: nothing on the screen. | podman, a GPU (`/dev/dri`). |
+| Next Hyprland | `just smoke-next [ref] [flags]` | The container tests with another Hyprland built from source, by default its development branch. | podman, a GPU, the network. |
 | hyprpm | `just hyprpm-container` | Installs the committed plugin with hyprpm, as a user would. | podman, a GPU, the network. |
 | CI | `.github/workflows` | Build and unit tests on every push; the smoke scenarios on a self-hosted runner. | See [dbg/runner](../dbg/runner/README.md). |
 
@@ -179,7 +180,7 @@ Each section prints `== <name>` and one `PASS` or `FAIL` line per check.
 
 ## In a container
 
-`just smoke-container` runs the unit tests and the smoke test in a podman container, with a headless mutter as the parent compositor: no window appears, no seat is needed, and the container sees only the checkout (read-only), `build/smoke` and `/dev/dri`. It takes the same flags as `just smoke`. Logs go to `build/smoke`. `just hyprpm-container` installs the committed plugin with hyprpm in the same image and checks that `hyprpm reload` loads it at startup. Both are described in [dbg/runner/README.md](../dbg/runner/README.md), with the CI workflows and the self-hosted runner.
+`just smoke-container` runs the unit tests and the smoke test in a podman container, with a headless mutter as the parent compositor: no window appears, no seat is needed, and the container sees only the checkout (read-only), `build/smoke` and `/dev/dri`. It takes the same flags as `just smoke`. Logs go to `build/smoke`. `just smoke-next` does the same with another Hyprland, built from source, to see what the next release will break. `just hyprpm-container` installs the committed plugin with hyprpm in the same image and checks that `hyprpm reload` loads it at startup. Both are described in [dbg/runner/README.md](../dbg/runner/README.md), with the CI workflows and the self-hosted runner.
 
 ## Adding a test
 

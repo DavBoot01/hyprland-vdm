@@ -1,0 +1,16 @@
+# The vdm-smoke image with Hyprland built from source at HYPRLAND_COMMIT in place of Arch's package.
+# Built by dbg/runner/next/run.sh, one image per Hyprland commit.
+FROM localhost/vdm-smoke:latest
+USER root
+# Before every step: a new commit also takes the libraries Arch ships that day.
+ARG HYPRLAND_COMMIT
+ARG JOBS=4
+# Arch's Hyprland goes, its libraries stay: with its headers in /usr/include the plugin would
+# silently be built from two versions (a header that moved is still found in the old place).
+RUN echo "for Hyprland $HYPRLAND_COMMIT" \
+    && pacman -Syu --noconfirm --needed glaze hyprland-protocols hyprwayland-scanner hyprtoolkit ninja xorgproto \
+    && pacman -Rdd --noconfirm hyprland && rm -rf /usr/include/hyprland \
+    && pacman -Scc --noconfirm
+COPY build.sh /tmp/build.sh
+RUN JOBS="$JOBS" bash /tmp/build.sh "$HYPRLAND_COMMIT" && rm -rf /tmp/build.sh /tmp/src
+USER runner
