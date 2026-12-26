@@ -139,6 +139,16 @@ Source layout:
 | `tests/unit` | GoogleTest unit tests. |
 | `dbg` | Nested test configuration, smoke test and helpers; `dbg/runner`: container and CI runner. |
 
+## Related projects
+
+By the same author, and grown together with hyprland-vdm:
+
+- [yk-qshell](https://github.com/DavBoot01/yk-qshell): a shell for Hyprland built on Quickshell and Yoke, with the desktop overview, window switcher and monitor options seen in the demos.
+- [Yoke](https://github.com/yoke-project/yoke): the framework that connects yk-qshell to system services through plugins.
+- [yoke-plugin-hyprland-vdm](https://github.com/DavBoot01/yoke-plugin-hyprland-vdm): the Yoke plugin that turns hyprland-vdm's state and commands into a Yoke service.
+
+hyprland-vdm does not depend on any of them: any bar or shell can drive it through `hyprctl` and its events.
+
 ## License
 
 BSD 3-Clause, see [LICENSE](LICENSE); compatible with Hyprland's license.
