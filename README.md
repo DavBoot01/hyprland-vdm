@@ -16,6 +16,11 @@ Virtual desktops for Hyprland. A desktop is a set of workspaces, one per monitor
 - **Scratchpads** per desktop (drop-down terminal, notes) and **sticky windows** that stay on every desktop of their monitor.
 - **For shells and bars.** `hyprctl` commands and JSON queries (`vdctl`, `vdstatus`, `vdwindows`, `vdprofile`, `vdrules`, `vdsession`) and `vdm.*` events on Hyprland's sockets, with JSON schemas.
 
+## Compared with similar plugins
+
+- [hyprland-virtual-desktops](https://github.com/levnikmyskin/hyprland-virtual-desktops) has the same core idea: a desktop spans every monitor and they switch together. It offers named desktops, rules that send an application to a desktop, a chosen monitor order, and layouts remembered across monitor changes. hyprland-vdm adds monitor profiles (displays recognised by make, model and serial, laptop lid), monitor groups and static monitors, sessions kept across restarts, per-desktop properties, scratchpads, sticky windows, and JSON queries with schemas for shells and bars.
+- [split-monitor-workspaces](https://github.com/zjeffer/split-monitor-workspaces), now a Lua package, takes the opposite approach, like awesome and dwm: each monitor has its own numbered workspaces, and switching changes only the focused monitor. Choose it if you want monitors that move independently.
+
 ## Documentation
 
 - [docs/guide.md](docs/guide.md): user guide, every feature with Lua examples and a complete configuration.
