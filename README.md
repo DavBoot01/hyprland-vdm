@@ -4,6 +4,8 @@ Virtual desktops for Hyprland. A desktop is a set of workspaces, one per monitor
 
 > **Status: v0.11.1.** Every feature below works with Hyprland 0.57. See [CHANGELOG.md](CHANGELOG.md).
 
+![Two monitors switching desktop together](docs/demo/switch.gif)
+
 ## Features
 
 - **Desktops across monitors.** A desktop is one workspace per monitor; switching changes every monitor at once. Fixed or dynamic number of desktops (GNOME-like spare desktops), names, back-and-forth, touchpad swipe.
@@ -15,6 +17,24 @@ Virtual desktops for Hyprland. A desktop is a set of workspaces, one per monitor
 - **Per-desktop properties.** Layout, gaps, border, decorations and wallpaper for each desktop.
 - **Scratchpads** per desktop (drop-down terminal, notes) and **sticky windows** that stay on every desktop of their monitor.
 - **For shells and bars.** `hyprctl` commands and JSON queries (`vdctl`, `vdstatus`, `vdwindows`, `vdprofile`, `vdrules`, `vdsession`) and `vdm.*` events on Hyprland's sockets, with JSON schemas.
+
+## Demos
+
+The shell in these recordings is [yk-qshell](https://github.com/DavBoot01/yk-qshell); hyprland-vdm works with any bar or shell through `hyprctl` and its events. Two monitors are shown side by side.
+
+**A window moves to desktop 3**, on the same monitor, and the view follows it:
+
+![A window moved to another desktop](docs/demo/move-window.gif)
+
+**The overview and the window switcher** of yk-qshell, built on the plugin's queries:
+
+![The overview of the desktops and the window switcher](docs/demo/overview.gif)
+
+**Closing the laptop's lid** takes its panel out of the layout: its windows come over to the monitors, and go back when the lid opens.
+
+![Closing and opening the laptop's lid](docs/demo/lid.gif)
+
+How they are recorded, with a configuration that keeps anything personal off the screen, is in [dbg/demo](dbg/demo/README.md).
 
 ## Compared with similar plugins
 
